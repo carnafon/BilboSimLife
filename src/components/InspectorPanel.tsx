@@ -1,0 +1,408 @@
+import React from 'react';
+import {
+  ArrowUpCircle,
+  Briefcase,
+  Home,
+  Minus,
+  Package,
+  Plus,
+  Power,
+  ShoppingBag,
+  Sofa,
+  Trash2,
+  Truck,
+  UserPlus,
+  Users,
+  X,
+  Zap,
+} from 'lucide-react';
+import { BUILDING_CATALOG, FURNITURE_CATALOG, GOOD_META } from '../data/catalog';
+import { useGameStore } from '../store/useGameStore';
+import { GoodType } from '../types/game';
+
+export const InspectorPanel: React.FC = () => {
+  const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
+  const selectedSimId = useGameStore((s) => s.selectedSimId);
+  const buildings = useGameStore((s) => s.buildings);
+  const sims = useGameStore((s) => s.sims);
+  const deliveries = useGameStore((s) => s.deliveries);
+  const mode = useGameStore((s) => s.mode);
+
+  const selectBuilding = useGameStore((s) => s.selectBuilding);
+  const enterInterior = useGameStore((s) => s.enterInterior);
+  const upgradeBuilding = useGameStore((s) => s.upgradeBuilding);
+  const demolishBuilding = useGameStore((s) => s.demolishBuilding);
+  const setShopPriceMultiplier = useGameStore((s) => s.setShopPriceMultiplier);
+  const adjustNpcWorkers = useGameStore((s) => s.adjustNpcWorkers);
+  const toggleBuildingOpen = useGameStore((s) => s.toggleBuildingOpen);
+  const spawnNewSim = useGameStore((s) => s.spawnNewSim);
+  const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
+  const assignSimHome = useGameStore((s) => s.assignSimHome);
+  const assignSimJob = useGameStore((s) => s.assignSimJob);
+
+  if (!selectedBuildingId || mode === 'interior') return null;
+
+  const building = buildings.find((b) => b.id === selectedBuildingId);
+  if (!building) return null;
+
+  const def = BUILDING_CATALOG[building.typeId];
+  const activeSim = sims.find((s) => s.id === selectedSimId);
+  const residents = sims.filter((s) => s.homeBuildingId === building.id);
+  const workers = sims.filter((s) => s.workBuildingId === building.id);
+  const activeDeliveries = deliveries.filter(
+    (d) => d.fromBuildingId === building.id || d.toBuildingId === building.id,
+  );
+  const upgradeCost = Math.round(def.cost * (0.65 * building.level));
+  const maxStaff = def.workerSlots + (building.level - 1);
+  const maxResidents = def.residentCapacity + (building.level - 1);
+
+  const comfortScore = building.furniture.reduce(
+    (sum, f) => sum + FURNITURE_CATALOG[f.type].comfortBonus,
+    0,
+  );
+
+  return (
+    <aside className="pointer-events-auto fixed top-20 right-3 z-20 w-80 max-h-[calc(100vh-14.5rem)] overflow-y-auto glass-panel rounded-2xl p-3.5 flex flex-col gap-3">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2 border-b border-slate-700/60 pb-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: def.accentColor }}
+            />
+            <h2 className="font-display font-bold text-sm text-white truncate">{building.name}</h2>
+          </div>
+          <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400">
+            <span>Nivel {building.level}/3</span>
+            <span>•</span>
+            <span className="flex items-center gap-0.5">
+              <Zap className="w-3 h-3 text-amber-300" />
+              {def.powerDelta > 0 ? `+${def.powerDelta}` : def.powerDelta} kW
+            </span>
+            <span>•</span>
+            <span>Mto. €{def.upkeepPerDay}/d</span>
+          </div>
+        </div>
+        <button
+          onClick={() => selectBuilding(null)}
+          className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Quick Sim Interaction with this Building */}
+      {activeSim && def.typeId !== 'road_tile' && (
+        <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-xl p-2.5 flex flex-col gap-1.5">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+            Acción directa · {activeSim.name.split(' ')[0]}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {def.category === 'residential' && (
+              <>
+                <button
+                  onClick={() => commandSimAtBuilding(activeSim.id, building.id, 'sleep')}
+                  className="px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Dormir aquí
+                </button>
+                <button
+                  onClick={() => commandSimAtBuilding(activeSim.id, building.id, 'eat')}
+                  className="px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Cocinar / Comer
+                </button>
+                <button
+                  onClick={() => commandSimAtBuilding(activeSim.id, building.id, 'shower')}
+                  className="px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  Ducharse
+                </button>
+                {activeSim.homeBuildingId !== building.id && (
+                  <button
+                    onClick={() => assignSimHome(activeSim.id, building.id)}
+                    className="px-2 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer"
+                  >
+                    Mudarse aquí
+                  </button>
+                )}
+              </>
+            )}
+
+            {def.category === 'shop' && (
+              <>
+                <button
+                  onClick={() => commandSimAtBuilding(activeSim.id, building.id, 'shop')}
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 text-[11px] font-semibold text-amber-200 cursor-pointer"
+                >
+                  <ShoppingBag className="w-3 h-3" />
+                  Ir a Comprar
+                </button>
+                <button
+                  onClick={() => assignSimJob(activeSim.id, building.id)}
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer"
+                >
+                  <Briefcase className="w-3 h-3" />
+                  Asignar Empleo
+                </button>
+              </>
+            )}
+
+            {def.category === 'industry' && (
+              <>
+                <button
+                  onClick={() => commandSimAtBuilding(activeSim.id, building.id, 'work')}
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer"
+                >
+                  <Briefcase className="w-3 h-3" />
+                  Hacer Turno
+                </button>
+                <button
+                  onClick={() => assignSimJob(activeSim.id, building.id)}
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 text-[11px] font-semibold text-indigo-200 cursor-pointer"
+                >
+                  Contratar Sim
+                </button>
+              </>
+            )}
+
+            {def.category === 'civic' && (
+              <button
+                onClick={() => commandSimAtBuilding(activeSim.id, building.id, 'socialize')}
+                className="col-span-2 px-2 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 text-[11px] font-semibold text-emerald-200 cursor-pointer"
+              >
+                Pasear y Socializar en la Plaza
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* RESIDENTIAL MANAGEMENT & INTERIOR 3D */}
+      {def.hasInterior && (
+        <div className="bg-slate-900/65 rounded-xl p-2.5 border border-slate-800 flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-300 font-semibold flex items-center gap-1.5">
+              <Home className="w-3.5 h-3.5 text-amber-400" />
+              Residentes ({residents.length}/{maxResidents})
+            </span>
+            <span className="text-emerald-300 font-semibold">Confort +{comfortScore}</span>
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {residents.length === 0 ? (
+              <span className="text-[11px] text-slate-500">Vivienda libre</span>
+            ) : (
+              residents.map((r) => (
+                <span
+                  key={r.id}
+                  className="px-2 py-0.5 rounded-md bg-slate-800 text-[11px] text-slate-200"
+                >
+                  {r.name}
+                </span>
+              ))
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            <button
+              onClick={() => enterInterior(building.id)}
+              className="flex items-center justify-center gap-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition cursor-pointer"
+            >
+              <Sofa className="w-3.5 h-3.5" />
+              Interior 3D
+            </button>
+            <button
+              onClick={() => spawnNewSim(building.id)}
+              disabled={residents.length >= maxResidents}
+              className="flex items-center justify-center gap-1 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-400/30 text-sky-200 text-xs font-semibold transition cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Nuevo Sim
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SHOP PRICING & INVENTORY */}
+      {def.category === 'shop' && (
+        <div className="bg-slate-900/65 rounded-xl p-2.5 border border-slate-800 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-300 font-semibold">Caja hoy</span>
+            <span className="font-bold text-emerald-400">
+              €{Math.round(building.revenueToday)} ({building.salesToday} ventas)
+            </span>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-[11px] mb-1">
+              <span className="text-slate-400">Margen de precios</span>
+              <span className="font-bold text-amber-300">
+                {Math.round(building.priceMultiplier * 100)}% (€
+                {Math.round((def.basePrice ?? 25) * building.priceMultiplier)}/ud)
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.7}
+              max={1.5}
+              step={0.05}
+              value={building.priceMultiplier}
+              onChange={(e) => setShopPriceMultiplier(building.id, parseFloat(e.target.value))}
+              className="w-full accent-amber-400 cursor-pointer"
+            />
+            <div className="flex justify-between text-[10px] text-slate-500">
+              <span>Oferta (+clientes)</span>
+              <span>Premium (+margen)</span>
+            </div>
+          </div>
+
+          {def.sells && (
+            <div className="flex flex-col gap-1.5">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <Package className="w-3 h-3" />
+                Inventario en tienda
+              </div>
+              {def.sells.map((g: GoodType) => {
+                const amt = Math.round(building.stock[g] ?? 0);
+                const max = def.maxStock * building.level;
+                const pct = Math.min(100, Math.round((amt / max) * 100));
+                return (
+                  <div key={g}>
+                    <div className="flex justify-between text-[11px] mb-0.5">
+                      <span className="text-slate-200">{GOOD_META[g].label}</span>
+                      <span className="font-mono text-slate-400">
+                        {amt}/{max}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${pct}%`, backgroundColor: GOOD_META[g].color }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* INDUSTRIAL PRODUCTION & LOGISTICS */}
+      {def.category === 'industry' && (
+        <div className="bg-slate-900/65 rounded-xl p-2.5 border border-slate-800 flex flex-col gap-2">
+          {def.produces && def.produces !== 'energy' && (
+            <>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 font-semibold">Producción</span>
+                <span className="text-sky-300 font-bold">
+                  {GOOD_META[def.produces].label.split(' ')[0]} · {(def.productionRatePerHour ?? 0) * building.level}/h
+                </span>
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] mb-0.5">
+                  <span className="text-slate-400">Almacén de salida</span>
+                  <span className="font-mono text-slate-200">
+                    {Math.round(building.stock[def.produces])}/{def.maxStock * building.level}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.min(100, (building.stock[def.produces] / (def.maxStock * building.level)) * 100)}%`,
+                      backgroundColor: GOOD_META[def.produces].color,
+                    }}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-400">Exportaciones hoy</span>
+            <span className="font-bold text-emerald-400">€{Math.round(building.revenueToday)}</span>
+          </div>
+
+          {activeDeliveries.length > 0 && (
+            <div className="flex items-center gap-1.5 text-[11px] text-amber-300 bg-amber-500/10 px-2 py-1 rounded-lg">
+              <Truck className="w-3.5 h-3.5" />
+              {activeDeliveries.length} camión(es) en reparto por el puente
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* STAFFING (SHOPS & INDUSTRY) */}
+      {def.workerSlots > 0 && (
+        <div className="bg-slate-900/65 rounded-xl p-2.5 border border-slate-800 flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-300 font-semibold flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-sky-400" />
+              Plantilla ({workers.length + building.hiredNpcWorkers}/{maxStaff})
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => adjustNpcWorkers(building.id, -1)}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                title="Reducir operarios externos"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <span className="px-1.5 font-mono text-xs text-white">{building.hiredNpcWorkers}</span>
+              <button
+                onClick={() => adjustNpcWorkers(building.id, 1)}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                title="Contratar operario local (€38/día)"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+          {workers.length > 0 && (
+            <div className="text-[11px] text-slate-400">
+              Sims asignados: <span className="text-slate-200">{workers.map((w) => w.name).join(', ')}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* BUILDING CONTROLS: OPEN/CLOSE, UPGRADE, DEMOLISH */}
+      <div className="flex items-center gap-1.5 pt-1 border-t border-slate-800">
+        {def.typeId !== 'road_tile' && (
+          <button
+            onClick={() => toggleBuildingOpen(building.id)}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${
+              building.isOpen
+                ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                : 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+            }`}
+          >
+            <Power className="w-3.5 h-3.5" />
+            {building.isOpen ? 'Abierto' : 'Cerrado'}
+          </button>
+        )}
+
+        {building.level < 3 && def.typeId !== 'road_tile' && def.category !== 'civic' && (
+          <button
+            onClick={() => upgradeBuilding(building.id)}
+            className="flex-1 px-2.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition"
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5" />
+            Niv.{building.level + 1} (€{upgradeCost})
+          </button>
+        )}
+
+        <button
+          onClick={() => demolishBuilding(building.id)}
+          title="Demoler edificio (reembolso 50%)"
+          className="p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-400 cursor-pointer transition"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+    </aside>
+  );
+};

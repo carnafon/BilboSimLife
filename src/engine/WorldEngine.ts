@@ -1,0 +1,724 @@
+import * as THREE from 'three';
+import {
+  BUILDING_CATALOG,
+  CELL_SIZE,
+  getBuildingWorldCenter,
+} from '../data/catalog';
+import { useGameStore } from '../store/useGameStore';
+import { BuildingTypeId, GraphicsQuality } from '../types/game';
+import { TextureLibrary } from './textures';
+import { BuildingMeshHandle, createBuildingMesh } from './BuildingMeshFactory';
+import { SimVisualRig, animateSimRig, createSimRig } from './SimMeshFactory';
+import {
+  VehicleVisual,
+  createDeliveryTruckMesh,
+  createTownCarMesh,
+  samplePolyline,
+} from './VehicleFactory';
+import { EnvironmentRig, buildBilbaoEnvironment } from './EnvironmentBuilder';
+
+interface AmbientCar {
+  visual: VehicleVisual;
+  loop: Array<{ x: number; z: number }>;
+  t: number;
+  speed: number;
+}
+
+export interface ScreenPopupItem {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  opacity: number;
+}
+
+export class WorldEngine {
+  private container: HTMLElement;
+  private onPopupsUpdate?: (items: ScreenPopupItem[]) => void;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private textures: TextureLibrary;
+  private env: EnvironmentRig;
+
+  private buildingHandles = new Map<string, BuildingMeshHandle>();
+  private simRigs = new Map<string, SimVisualRig>();
+  private deliveryMeshes = new Map<string, VehicleVisual>();
+  private ambientCars: AmbientCar[] = [];
+
+  private buildingsGroup = new THREE.Group();
+  private simsGroup = new THREE.Group();
+  private vehiclesGroup = new THREE.Group();
+
+  // Build ghost preview + ground click marker
+  private buildGhost: THREE.Mesh;
+  private buildGridHelper: THREE.GridHelper;
+  private hoverCell: { gx: number; gz: number } | null = null;
+  private clickRipple: THREE.Mesh;
+  private clickRippleAge = 99;
+
+  // Camera spherical rig
+  private camTarget = new THREE.Vector3(0, 0.5, -6);
+  private desiredTarget = new THREE.Vector3(0, 0.5, -6);
+  private camDistance = 52;
+  private desiredDistance = 52;
+  private camPolar = 0.86; // radians from vertical
+  private desiredPolar = 0.86;
+  private camAzimuth = 0.42;
+  private desiredAzimuth = 0.42;
+
+  // Input state
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private keys = new Set<string>();
+  private dragMode: 'none' | 'pan' | 'orbit' = 'none';
+  private pointerDownPos = { x: 0, y: 0 };
+  private lastPointerPos = { x: 0, y: 0 };
+
+  // Lifecycle tracking
+  private rafId = 0;
+  private lastFrameTime = performance.now();
+  private elapsed = 0;
+  private lastWorldRevision = -1;
+  private lastCameraRequestId = -1;
+  private lastQuality: GraphicsQuality = 'high';
+  private lastPopupCount = 0;
+  private disposed = false;
+
+  constructor(container: HTMLElement, onPopupsUpdate?: (items: ScreenPopupItem[]) => void) {
+    this.container = container;
+    this.onPopupsUpdate = onPopupsUpdate;
+
+    const quality = useGameStore.getState().graphicsQuality;
+    this.lastQuality = quality;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : 1.5));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+
+    this.camera = new THREE.PerspectiveCamera(
+      46,
+      (container.clientWidth || 1280) / (container.clientHeight || 720),
+      0.5,
+      900,
+    );
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = new TextureLibrary(maxAniso);
+    this.env = buildBilbaoEnvironment(this.scene, this.renderer, this.textures, quality);
+
+    this.scene.add(this.buildingsGroup, this.simsGroup, this.vehiclesGroup);
+
+    // Subtle build-mode grid overlay
+    this.buildGridHelper = new THREE.GridHelper(112, 28, '#38bdf8', '#475569');
+    this.buildGridHelper.position.y = 0.14;
+    (this.buildGridHelper.material as THREE.Material).transparent = true;
+    (this.buildGridHelper.material as THREE.Material).opacity = 0.25;
+    this.buildGridHelper.visible = false;
+    this.scene.add(this.buildGridHelper);
+
+    // Placement ghost preview box
+    this.buildGhost = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({
+        color: '#22c55e',
+        transparent: true,
+        opacity: 0.48,
+        roughness: 0.3,
+      }),
+    );
+    this.buildGhost.visible = false;
+    this.scene.add(this.buildGhost);
+
+    // Ground walk-to destination ripple
+    const rippleGeo = new THREE.RingGeometry(0.25, 0.45, 24);
+    rippleGeo.rotateX(-Math.PI / 2);
+    this.clickRipple = new THREE.Mesh(
+      rippleGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.clickRipple.position.y = 0.12;
+    this.scene.add(this.clickRipple);
+
+    this.spawnAmbientTraffic();
+    this.syncWorldMeshes();
+    this.attachEvents();
+    this.updateCameraTransform(1);
+    this.animate();
+  }
+
+  private spawnAmbientTraffic() {
+    const northLoop = [
+      { x: -46, z: -4 },
+      { x: 46, z: -4 },
+      { x: 46, z: -28 },
+      { x: -46, z: -28 },
+      { x: -46, z: -4 },
+    ];
+    const bridgeLoop = [
+      { x: 0, z: -4 },
+      { x: 0, z: 20 },
+      { x: 28, z: 20 },
+      { x: 28, z: -4 },
+      { x: 0, z: -4 },
+    ];
+    const southLoop = [
+      { x: -24, z: 20 },
+      { x: 28, z: 20 },
+      { x: 28, z: 40 },
+      { x: -24, z: 40 },
+      { x: -24, z: 20 },
+    ];
+
+    const specs: Array<{ color: string; loop: Array<{ x: number; z: number }>; t: number; speed: number }> = [
+      { color: '#cbd5e1', loop: northLoop, t: 0.1, speed: 0.032 },
+      { color: '#1d4ed8', loop: northLoop, t: 0.58, speed: 0.028 },
+      { color: '#b91c1c', loop: bridgeLoop, t: 0.25, speed: 0.044 },
+      { color: '#f8fafc', loop: bridgeLoop, t: 0.72, speed: 0.038 },
+      { color: '#334155', loop: southLoop, t: 0.4, speed: 0.035 },
+    ];
+
+    for (const s of specs) {
+      const visual = createTownCarMesh(s.color);
+      this.vehiclesGroup.add(visual.group);
+      this.ambientCars.push({ visual, loop: s.loop, t: s.t, speed: s.speed });
+    }
+  }
+
+  private syncWorldMeshes() {
+    const state = useGameStore.getState();
+    this.lastWorldRevision = state.worldRevision;
+
+    // Clear and rebuild buildings cleanly (fast & guarantees level upgrades & interior furniture stay exact)
+    while (this.buildingsGroup.children.length > 0) {
+      this.buildingsGroup.remove(this.buildingsGroup.children[0]);
+    }
+    this.buildingHandles.clear();
+
+    for (const b of state.buildings) {
+      const handle = createBuildingMesh(b, this.textures);
+      this.buildingsGroup.add(handle.root);
+      this.buildingHandles.set(b.id, handle);
+    }
+
+    // Sync Sim rigs (preserve existing rigs, add new ones, remove deleted ones)
+    const activeIds = new Set(state.sims.map((s) => s.id));
+    for (const [id, rig] of this.simRigs.entries()) {
+      if (!activeIds.has(id)) {
+        this.simsGroup.remove(rig.root);
+        this.simRigs.delete(id);
+      }
+    }
+    for (const sim of state.sims) {
+      if (!this.simRigs.has(sim.id)) {
+        const rig = createSimRig(sim);
+        this.simsGroup.add(rig.root);
+        this.simRigs.set(sim.id, rig);
+      }
+    }
+  }
+
+  private syncDeliveries(nightFactor: number) {
+    const deliveries = useGameStore.getState().deliveries;
+    const activeIds = new Set(deliveries.map((d) => d.id));
+
+    for (const [id, vis] of this.deliveryMeshes.entries()) {
+      if (!activeIds.has(id)) {
+        this.vehiclesGroup.remove(vis.group);
+        this.deliveryMeshes.delete(id);
+      }
+    }
+
+    for (const del of deliveries) {
+      let vis = this.deliveryMeshes.get(del.id);
+      if (!vis) {
+        vis = createDeliveryTruckMesh(del.color);
+        this.vehiclesGroup.add(vis.group);
+        this.deliveryMeshes.set(del.id, vis);
+      }
+      const pt = samplePolyline(del.waypoints, del.progress);
+      vis.group.position.set(pt.x, 0.08, pt.z);
+      vis.group.rotation.y = pt.yaw;
+      vis.headlights.emissiveIntensity = 0.25 + nightFactor * 2.5;
+      vis.taillights.emissiveIntensity = 0.25 + nightFactor * 2.0;
+    }
+  }
+
+  private attachEvents() {
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    dom.addEventListener('wheel', this.onWheel, { passive: false });
+    dom.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('resize', this.onResize);
+  }
+
+  private onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+  };
+
+  private onResize = () => {
+    if (this.disposed) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    const k = e.key.toLowerCase();
+    this.keys.add(k);
+
+    const store = useGameStore.getState();
+    if (k === 'r' && store.mode === 'build') {
+      store.rotateBuildTool();
+    } else if (k === 'escape') {
+      if (store.mode === 'interior') store.exitInterior();
+      else if (store.mode === 'build') store.setBuildTool(null);
+      else {
+        store.selectBuilding(null);
+      }
+    } else if (k === ' ') {
+      e.preventDefault();
+      store.setSimSpeed(store.simSpeed === 0 ? 1 : 0);
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.key.toLowerCase());
+  };
+
+  private updatePointerNDC(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private raycastGround(): THREE.Vector3 | null {
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const pt = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(this.groundPlane, pt) ? pt : null;
+  }
+
+  private onPointerDown = (e: PointerEvent) => {
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.lastPointerPos = { x: e.clientX, y: e.clientY };
+    if (e.button === 2 || e.button === 1 || e.shiftKey) {
+      this.dragMode = 'orbit';
+    } else if (e.button === 0) {
+      this.dragMode = 'pan';
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    this.updatePointerNDC(e);
+    const dx = e.clientX - this.lastPointerPos.x;
+    const dy = e.clientY - this.lastPointerPos.y;
+    this.lastPointerPos = { x: e.clientX, y: e.clientY };
+
+    const movedSinceDown = Math.hypot(
+      e.clientX - this.pointerDownPos.x,
+      e.clientY - this.pointerDownPos.y,
+    );
+
+    if (this.dragMode === 'orbit' && movedSinceDown > 3) {
+      this.desiredAzimuth -= dx * 0.0065;
+      this.desiredPolar = Math.max(0.32, Math.min(1.36, this.desiredPolar - dy * 0.0055));
+      useGameStore.getState().setFollowSelectedSim(false);
+    } else if (this.dragMode === 'pan' && movedSinceDown > 5) {
+      const panScale = this.camDistance * 0.0016;
+      const forward = new THREE.Vector3(-Math.sin(this.camAzimuth), 0, -Math.cos(this.camAzimuth));
+      const right = new THREE.Vector3(Math.cos(this.camAzimuth), 0, -Math.sin(this.camAzimuth));
+      this.desiredTarget.addScaledVector(right, -dx * panScale);
+      this.desiredTarget.addScaledVector(forward, dy * panScale);
+      this.clampCameraTarget();
+      if (useGameStore.getState().followSelectedSim) {
+        useGameStore.getState().setFollowSelectedSim(false);
+      }
+    }
+
+    // Update live build-mode ghost preview
+    const store = useGameStore.getState();
+    if (store.mode === 'build' && store.buildToolType) {
+      const hit = this.raycastGround();
+      if (hit) {
+        const def = BUILDING_CATALOG[store.buildToolType];
+        const gx = Math.round(hit.x / CELL_SIZE - (def.widthCells - 1) / 2);
+        const gz = Math.round(hit.z / CELL_SIZE - (def.depthCells - 1) / 2);
+        this.hoverCell = { gx, gz };
+        this.updateBuildGhost(store.buildToolType, gx, gz);
+      }
+    } else {
+      this.buildGhost.visible = false;
+      this.hoverCell = null;
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent) => {
+    const moved = Math.hypot(
+      e.clientX - this.pointerDownPos.x,
+      e.clientY - this.pointerDownPos.y,
+    );
+    const wasButton = e.button;
+    this.dragMode = 'none';
+
+    // Only treat as click if pointer didn't drag
+    if (moved < 6) {
+      this.updatePointerNDC(e);
+      if (wasButton === 2) {
+        const st = useGameStore.getState();
+        if (st.mode === 'build') st.rotateBuildTool();
+        return;
+      }
+      if (wasButton === 0) {
+        this.handleSceneClick();
+      }
+    }
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const factor = 1 + Math.sign(e.deltaY) * 0.12;
+    this.desiredDistance = Math.max(10, Math.min(96, this.desiredDistance * factor));
+  };
+
+  private updateBuildGhost(typeId: BuildingTypeId, gx: number, gz: number) {
+    const def = BUILDING_CATALOG[typeId];
+    const center = getBuildingWorldCenter(gx, gz, def.widthCells, def.depthCells);
+    const check = useGameStore.getState().canPlaceBuilding(typeId, gx, gz);
+
+    this.buildGhost.visible = true;
+    const h = typeId === 'road_tile' ? 0.35 : def.category === 'civic' ? 1.0 : 5.0;
+    this.buildGhost.scale.set(def.widthCells * CELL_SIZE - 0.2, h, def.depthCells * CELL_SIZE - 0.2);
+    this.buildGhost.position.set(center.x, h / 2 + 0.1, center.z);
+    const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
+    mat.color.set(check.ok ? '#22c55e' : '#ef4444');
+  }
+
+  private handleSceneClick() {
+    const store = useGameStore.getState();
+
+    // 1. BUILD MODE PLACEMENT
+    if (store.mode === 'build' && store.buildToolType) {
+      const hit = this.raycastGround();
+      if (!hit) return;
+      const def = BUILDING_CATALOG[store.buildToolType];
+      const gx = Math.round(hit.x / CELL_SIZE - (def.widthCells - 1) / 2);
+      const gz = Math.round(hit.z / CELL_SIZE - (def.depthCells - 1) / 2);
+      store.placeBuilding(store.buildToolType, gx, gz, store.buildRotation);
+      return;
+    }
+
+    // 2. INTERIOR MODE FURNITURE PLACEMENT
+    if (store.mode === 'interior' && store.interiorBuildingId && store.furnitureToolType) {
+      const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
+      const hit = this.raycastGround();
+      if (b && hit) {
+        const def = BUILDING_CATALOG[b.typeId];
+        const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+        // Convert world click into building local coordinates accounting for rotation
+        const dx = hit.x - center.x;
+        const dz = hit.z - center.z;
+        const angle = -(b.rotation * Math.PI) / 2;
+        const localX = dx * Math.cos(angle) - dz * Math.sin(angle);
+        const localZ = dx * Math.sin(angle) + dz * Math.cos(angle);
+        store.buyFurniture(b.id, store.furnitureToolType, localX, localZ);
+        store.setFurnitureTool(null);
+      }
+      return;
+    }
+
+    // 3. RAYCAST SIMS AND BUILDINGS
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    const simHits = this.raycaster.intersectObjects(this.simsGroup.children, true);
+    if (simHits.length > 0) {
+      const simId = simHits[0].object.userData?.simId as string | undefined;
+      if (simId) {
+        store.selectSim(simId, false);
+        return;
+      }
+    }
+
+    const buildingHits = this.raycaster.intersectObjects(this.buildingsGroup.children, true);
+    if (buildingHits.length > 0) {
+      const bId = buildingHits[0].object.userData?.buildingId as string | undefined;
+      if (bId && bId !== store.interiorBuildingId) {
+        store.selectBuilding(bId, false);
+        return;
+      }
+    }
+
+    // 4. CLICK ON GROUND -> IN LIFE MODE WALK SELECTED SIM THERE!
+    const groundPt = this.raycastGround();
+    if (groundPt && store.mode === 'life' && store.selectedSimId) {
+      const activeSim = store.sims.find((s) => s.id === store.selectedSimId);
+      if (activeSim && activeSim.isPlayable) {
+        store.commandSimMove(activeSim.id, groundPt.x, groundPt.z);
+        this.clickRipple.position.set(groundPt.x, 0.14, groundPt.z);
+        this.clickRippleAge = 0;
+      }
+    }
+  }
+
+  private clampCameraTarget() {
+    this.desiredTarget.x = Math.max(-56, Math.min(56, this.desiredTarget.x));
+    this.desiredTarget.z = Math.max(-52, Math.min(52, this.desiredTarget.z));
+  }
+
+  private updateCameraTransform(lerpAlpha: number) {
+    this.camTarget.lerp(this.desiredTarget, lerpAlpha);
+    this.camDistance += (this.desiredDistance - this.camDistance) * lerpAlpha;
+    this.camPolar += (this.desiredPolar - this.camPolar) * lerpAlpha;
+    this.camAzimuth += (this.desiredAzimuth - this.camAzimuth) * lerpAlpha;
+
+    const sinP = Math.sin(this.camPolar);
+    const cx = this.camTarget.x + this.camDistance * sinP * Math.sin(this.camAzimuth);
+    const cy = this.camTarget.y + this.camDistance * Math.cos(this.camPolar);
+    const cz = this.camTarget.z + this.camDistance * sinP * Math.cos(this.camAzimuth);
+
+    this.camera.position.set(cx, Math.max(2.2, cy), cz);
+    this.camera.lookAt(this.camTarget);
+  }
+
+  private handleKeyboardPan(dt: number) {
+    const speed = this.camDistance * 0.72 * dt;
+    const forward = new THREE.Vector3(-Math.sin(this.camAzimuth), 0, -Math.cos(this.camAzimuth));
+    const right = new THREE.Vector3(Math.cos(this.camAzimuth), 0, -Math.sin(this.camAzimuth));
+    let moved = false;
+
+    if (this.keys.has('w') || this.keys.has('arrowup')) {
+      this.desiredTarget.addScaledVector(forward, speed);
+      moved = true;
+    }
+    if (this.keys.has('s') || this.keys.has('arrowdown')) {
+      this.desiredTarget.addScaledVector(forward, -speed);
+      moved = true;
+    }
+    if (this.keys.has('a') || this.keys.has('arrowleft')) {
+      this.desiredTarget.addScaledVector(right, -speed);
+      moved = true;
+    }
+    if (this.keys.has('d') || this.keys.has('arrowright')) {
+      this.desiredTarget.addScaledVector(right, speed);
+      moved = true;
+    }
+    if (this.keys.has('q')) this.desiredAzimuth += 1.6 * dt;
+    if (this.keys.has('e')) this.desiredAzimuth -= 1.6 * dt;
+
+    if (moved) {
+      this.clampCameraTarget();
+      if (useGameStore.getState().followSelectedSim) {
+        useGameStore.getState().setFollowSelectedSim(false);
+      }
+    }
+  }
+
+  private projectPopups() {
+    if (!this.onPopupsUpdate) return;
+    const popups = useGameStore.getState().popups;
+    const now = Date.now();
+    const w = this.renderer.domElement.clientWidth;
+    const h = this.renderer.domElement.clientHeight;
+    const projected: ScreenPopupItem[] = [];
+    const v = new THREE.Vector3();
+
+    for (const p of popups) {
+      const age = (now - p.createdAt) / 2200;
+      if (age < 0 || age > 1) continue;
+      v.set(p.x, p.y + age * 2.4, p.z);
+      v.project(this.camera);
+      if (v.z > 1) continue;
+      projected.push({
+        id: p.id,
+        x: (v.x * 0.5 + 0.5) * w,
+        y: (-v.y * 0.5 + 0.5) * h,
+        text: p.text,
+        color: p.color,
+        opacity: age < 0.7 ? 1 : Math.max(0, (1 - age) / 0.3),
+      });
+    }
+    if (projected.length > 0 || this.lastPopupCount > 0) {
+      this.lastPopupCount = projected.length;
+      this.onPopupsUpdate(projected);
+    }
+  }
+
+  private animate = () => {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.animate);
+
+    const now = performance.now();
+    const dt = Math.min(0.08, (now - this.lastFrameTime) / 1000);
+    this.lastFrameTime = now;
+    this.elapsed += dt;
+
+    const store = useGameStore.getState();
+
+    // Advance core simulation
+    store.tickSimulation(dt);
+    const freshState = useGameStore.getState();
+
+    // Quality change check
+    if (freshState.graphicsQuality !== this.lastQuality) {
+      this.lastQuality = freshState.graphicsQuality;
+      this.env.setQuality(this.lastQuality, this.renderer);
+    }
+
+    // Sync added/upgraded/furnished buildings & Sims
+    if (freshState.worldRevision !== this.lastWorldRevision) {
+      this.syncWorldMeshes();
+    }
+
+    // Handle one-shot camera focus requests from UI
+    if (freshState.cameraRequest && freshState.cameraRequest.id !== this.lastCameraRequestId) {
+      const req = freshState.cameraRequest;
+      this.lastCameraRequestId = req.id;
+      this.desiredTarget.set(req.x, req.y, req.z);
+      if (req.distance !== undefined) this.desiredDistance = req.distance;
+      if (req.polar !== undefined) this.desiredPolar = req.polar;
+      if (req.azimuth !== undefined) this.desiredAzimuth = req.azimuth;
+    }
+
+    // Follow active Sim mode
+    if (freshState.followSelectedSim && freshState.selectedSimId) {
+      const sim = freshState.sims.find((s) => s.id === freshState.selectedSimId);
+      if (sim) {
+        this.desiredTarget.set(sim.x, 1.0, sim.z);
+      }
+    }
+
+    this.handleKeyboardPan(dt);
+    this.updateCameraTransform(Math.min(1, dt * 8.5));
+
+    // Update sky, shadows, reflective river, streetlamps, rain
+    this.env.update(freshState.timeOfDay, freshState.weather, dt, this.renderer, this.scene, this.textures);
+    const sunAngle = ((freshState.timeOfDay - 6) / 24) * Math.PI * 2;
+    const nightFactor = 1 - Math.max(0, Math.min(1, (Math.sin(sunAngle) + 0.08) / 0.38));
+
+    // Toggle build grid
+    this.buildGridHelper.visible = freshState.mode === 'build';
+
+    // Update buildings (selection outline, interior cutaway mode, animated smoke/fountains)
+    for (const [id, handle] of this.buildingHandles.entries()) {
+      const isSelected = freshState.selectedBuildingId === id;
+      const isInteriorOpen = freshState.mode === 'interior' && freshState.interiorBuildingId === id;
+
+      handle.selectionOutline.visible = isSelected && !isInteriorOpen;
+      if (handle.exteriorShell) {
+        handle.exteriorShell.visible = !isInteriorOpen;
+      }
+      if (handle.interiorGroup) {
+        handle.interiorGroup.visible = isInteriorOpen;
+      }
+      if (handle.interiorLight) {
+        handle.interiorLight.intensity = isInteriorOpen ? 9.5 : 0;
+      }
+
+      for (const part of handle.animatedParts) {
+        if (part.kind === 'smoke') {
+          const cycle = (this.elapsed * 0.55 + part.phase) % 3;
+          part.obj.position.y = 10.2 + cycle * 1.45;
+          const sc = 0.6 + cycle * 0.52;
+          part.obj.scale.setScalar(sc);
+        } else if (part.kind === 'fountain') {
+          part.obj.scale.y = 0.85 + Math.sin(this.elapsed * 7) * 0.2;
+          part.obj.rotation.y = this.elapsed * 2.5;
+        } else if (part.kind === 'beacon') {
+          const mat = (part.obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          mat.emissiveIntensity = 0.7 + Math.sin(this.elapsed * 3.5) * 0.6;
+        }
+      }
+    }
+
+    // Update Sims
+    for (const sim of freshState.sims) {
+      const rig = this.simRigs.get(sim.id);
+      if (!rig) continue;
+      const isInsideClosedBuilding =
+        sim.currentBuildingId !== null &&
+        !(
+          freshState.mode === 'interior' &&
+          freshState.interiorBuildingId === sim.currentBuildingId
+        );
+      animateSimRig(
+        rig,
+        sim,
+        this.elapsed,
+        freshState.selectedSimId === sim.id,
+        !isInsideClosedBuilding,
+      );
+    }
+
+    // Update delivery trucks & ambient cars
+    this.syncDeliveries(nightFactor);
+    const trafficSpeedScale = freshState.simSpeed === 0 ? 0 : 0.7 + freshState.simSpeed * 0.3;
+    for (const car of this.ambientCars) {
+      car.t = (car.t + car.speed * dt * trafficSpeedScale) % 1;
+      const pt = samplePolyline(car.loop, car.t);
+      car.visual.group.position.set(pt.x, 0.08, pt.z);
+      car.visual.group.rotation.y = pt.yaw;
+      car.visual.headlights.emissiveIntensity = 0.2 + nightFactor * 2.5;
+      car.visual.taillights.emissiveIntensity = 0.2 + nightFactor * 2.0;
+    }
+
+    // Ground walk click ripple animation
+    if (this.clickRippleAge < 1.1) {
+      this.clickRippleAge += dt;
+      const p = Math.min(1, this.clickRippleAge / 1.1);
+      this.clickRipple.scale.setScalar(0.8 + p * 2.4);
+      (this.clickRipple.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.85;
+    } else {
+      (this.clickRipple.material as THREE.MeshBasicMaterial).opacity = 0;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    this.projectPopups();
+  };
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    dom.removeEventListener('wheel', this.onWheel);
+    dom.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('resize', this.onResize);
+
+    this.env.dispose();
+    this.textures.dispose();
+    this.renderer.dispose();
+    if (dom.parentNode === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}

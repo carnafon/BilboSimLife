@@ -1,0 +1,227 @@
+export type GameMode = 'life' | 'town' | 'build' | 'interior';
+
+export type BuildingCategory = 'residential' | 'shop' | 'industry' | 'civic' | 'infrastructure';
+
+export type GoodType = 'food' | 'goods' | 'tech' | 'energy';
+
+export type WeatherType = 'sunny' | 'cloudy' | 'rain';
+
+export type GraphicsQuality = 'high' | 'medium' | 'low';
+
+export type SimActivity =
+  | 'idle'
+  | 'walking'
+  | 'sleeping'
+  | 'eating'
+  | 'showering'
+  | 'relaxing'
+  | 'working'
+  | 'shopping'
+  | 'socializing';
+
+export interface SimNeeds {
+  energy: number;   // 0..100
+  hunger: number;   // 0..100
+  hygiene: number;  // 0..100
+  fun: number;      // 0..100
+  social: number;   // 0..100
+  comfort: number;  // 0..100
+}
+
+export interface SimAppearance {
+  skinColor: string;
+  hairColor: string;
+  shirtColor: string;
+  pantsColor: string;
+  accentColor: string;
+  heightScale: number;
+  hairStyle: 'short' | 'bob' | 'bun' | 'wavy';
+}
+
+export interface SimSkills {
+  culinary: number;     // 0..10
+  commerce: number;     // 0..10
+  engineering: number;  // 0..10
+  charisma: number;     // 0..10
+}
+
+export interface Sim {
+  id: string;
+  name: string;
+  roleTitle: string;
+  age: number;
+  isPlayable: boolean;
+  wallet: number;
+  homeBuildingId: string | null;
+  workBuildingId: string | null;
+  salaryPerShift: number;
+  x: number;
+  z: number;
+  targetX: number;
+  targetZ: number;
+  facing: number;
+  currentBuildingId: string | null;
+  activity: SimActivity;
+  activityLabel: string;
+  activityTimer: number;
+  needs: SimNeeds;
+  skills: SimSkills;
+  appearance: SimAppearance;
+  relationships: Record<string, number>; // simId -> 0..100
+  thought: string;
+  mood: number; // computed 0..100
+  autonomous: boolean;
+  insideHomeSlot?: string; // furniture slot id when visible inside home
+}
+
+export type FurnitureType =
+  | 'bed'
+  | 'sofa'
+  | 'kitchen'
+  | 'shower'
+  | 'tv_desk'
+  | 'dining_table'
+  | 'bookshelf'
+  | 'plant';
+
+export interface FurnitureItem {
+  id: string;
+  type: FurnitureType;
+  /** Local coordinates inside the home interior (-3..+3) */
+  localX: number;
+  localZ: number;
+  rotation: number;
+}
+
+export interface FurnitureCatalogItem {
+  type: FurnitureType;
+  name: string;
+  description: string;
+  cost: number;
+  comfortBonus: number;
+  needRestored: keyof SimNeeds;
+  restoreRate: number;
+  color: string;
+}
+
+export type BuildingTypeId =
+  | 'basque_townhouse'
+  | 'apartment_block'
+  | 'modern_villa'
+  | 'bakery_cafe'
+  | 'supermarket'
+  | 'pintxos_bar'
+  | 'tech_home_shop'
+  | 'agro_mill'
+  | 'craft_workshop'
+  | 'tech_factory'
+  | 'solar_plant'
+  | 'logistics_hub'
+  | 'plaza_park'
+  | 'road_tile';
+
+export interface BuildingDefinition {
+  typeId: BuildingTypeId;
+  name: string;
+  shortDesc: string;
+  category: BuildingCategory;
+  cost: number;
+  upkeepPerDay: number;
+  widthCells: number;
+  depthCells: number;
+  residentCapacity: number;
+  workerSlots: number;
+  powerDelta: number; // positive = generates kW, negative = consumes kW
+  produces?: GoodType;
+  productionRatePerHour?: number;
+  consumes?: GoodType[];
+  sells?: GoodType[];
+  basePrice?: number;
+  maxStock: number;
+  accentColor: string;
+  hasInterior?: boolean;
+  /** Which need visiting Sims primarily satisfy here */
+  visitorNeedBoost?: Partial<SimNeeds>;
+}
+
+export interface Building {
+  id: string;
+  typeId: BuildingTypeId;
+  name: string;
+  gx: number;
+  gz: number;
+  rotation: 0 | 1 | 2 | 3; // 0: South (+z), 1: East (+x), 2: North (-z), 3: West (-x)
+  level: number; // 1..3
+  stock: Record<GoodType, number>;
+  priceMultiplier: number; // 0.7..1.5 for shops
+  hiredNpcWorkers: number;
+  revenueToday: number;
+  revenueTotal: number;
+  salesToday: number;
+  condition: number; // 0..100
+  furniture: FurnitureItem[];
+  isOpen: boolean;
+}
+
+export interface DeliveryJob {
+  id: string;
+  fromBuildingId: string;
+  toBuildingId: string;
+  good: GoodType;
+  amount: number;
+  progress: number; // 0..1
+  waypoints: Array<{ x: number; z: number }>;
+  color: string;
+}
+
+export interface EconomySnapshot {
+  day: number;
+  treasury: number;
+  dailyShopRevenue: number;
+  dailyIndustryRevenue: number;
+  dailyTaxIncome: number;
+  dailyUpkeep: number;
+  population: number;
+  happiness: number;
+}
+
+export interface GameNotification {
+  id: string;
+  timestamp: number;
+  title: string;
+  message: string;
+  tone: 'info' | 'success' | 'warning' | 'economy';
+}
+
+export interface FloatingPopup {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  color: string;
+  createdAt: number;
+}
+
+export interface GameStateData {
+  version: number;
+  townName: string;
+  day: number;
+  timeOfDay: number; // 0..24 hours (e.g. 9.5 = 09:30)
+  treasury: number;
+  taxRate: number; // 0.05..0.25
+  weather: WeatherType;
+  buildings: Building[];
+  sims: Sim[];
+  deliveries: DeliveryJob[];
+  townStorage: Record<GoodType, number>;
+  economyHistory: EconomySnapshot[];
+  dailyStats: {
+    shopRevenue: number;
+    industryExportRevenue: number;
+    taxIncome: number;
+    upkeepPaid: number;
+    itemsSold: number;
+    goodsProduced: number;
+  };
+}
