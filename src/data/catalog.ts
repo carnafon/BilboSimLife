@@ -27,12 +27,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   basque_townhouse: {
     typeId: 'basque_townhouse',
     name: 'Casa Vasca Urbana',
-    shortDesc: 'Vivienda de piedra caliza con balcones e interior amueblable para 2 Sims.',
+    shortDesc: 'Vivienda de piedra caliza con jardín privado para ampliar sin invadir la acera (2 Baskis).',
     category: 'residential',
     cost: 1200,
     upkeepPerDay: 25,
-    widthCells: 2,
-    depthCells: 2,
+    widthCells: 3,
+    depthCells: 3,
     residentCapacity: 2,
     workerSlots: 0,
     powerDelta: -6,
@@ -43,12 +43,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   apartment_block: {
     typeId: 'apartment_block',
     name: 'Edificio Residencial',
-    shortDesc: 'Bloque europeo con miradores de ladrillo, balcones e interior amplio para 4 Sims.',
+    shortDesc: 'Bloque europeo con balcones y jardín perimetral amplio para ampliaciones (4 Baskis).',
     category: 'residential',
     cost: 2600,
     upkeepPerDay: 55,
-    widthCells: 3,
-    depthCells: 2,
+    widthCells: 4,
+    depthCells: 3,
     residentCapacity: 4,
     workerSlots: 0,
     powerDelta: -14,
@@ -59,12 +59,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   modern_villa: {
     typeId: 'modern_villa',
     name: 'Villa Contemporánea',
-    shortDesc: 'Residencia de lujo con ventanales, terraza y alto confort para 2 Sims.',
+    shortDesc: 'Residencia de lujo con ventanales y amplio jardín propio ampliable (2 Baskis).',
     category: 'residential',
     cost: 3400,
     upkeepPerDay: 70,
-    widthCells: 2,
-    depthCells: 2,
+    widthCells: 3,
+    depthCells: 3,
     residentCapacity: 2,
     workerSlots: 0,
     powerDelta: -10,
@@ -518,15 +518,17 @@ export const BUILDING_LIST = Object.values(BUILDING_CATALOG);
 export const FURNITURE_LIST = Object.values(FURNITURE_CATALOG);
 
 export const HOUSE_EXPANSION_TIERS = [
-  { level: 0, label: 'Planta Base', cost: 0, extraW: 0, extraD: 0, extraResidents: 0 },
-  { level: 1, label: 'Ampliación I (Salón + Ala)', cost: 950, extraW: 3.0, extraD: 2.2, extraResidents: 1 },
-  { level: 2, label: 'Ampliación II (Gran Mansión)', cost: 1850, extraW: 5.6, extraD: 4.0, extraResidents: 2 },
-  { level: 3, label: 'Ampliación III (Palacio Bilbaíno)', cost: 3100, extraW: 8.0, extraD: 5.8, extraResidents: 3 },
+  { level: 0, label: 'Planta Base (con Jardín)', cost: 0, extraW: 0, extraD: 0, extraResidents: 0 },
+  { level: 1, label: 'Ampliación I (Salón + Ala)', cost: 950, extraW: 1.4, extraD: 1.4, extraResidents: 1 },
+  { level: 2, label: 'Ampliación II (Gran Mansión)', cost: 1850, extraW: 2.8, extraD: 2.8, extraResidents: 2 },
+  { level: 3, label: 'Ampliación III (Palacio Bilbaíno)', cost: 3100, extraW: 4.0, extraD: 4.0, extraResidents: 3 },
 ] as const;
 
 export const MAX_HOUSE_EXPANSION = 3;
 export const FURNITURE_CLEARANCE = 0.14;
 export const INTERIOR_WALL_MARGIN = 0.28;
+/** Minimum private garden setback preserved inside every residential plot even at max expansion */
+export const GARDEN_MIN_SETBACK = 0.6;
 
 type HouseLike = { typeId: BuildingTypeId; expansionLevel?: number };
 type FurnishedHouseLike = {
@@ -535,27 +537,58 @@ type FurnishedHouseLike = {
   furniture: FurnitureItem[];
 };
 
-/** Returns exact playable interior dimensions (meters) including house expansions */
+/** Returns exact playable interior dimensions (meters) bounded strictly inside the house's garden plot */
 export function getHouseInteriorSize(b: HouseLike): {
   innerW: number;
   innerD: number;
+  plotW: number;
+  plotD: number;
+  gardenMarginX: number;
+  gardenMarginZ: number;
   expansionLevel: number;
   areaSqm: number;
   extraResidents: number;
 } {
   const def = BUILDING_CATALOG[b.typeId];
-  const baseW = def.widthCells * CELL_SIZE - 1.1;
-  const baseD = def.depthCells * CELL_SIZE - 1.1;
+  const plotW = def.widthCells * CELL_SIZE;
+  const plotD = def.depthCells * CELL_SIZE;
   const exp = Math.max(0, Math.min(MAX_HOUSE_EXPANSION, b.expansionLevel ?? 0));
   const tier = HOUSE_EXPANSION_TIERS[exp];
-  const innerW = def.category === 'residential' ? baseW + tier.extraW : baseW;
-  const innerD = def.category === 'residential' ? baseD + tier.extraD : baseD;
+
+  if (def.category === 'residential') {
+    // Base house sits centered with ~2.6m of private garden on every side;
+    // expansions grow cleanly into the garden without ever touching sidewalks or roads!
+    const baseW = Math.max(6.8, plotW - 5.2);
+    const baseD = Math.max(6.8, plotD - 5.2);
+    const maxW = plotW - GARDEN_MIN_SETBACK * 2;
+    const maxD = plotD - GARDEN_MIN_SETBACK * 2;
+    const innerW = Math.min(maxW, Number((baseW + tier.extraW).toFixed(2)));
+    const innerD = Math.min(maxD, Number((baseD + tier.extraD).toFixed(2)));
+    return {
+      innerW,
+      innerD,
+      plotW,
+      plotD,
+      gardenMarginX: Number(((plotW - innerW) / 2).toFixed(2)),
+      gardenMarginZ: Number(((plotD - innerD) / 2).toFixed(2)),
+      expansionLevel: exp,
+      areaSqm: Math.round(innerW * innerD),
+      extraResidents: tier.extraResidents,
+    };
+  }
+
+  const innerW = plotW - 1.1;
+  const innerD = plotD - 1.1;
   return {
     innerW,
     innerD,
-    expansionLevel: exp,
+    plotW,
+    plotD,
+    gardenMarginX: 0.55,
+    gardenMarginZ: 0.55,
+    expansionLevel: 0,
     areaSqm: Math.round(innerW * innerD),
-    extraResidents: def.category === 'residential' ? tier.extraResidents : 0,
+    extraResidents: 0,
   };
 }
 

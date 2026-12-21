@@ -597,8 +597,8 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   let interiorLight: THREE.PointLight | null = null;
   let alwaysShowInterior = false;
 
-  // Ground sidewalk / stone plinth (except road tile)
-  if (building.typeId !== 'road_tile') {
+  // Ground sidewalk / stone plinth (residential gets a lush private garden yard instead!)
+  if (building.typeId !== 'road_tile' && def.category !== 'residential') {
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(worldW - 0.14, 0.22, worldD - 0.14),
       def.category === 'industry' ? tex.mats.concrete : tex.mats.cobble,
@@ -610,8 +610,8 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
 
   // Selection highlight frame around footprint
   const selGeo = new THREE.RingGeometry(
-    Math.max(worldW, worldD) * 0.56,
-    Math.max(worldW, worldD) * 0.61,
+    Math.max(worldW, worldD) * 0.54,
+    Math.max(worldW, worldD) * 0.58,
     4,
   );
   selGeo.rotateX(-Math.PI / 2);
@@ -633,24 +633,131 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   const bd = worldD - 1.1;
 
   // =========================================================================
-  // RESIDENTIAL BUILDINGS (WITH CUTAWAY 3D INTERIOR, EXPANSIONS & 16 OBJECTS!)
+  // RESIDENTIAL BUILDINGS (PRIVATE GARDEN PLOT + EXPANDABLE HOUSE & INTERIOR!)
   // =========================================================================
   if (def.category === 'residential') {
-    const { innerW, innerD, expansionLevel } = getHouseInteriorSize(building);
+    const { innerW, innerD, gardenMarginX, gardenMarginZ, expansionLevel } = getHouseInteriorSize(building);
 
-    // 1) Cutaway Interior Group (grows dynamically with house expansions!)
-    interiorGroup = new THREE.Group();
+    // 0) Private Landscaped Garden Yard filling the full plot (worldW x worldD)
+    //    Remains visible in BOTH exterior and interior modes so expansions visibly grow into the garden!
+    const gardenGroup = new THREE.Group();
 
-    // Expanded stone foundation base underneath enlarged interior floor
-    if (expansionLevel > 0) {
-      const expPlinth = new THREE.Mesh(
-        new THREE.BoxGeometry(innerW + 0.45, 0.22, innerD + 0.45),
-        tex.mats.cobble,
-      );
-      expPlinth.position.y = 0.11;
-      addShadow(expPlinth, false, true);
-      interiorGroup.add(expPlinth);
+    // Stone sidewalk curb framing the residential lot
+    const lotCurb = new THREE.Mesh(
+      new THREE.BoxGeometry(worldW - 0.08, 0.12, worldD - 0.08),
+      tex.mats.cobble,
+    );
+    lotCurb.position.y = 0.06;
+    addShadow(lotCurb, false, true);
+    gardenGroup.add(lotCurb);
+
+    // Manicured green private garden lawn inside the curb
+    const lawnMat = new THREE.MeshStandardMaterial({
+      color: '#4f8f47',
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+    const lawn = new THREE.Mesh(
+      new THREE.BoxGeometry(worldW - 0.52, 0.15, worldD - 0.52),
+      lawnMat,
+    );
+    lawn.position.y = 0.085;
+    addShadow(lawn, false, true);
+    gardenGroup.add(lawn);
+
+    // Stone patio foundation directly underneath the current house walls (grows with expansion!)
+    const housePatio = new THREE.Mesh(
+      new THREE.BoxGeometry(innerW + 0.5, 0.22, innerD + 0.5),
+      tex.mats.cobble,
+    );
+    housePatio.position.y = 0.11;
+    addShadow(housePatio, false, true);
+    gardenGroup.add(housePatio);
+
+    // Cobblestone entrance walkway from the front door straight out to the front garden gate
+    const pathLen = Math.max(0.45, worldD / 2 - innerD / 2);
+    const frontPath = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 0.18, pathLen + 0.2),
+      tex.mats.cobble,
+    );
+    frontPath.position.set(0, 0.1, innerD / 2 + pathLen / 2);
+    addShadow(frontPath, false, true);
+    gardenGroup.add(frontPath);
+
+    // Low charming stone-and-hedge garden perimeter fence with open front gate (never touches road!)
+    const hedgeMat = new THREE.MeshStandardMaterial({ color: '#2f6d34', roughness: 0.88 });
+    const postMat = tex.mats.limestone;
+    const fHalfW = worldW / 2 - 0.22;
+    const fHalfD = worldD / 2 - 0.22;
+    const fenceH = 0.52;
+
+    // Back, Left & Right hedges
+    const backHedge = new THREE.Mesh(new THREE.BoxGeometry(worldW - 0.6, fenceH, 0.26), hedgeMat);
+    backHedge.position.set(0, 0.12 + fenceH / 2, -fHalfD);
+    const leftHedge = new THREE.Mesh(new THREE.BoxGeometry(0.26, fenceH, worldD - 0.6), hedgeMat);
+    leftHedge.position.set(-fHalfW, 0.12 + fenceH / 2, 0);
+    const rightHedge = new THREE.Mesh(new THREE.BoxGeometry(0.26, fenceH, worldD - 0.6), hedgeMat);
+    rightHedge.position.set(fHalfW, 0.12 + fenceH / 2, 0);
+    gardenGroup.add(addShadow(backHedge), addShadow(leftHedge), addShadow(rightHedge));
+
+    // Front hedges split left & right around the 2.3m entrance gate!
+    const gateHalf = 1.15;
+    const frontSegLen = Math.max(0.6, fHalfW - gateHalf - 0.12);
+    [-1, 1].forEach((side) => {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(frontSegLen, fenceH, 0.26), hedgeMat);
+      seg.position.set(side * (gateHalf + frontSegLen / 2 + 0.08), 0.12 + fenceH / 2, fHalfD);
+      const gatePost = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.82, 0.28), postMat);
+      gatePost.position.set(side * (gateHalf + 0.08), 0.52, fHalfD);
+      gardenGroup.add(addShadow(seg), addShadow(gatePost));
+    });
+
+    // Corner limestone pillars
+    [
+      [-fHalfW, -fHalfD],
+      [fHalfW, -fHalfD],
+      [-fHalfW, fHalfD],
+      [fHalfW, fHalfD],
+    ].forEach(([cx, cz]) => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.78, 0.3), postMat);
+      pillar.position.set(cx, 0.5, cz);
+      gardenGroup.add(addShadow(pillar));
+    });
+
+    // Garden greenery & flower beds in the yard margins (auto-cleared cleanly as house expands!)
+    if (gardenMarginX >= 1.4 && gardenMarginZ >= 1.4) {
+      const flowerColors = ['#e11d48', '#f59e0b', '#a855f7', '#ec4899'];
+      const shrubSpots: Array<[number, number, number]> = [
+        [-fHalfW + 0.9, -fHalfD + 0.9, 0],
+        [fHalfW - 0.9, -fHalfD + 0.9, 1],
+        [-fHalfW + 0.95, fHalfD - 0.9, 2],
+        [fHalfW - 0.95, fHalfD - 0.9, 3],
+      ];
+      for (const [sx, sz, idx] of shrubSpots) {
+        const bush = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.46, 1),
+          new THREE.MeshStandardMaterial({ color: idx % 2 === 0 ? '#2e7d32' : '#388e3c', roughness: 0.86 }),
+        );
+        bush.position.set(sx, 0.48, sz);
+        const blossom = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.22, 0),
+          new THREE.MeshStandardMaterial({ color: flowerColors[idx], roughness: 0.75 }),
+        );
+        blossom.position.set(sx + 0.14, 0.72, sz + 0.1);
+        gardenGroup.add(addShadow(bush), blossom);
+      }
+
+      // Small ornamental tree in a back corner when plenty of garden margin remains (Level 0–1)
+      if (gardenMarginX >= 1.8 && gardenMarginZ >= 1.8) {
+        const yardTree = createDetailedTree(0.62, Math.abs(building.gx * 7 + building.gz));
+        yardTree.position.set(-fHalfW + 1.15, 0.15, -fHalfD + 1.15);
+        gardenGroup.add(yardTree);
+      }
     }
+
+    root.add(gardenGroup);
+
+    // 1) Cutaway Interior Group (grows dynamically inside the garden with house expansions!)
+    interiorGroup = new THREE.Group();
 
     const floor = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.16, 0.08, innerD - 0.16), tex.mats.woodFloor);
     floor.position.y = 0.24;
@@ -671,7 +778,7 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
 
     // Cozy rug(s) scaled with the house expansion
     const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6 + expansionLevel * 0.55, 0.03, 1.9 + expansionLevel * 0.35),
+      new THREE.BoxGeometry(2.6 + expansionLevel * 0.45, 0.03, 1.9 + expansionLevel * 0.3),
       new THREE.MeshStandardMaterial({ color: '#9f1239', roughness: 0.95 }),
     );
     rug.position.set(0, 0.29, 0.2);
@@ -679,10 +786,10 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
 
     if (expansionLevel >= 2) {
       const loungeRug = new THREE.Mesh(
-        new THREE.BoxGeometry(2.4, 0.03, 2.0),
+        new THREE.BoxGeometry(2.3, 0.03, 1.9),
         new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.95 }),
       );
-      loungeRug.position.set(innerW * 0.26, 0.29, -innerD * 0.18);
+      loungeRug.position.set(innerW * 0.25, 0.29, -innerD * 0.18);
       interiorGroup.add(loungeRug);
     }
 
@@ -697,61 +804,63 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
     interiorGroup.add(interiorLight);
     root.add(interiorGroup);
 
-    // 2) Exterior Architectural Shell
+    // 2) Exterior Architectural Shell — matches innerW x innerD so the 3D house
+    //    physically expands into its private garden without ever touching the sidewalk/road!
     exteriorShell = new THREE.Group();
+    const houseW = innerW;
+    const houseD = innerD;
     const extraFloors = building.level - 1 + (expansionLevel >= 2 ? 1 : 0);
+    const frontWinCols = houseW >= 10.5 ? 3 : 2;
+    const sideWinCols = houseD >= 9.2 ? 3 : 2;
 
     if (building.typeId === 'basque_townhouse') {
       const stories = 2 + extraFloors;
       const storyH = 2.85;
       const totalH = stories * storyH;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(bw, totalH, bd), tex.mats.limestone);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(houseW, totalH, houseD), tex.mats.limestone);
       body.position.y = 0.22 + totalH / 2;
       addShadow(body);
       exteriorShell.add(body);
 
-      // Ground stone base band & wooden front door
-      const baseBand = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.16, 0.9, bd + 0.16), tex.mats.darkConcrete);
+      const baseBand = new THREE.Mesh(new THREE.BoxGeometry(houseW + 0.16, 0.9, houseD + 0.16), tex.mats.darkConcrete);
       baseBand.position.y = 0.65;
       exteriorShell.add(baseBand);
 
       const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.25, 0.18), tex.mats.woodWarm);
-      door.position.set(0, 1.35, bd / 2 + 0.04);
+      door.position.set(0, 1.35, houseD / 2 + 0.04);
       exteriorShell.add(door);
 
       addFacadeWindows(exteriorShell, tex, {
-        width: bw,
-        depth: bd,
+        width: houseW,
+        depth: houseD,
         floors: stories,
         startY: 0.22,
         floorHeight: storyH,
-        colsFront: 2,
-        colsSide: 2,
+        colsFront: frontWinCols,
+        colsSide: sideWinCols,
         withBalconies: true,
       });
-      addPitchedRoof(exteriorShell, tex.mats.roofTerracotta, bw, bd, 0.22 + totalH, 2.2);
+      addPitchedRoof(exteriorShell, tex.mats.roofTerracotta, houseW, houseD, 0.22 + totalH, 2.2);
     } else if (building.typeId === 'apartment_block') {
       const stories = 3 + extraFloors;
       const storyH = 2.75;
       const totalH = stories * storyH;
 
-      // Ground floor limestone arcade + upper terracotta brick stories (Classic Bilbao Ensanche!)
       const groundH = 3.1;
-      const groundMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, groundH, bd), tex.mats.limestone);
+      const groundMesh = new THREE.Mesh(new THREE.BoxGeometry(houseW, groundH, houseD), tex.mats.limestone);
       groundMesh.position.y = 0.22 + groundH / 2;
       const upperH = totalH - groundH;
-      const upperMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, upperH, bd), tex.mats.brick);
+      const upperMesh = new THREE.Mesh(new THREE.BoxGeometry(houseW, upperH, houseD), tex.mats.brick);
       upperMesh.position.y = 0.22 + groundH + upperH / 2;
       addShadow(groundMesh);
       addShadow(upperMesh);
       exteriorShell.add(groundMesh, upperMesh);
 
-      // Iconic white glass bay-window mirador on center facade
       const mirador = new THREE.Mesh(
         new THREE.BoxGeometry(2.6, upperH - 0.5, 0.72),
         WHITE_TRIM_MAT,
       );
-      mirador.position.set(0, 0.22 + groundH + upperH / 2, bd / 2 + 0.34);
+      mirador.position.set(0, 0.22 + groundH + upperH / 2, houseD / 2 + 0.34);
       addShadow(mirador);
       exteriorShell.add(mirador);
 
@@ -759,71 +868,69 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
         new THREE.BoxGeometry(2.2, upperH - 1.0, 0.1),
         tex.mats.windowGlass,
       );
-      miradorGlass.position.set(0, 0.22 + groundH + upperH / 2, bd / 2 + 0.72);
+      miradorGlass.position.set(0, 0.22 + groundH + upperH / 2, houseD / 2 + 0.72);
       exteriorShell.add(miradorGlass);
 
-      // Entrance portal
       const door = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.4, 0.2), tex.mats.woodWarm);
-      door.position.set(0, 1.42, bd / 2 + 0.06);
+      door.position.set(0, 1.42, houseD / 2 + 0.06);
       exteriorShell.add(door);
 
       addFacadeWindows(exteriorShell, tex, {
-        width: bw,
-        depth: bd,
+        width: houseW,
+        depth: houseD,
         floors: stories - 1,
         startY: 0.22 + groundH,
         floorHeight: storyH,
-        colsFront: 3,
-        colsSide: 2,
+        colsFront: Math.max(3, frontWinCols),
+        colsSide: sideWinCols,
         withBalconies: true,
       });
-      addPitchedRoof(exteriorShell, tex.mats.roofSlate, bw, bd, 0.22 + totalH, 2.0);
+      addPitchedRoof(exteriorShell, tex.mats.roofSlate, houseW, houseD, 0.22 + totalH, 2.0);
     } else if (building.typeId === 'modern_villa') {
       const stories = 2 + extraFloors;
       const floorH = 2.95;
       const totalH = stories * floorH;
-      const mainVol = new THREE.Mesh(new THREE.BoxGeometry(bw, totalH, bd), tex.mats.plasterCream);
+      const mainVol = new THREE.Mesh(new THREE.BoxGeometry(houseW, totalH, houseD), tex.mats.plasterCream);
       mainVol.position.y = 0.22 + totalH / 2;
       addShadow(mainVol);
       exteriorShell.add(mainVol);
 
-      // Architectural cantilevered timber overhang + large glass sliders
-      const woodBand = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.5, 0.36, bd + 0.5), tex.mats.woodWarm);
+      const woodBand = new THREE.Mesh(new THREE.BoxGeometry(houseW + 0.45, 0.36, houseD + 0.45), tex.mats.woodWarm);
       woodBand.position.y = 0.22 + floorH;
       addShadow(woodBand);
       exteriorShell.add(woodBand);
 
-      const glassWall = new THREE.Mesh(new THREE.BoxGeometry(bw - 1.2, 2.3, 0.14), tex.mats.windowGlass);
-      glassWall.position.set(0, 1.55, bd / 2 + 0.04);
+      const glassWall = new THREE.Mesh(new THREE.BoxGeometry(houseW - 1.2, 2.3, 0.14), tex.mats.windowGlass);
+      glassWall.position.set(0, 1.55, houseD / 2 + 0.04);
       exteriorShell.add(glassWall);
 
-      const upperGlass = new THREE.Mesh(new THREE.BoxGeometry(bw - 1.4, 2.1, 0.14), tex.mats.windowGlass);
-      upperGlass.position.set(0, 0.22 + floorH + 1.5, bd / 2 + 0.04);
+      const upperGlass = new THREE.Mesh(new THREE.BoxGeometry(houseW - 1.4, 2.1, 0.14), tex.mats.windowGlass);
+      upperGlass.position.set(0, 0.22 + floorH + 1.5, houseD / 2 + 0.04);
       exteriorShell.add(upperGlass);
 
-      // Flat roof terrace with glass railing & parapet
-      const roofCap = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.35, 0.32, bd + 0.35), tex.mats.darkConcrete);
+      const roofCap = new THREE.Mesh(new THREE.BoxGeometry(houseW + 0.32, 0.32, houseD + 0.32), tex.mats.darkConcrete);
       roofCap.position.y = 0.22 + totalH + 0.16;
       exteriorShell.add(roofCap);
 
-      const terraceGlass = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.3, 0.9, 0.08), tex.mats.shopGlass);
-      terraceGlass.position.set(0, 0.22 + totalH + 0.72, bd / 2 - 0.1);
+      const terraceGlass = new THREE.Mesh(new THREE.BoxGeometry(houseW - 0.3, 0.9, 0.08), tex.mats.shopGlass);
+      terraceGlass.position.set(0, 0.22 + totalH + 0.72, houseD / 2 - 0.1);
       exteriorShell.add(terraceGlass);
     }
 
-    // Visual exterior architectural conservatory/veranda when expanded!
-    if (expansionLevel >= 1) {
+    // Visual exterior architectural porch/canopy (bounded strictly inside front garden margin!)
+    if (expansionLevel >= 1 && gardenMarginZ >= 0.85) {
+      const porchDepth = Math.min(0.85, gardenMarginZ - 0.25);
       const porch = new THREE.Mesh(
-        new THREE.BoxGeometry(bw * 0.72, 0.18, 0.95),
+        new THREE.BoxGeometry(houseW * 0.56, 0.18, porchDepth),
         tex.mats.woodWarm,
       );
-      porch.position.set(0, 0.3, bd / 2 + 0.44);
+      porch.position.set(0, 0.3, houseD / 2 + porchDepth / 2);
       addShadow(porch, false, true);
       const canopy = new THREE.Mesh(
-        new THREE.BoxGeometry(bw * 0.74, 0.12, 1.05),
+        new THREE.BoxGeometry(houseW * 0.58, 0.12, porchDepth + 0.08),
         tex.mats.shopGlass,
       );
-      canopy.position.set(0, 2.65, bd / 2 + 0.48);
+      canopy.position.set(0, 2.65, houseD / 2 + porchDepth / 2);
       exteriorShell.add(porch, canopy);
     }
 

@@ -225,13 +225,27 @@ function getOutdoorSolidBoxes(buildings: Building[], ignoreBuildingId?: string |
     const def = BUILDING_CATALOG[b.typeId];
     if (def.typeId === 'road_tile' || def.category === 'civic') continue;
     const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
-    // Exterior wall dimensions (worldW - 1.1) plus Baski radius
-    boxes.push({
-      cx: center.x,
-      cz: center.z,
-      hw: (def.widthCells * CELL_SIZE - 0.9) / 2 + SIM_RADIUS,
-      hd: (def.depthCells * CELL_SIZE - 0.9) / 2 + SIM_RADIUS,
-    });
+    if (def.category === 'residential') {
+      // Residential solid box matches actual current house walls (leaving the surrounding garden walkable!)
+      const { innerW, innerD } = getHouseInteriorSize(b);
+      const rotated = b.rotation === 1 || b.rotation === 3;
+      const wallW = rotated ? innerD : innerW;
+      const wallD = rotated ? innerW : innerD;
+      boxes.push({
+        cx: center.x,
+        cz: center.z,
+        hw: (wallW + 0.15) / 2 + SIM_RADIUS,
+        hd: (wallD + 0.15) / 2 + SIM_RADIUS,
+      });
+    } else {
+      // Non-residential exterior wall dimensions (worldW - 1.1) plus Baski radius
+      boxes.push({
+        cx: center.x,
+        cz: center.z,
+        hw: (def.widthCells * CELL_SIZE - 0.9) / 2 + SIM_RADIUS,
+        hd: (def.depthCells * CELL_SIZE - 0.9) / 2 + SIM_RADIUS,
+      });
+    }
   }
   return boxes;
 }
@@ -660,6 +674,83 @@ export class AuthoritativeWorldSim {
 
   constructor(initialState: GameStateData) {
     this.state = initialState;
+    this.migrateLegacyResidentialPlots();
+  }
+
+  /**
+   * Ensures residential houses from older saves (which previously lacked a garden buffer)
+   * sit cleanly on non-overlapping garden plots away from sidewalks and roads.
+   */
+  private migrateLegacyResidentialPlots() {
+    const isConflict = (b: Building, gx: number, gz: number): boolean => {
+      const def = BUILDING_CATALOG[b.typeId];
+      const cells = getOccupiedCells(gx, gz, def.widthCells, def.depthCells);
+      for (const c of cells) {
+        if (c.gx < GRID_MIN_X || c.gx > GRID_MAX_X || c.gz < GRID_MIN_Z || c.gz > GRID_MAX_Z) return true;
+        if (isRiverOrQuayCell(c.gx, c.gz) || isBuiltInRoadCell(c.gx, c.gz)) return true;
+      }
+      for (const other of this.state.buildings) {
+        if (other.id === b.id) continue;
+        const oDef = BUILDING_CATALOG[other.typeId];
+        const oCells = getOccupiedCells(other.gx, other.gz, oDef.widthCells, oDef.depthCells);
+        if (cells.some((c) => oCells.some((oc) => oc.gx === c.gx && oc.gz === c.gz))) return true;
+      }
+      return false;
+    };
+
+    const preferredById: Record<string, { gx: number; gz: number; rotation: 0 | 1 | 2 | 3 }> = {
+      b_casa_abando: { gx: -5, gz: -4, rotation: 0 },
+      b_edificio_casco: { gx: -5, gz: -10, rotation: 0 },
+      b_villa_parque: { gx: 2, gz: -10, rotation: 0 },
+    };
+
+    for (const b of this.state.buildings) {
+      const def = BUILDING_CATALOG[b.typeId];
+      if (def.category !== 'residential') continue;
+      if (!isConflict(b, b.gx, b.gz)) continue;
+
+      const oldCenter = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+      let moved = false;
+
+      const pref = preferredById[b.id];
+      if (pref && !isConflict(b, pref.gx, pref.gz)) {
+        b.gx = pref.gx;
+        b.gz = pref.gz;
+        b.rotation = pref.rotation;
+        moved = true;
+      }
+
+      if (!moved) {
+        // Search expanding ring around original grid location for the closest clear residential garden plot
+        for (let rad = 1; rad <= 10 && !moved; rad++) {
+          for (let dz = -rad; dz <= rad && !moved; dz++) {
+            for (let dx = -rad; dx <= rad && !moved; dx++) {
+              const candX = b.gx + dx;
+              const candZ = b.gz + dz;
+              if (!isConflict(b, candX, candZ)) {
+                b.gx = candX;
+                b.gz = candZ;
+                moved = true;
+              }
+            }
+          }
+        }
+      }
+
+      if (moved) {
+        const newCenter = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+        const shiftX = newCenter.x - oldCenter.x;
+        const shiftZ = newCenter.z - oldCenter.z;
+        for (const sim of this.state.sims) {
+          if (sim.currentBuildingId === b.id) {
+            sim.x += shiftX;
+            sim.z += shiftZ;
+            sim.targetX += shiftX;
+            sim.targetZ += shiftZ;
+          }
+        }
+      }
+    }
   }
 
   public canPlaceBuilding(typeId: BuildingTypeId, gx: number, gz: number): { ok: boolean; reason?: string } {

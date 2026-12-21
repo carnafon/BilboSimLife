@@ -3,18 +3,18 @@ import { getBuildingEntranceWorld, BUILDING_CATALOG } from './catalog';
 
 function starterHomeFurniture(prefix: string, wideApartment = false): FurnitureItem[] {
   const items: FurnitureItem[] = [
-    { id: `${prefix}_bed`, type: 'bed', localX: -2.2, localZ: -2.0, rotation: 0 },
-    { id: `${prefix}_kitchen`, type: 'kitchen', localX: 1.55, localZ: -2.65, rotation: 0 },
-    { id: `${prefix}_shower`, type: 'shower', localX: -2.45, localZ: 2.4, rotation: Math.PI / 2 },
+    { id: `${prefix}_bed`, type: 'bed', localX: -2.15, localZ: -1.95, rotation: 0 },
+    { id: `${prefix}_kitchen`, type: 'kitchen', localX: 1.55, localZ: -2.6, rotation: 0 },
+    { id: `${prefix}_shower`, type: 'shower', localX: -2.4, localZ: 2.35, rotation: Math.PI / 2 },
     { id: `${prefix}_sofa`, type: 'sofa', localX: 1.6, localZ: 2.15, rotation: Math.PI },
-    { id: `${prefix}_table`, type: 'dining_table', localX: 1.8, localZ: -0.35, rotation: 0 },
-    { id: `${prefix}_plant`, type: 'plant', localX: -2.65, localZ: 0.45, rotation: 0 },
+    { id: `${prefix}_table`, type: 'dining_table', localX: 1.75, localZ: -0.35, rotation: 0 },
+    { id: `${prefix}_plant`, type: 'plant', localX: -2.6, localZ: 0.45, rotation: 0 },
   ];
   if (wideApartment) {
     items.push(
       { id: `${prefix}_tv`, type: 'tv_desk', localX: 4.1, localZ: 2.55, rotation: Math.PI },
       { id: `${prefix}_book`, type: 'bookshelf', localX: -4.35, localZ: -0.1, rotation: 0 },
-      { id: `${prefix}_coffee`, type: 'coffee_bar', localX: 4.35, localZ: -2.65, rotation: 0 },
+      { id: `${prefix}_coffee`, type: 'coffee_bar', localX: 4.35, localZ: -2.6, rotation: 0 },
     );
   }
   return items;
@@ -28,7 +28,7 @@ export function createInitialGameState(): GameStateData {
       typeId: 'basque_townhouse',
       name: 'Casa Abando',
       gx: -5,
-      gz: -3,
+      gz: -4,
       rotation: 0,
       level: 1,
       expansionLevel: 0,
@@ -65,8 +65,8 @@ export function createInitialGameState(): GameStateData {
       typeId: 'apartment_block',
       name: 'Edificio Casco Viejo',
       gx: -5,
-      gz: -6,
-      rotation: 2,
+      gz: -10,
+      rotation: 0,
       level: 1,
       expansionLevel: 0,
       stock: { food: 0, goods: 0, tech: 0, energy: 0 },
@@ -137,9 +137,9 @@ export function createInitialGameState(): GameStateData {
       id: 'b_villa_parque',
       typeId: 'modern_villa',
       name: 'Villa Mirador Norte',
-      gx: 5,
-      gz: -6,
-      rotation: 2,
+      gx: 2,
+      gz: -10,
+      rotation: 0,
       level: 1,
       expansionLevel: 0,
       stock: { food: 0, goods: 0, tech: 0, energy: 0 },
