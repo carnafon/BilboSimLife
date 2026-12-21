@@ -33,7 +33,9 @@ class PostgresPersistence implements PersistenceBackend {
     this.pool = new Pool({
       connectionString: databaseUrl,
       ssl: isLocal ? false : { rejectUnauthorized: false },
-      max: 6,
+      max: 3,
+      connectionTimeoutMillis: 8000,
+      idleTimeoutMillis: 15000,
     });
   }
 

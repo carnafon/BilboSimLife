@@ -100,7 +100,9 @@ export class AuthService {
         this.pool = new Pool({
           connectionString: dbUrl,
           ssl: isLocal ? false : { rejectUnauthorized: false },
-          max: 4,
+          max: 2,
+          connectionTimeoutMillis: 8000,
+          idleTimeoutMillis: 15000,
         });
         await this.pool.query(`
           CREATE TABLE IF NOT EXISTS user_accounts (

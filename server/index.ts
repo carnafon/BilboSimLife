@@ -14,6 +14,7 @@ const PORT = Number(process.env.PORT || 3001);
 const DIST_DIR = path.resolve(process.cwd(), 'dist');
 
 async function main() {
+  console.log(`[Boot] Starting BilboSimLife server on port ${PORT} (Google OAuth: ${Boolean(process.env.GOOGLE_CLIENT_ID?.trim())})`);
   const persistence = await createPersistenceBackend();
   const worlds = new PersistentWorldManager(persistence);
   await worlds.bootstrap();
