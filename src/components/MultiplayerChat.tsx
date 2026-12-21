@@ -9,7 +9,9 @@ export const MultiplayerChat: React.FC = () => {
   const sendChatMessage = useGameStore((s) => s.sendChatMessage);
   const selectSim = useGameStore((s) => s.selectSim);
 
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
   const [text, setText] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -32,16 +34,16 @@ export const MultiplayerChat: React.FC = () => {
     return (
       <button
         onClick={() => setOpen(true)}
-        className="pointer-events-auto fixed right-3 bottom-52 z-20 glass-panel rounded-2xl px-3 py-2 flex items-center gap-2 text-xs font-bold text-white hover:bg-slate-800/80 transition cursor-pointer"
+        className="pointer-events-auto fixed top-[6.6rem] right-2.5 lg:top-auto lg:right-3 lg:bottom-52 z-20 glass-panel rounded-2xl px-2.5 sm:px-3 py-2 flex items-center gap-1.5 sm:gap-2 text-xs font-bold text-white hover:bg-slate-800/80 transition cursor-pointer"
       >
         <MessageSquare className="w-4 h-4 text-emerald-400" />
-        Chat ({players.length} online)
+        <span className="hidden sm:inline">Chat</span> ({players.length})
       </button>
     );
   }
 
   return (
-    <section className="pointer-events-auto fixed right-3 bottom-52 z-20 w-72 glass-panel rounded-2xl overflow-hidden flex flex-col border border-slate-700/60">
+    <section className="pointer-events-auto fixed inset-x-2 bottom-[5.4rem] sm:inset-x-auto sm:right-3 sm:bottom-52 z-30 lg:z-20 sm:w-72 glass-panel rounded-2xl overflow-hidden flex flex-col border border-slate-700/60 shadow-2xl">
       {/* Header */}
       <div className="px-3 py-2 bg-slate-900/75 border-b border-slate-800 flex items-center justify-between">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -52,7 +54,7 @@ export const MultiplayerChat: React.FC = () => {
         </div>
         <button
           onClick={() => setOpen(false)}
-          className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
+          className="text-slate-400 hover:text-white p-1 cursor-pointer"
           title="Minimizar chat"
         >
           <ChevronDown className="w-4 h-4" />

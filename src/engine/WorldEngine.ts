@@ -17,12 +17,21 @@ import {
 } from './VehicleFactory';
 import { EnvironmentRig, buildBilbaoEnvironment } from './EnvironmentBuilder';
 import { mpClient } from '../multiplayer/mpClient';
+import { touchInput } from './touchInputBridge';
 
 interface AmbientCar {
   visual: VehicleVisual;
   loop: Array<{ x: number; z: number }>;
   t: number;
   speed: number;
+}
+
+interface ActivePointerInfo {
+  x: number;
+  y: number;
+  downX: number;
+  downY: number;
+  pointerType: string;
 }
 
 export interface ScreenPopupItem {
@@ -35,6 +44,8 @@ export interface ScreenPopupItem {
   isNameplate?: boolean;
 }
 
+const TILT_PRESETS = [0.86, 0.46, 1.18] as const;
+
 export class WorldEngine {
   private container: HTMLElement;
   private onPopupsUpdate?: (items: ScreenPopupItem[]) => void;
@@ -44,6 +55,7 @@ export class WorldEngine {
   private camera: THREE.PerspectiveCamera;
   private textures: TextureLibrary;
   private env: EnvironmentRig;
+  private resizeObserver: ResizeObserver | null = null;
 
   private buildingHandles = new Map<string, BuildingMeshHandle>();
   private simRigs = new Map<string, SimVisualRig>();
@@ -71,7 +83,7 @@ export class WorldEngine {
   private camAzimuth = 0.42;
   private desiredAzimuth = 0.42;
 
-  // Input state
+  // Input state (mouse + multi-touch)
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -79,6 +91,15 @@ export class WorldEngine {
   private dragMode: 'none' | 'pan' | 'orbit' = 'none';
   private pointerDownPos = { x: 0, y: 0 };
   private lastPointerPos = { x: 0, y: 0 };
+  private activePointers = new Map<number, ActivePointerInfo>();
+  private hadMultiTouch = false;
+  private lastPinchDist = 0;
+  private lastPinchAngle = 0;
+  private lastPinchMid = { x: 0, y: 0 };
+  private lastTiltPresetReq = 0;
+  private tiltPresetIdx = 0;
+  private lastResetCamReq = 0;
+  private baskiJoyThrottle = 0;
 
   // Lifecycle tracking
   private rafId = 0;
@@ -97,24 +118,34 @@ export class WorldEngine {
     const quality = useGameStore.getState().graphicsQuality;
     this.lastQuality = quality;
 
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = container.clientHeight || window.innerHeight;
+    const isPortrait = initH > initW;
+    if (isPortrait) {
+      this.camDistance = 64;
+      this.desiredDistance = 64;
+    }
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.setSize(initW, initH);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.style.display = 'block';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
 
     this.camera = new THREE.PerspectiveCamera(
-      46,
-      (container.clientWidth || 1280) / (container.clientHeight || 720),
+      isPortrait ? 52 : 46,
+      initW / Math.max(1, initH),
       0.5,
       900,
     );
@@ -277,11 +308,18 @@ export class WorldEngine {
     dom.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onResize);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver.observe(this.container);
+    }
   }
 
   private onContextMenu = (e: MouseEvent) => {
@@ -292,6 +330,8 @@ export class WorldEngine {
     if (this.disposed) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    if (w <= 0 || h <= 0) return;
+    this.camera.fov = h > w ? 52 : 46;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -333,78 +373,186 @@ export class WorldEngine {
     return this.raycaster.ray.intersectPlane(this.groundPlane, pt) ? pt : null;
   }
 
+  private getTwoPointerMetrics() {
+    const pts = Array.from(this.activePointers.values());
+    const p1 = pts[0];
+    const p2 = pts[1];
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    return {
+      dist: Math.hypot(dx, dy),
+      angle: Math.atan2(dy, dx),
+      mid: { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 },
+    };
+  }
+
   private onPointerDown = (e: PointerEvent) => {
-    this.pointerDownPos = { x: e.clientX, y: e.clientY };
-    this.lastPointerPos = { x: e.clientX, y: e.clientY };
-    if (e.button === 2 || e.button === 1 || e.shiftKey) {
-      this.dragMode = 'orbit';
-    } else if (e.button === 0) {
-      this.dragMode = 'pan';
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
+
+    this.activePointers.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      downX: e.clientX,
+      downY: e.clientY,
+      pointerType: e.pointerType,
+    });
+
+    if (this.activePointers.size === 1) {
+      this.hadMultiTouch = false;
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.lastPointerPos = { x: e.clientX, y: e.clientY };
+      if (e.pointerType === 'touch') {
+        this.dragMode = useGameStore.getState().touchDragMode;
+      } else if (e.button === 2 || e.button === 1 || e.shiftKey) {
+        this.dragMode = 'orbit';
+      } else if (e.button === 0) {
+        this.dragMode = 'pan';
+      }
+    } else if (this.activePointers.size >= 2) {
+      this.hadMultiTouch = true;
+      this.dragMode = 'none';
+      const m = this.getTwoPointerMetrics();
+      this.lastPinchDist = m.dist;
+      this.lastPinchAngle = m.angle;
+      this.lastPinchMid = m.mid;
     }
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    this.updatePointerNDC(e);
-    const dx = e.clientX - this.lastPointerPos.x;
-    const dy = e.clientY - this.lastPointerPos.y;
-    this.lastPointerPos = { x: e.clientX, y: e.clientY };
+    const tracked = this.activePointers.get(e.pointerId);
+    if (tracked) {
+      tracked.x = e.clientX;
+      tracked.y = e.clientY;
+    }
 
-    const movedSinceDown = Math.hypot(
-      e.clientX - this.pointerDownPos.x,
-      e.clientY - this.pointerDownPos.y,
-    );
+    // Two-finger multi-touch: pinch zoom + twist rotate + vertical tilt
+    if (this.activePointers.size >= 2 && tracked) {
+      const m = this.getTwoPointerMetrics();
+      if (this.lastPinchDist > 12 && m.dist > 12) {
+        const ratio = Math.max(0.85, Math.min(1.18, this.lastPinchDist / m.dist));
+        this.desiredDistance = Math.max(10, Math.min(96, this.desiredDistance * ratio));
+      }
 
-    if (this.dragMode === 'orbit' && movedSinceDown > 3) {
-      this.desiredAzimuth -= dx * 0.0065;
-      this.desiredPolar = Math.max(0.32, Math.min(1.36, this.desiredPolar - dy * 0.0055));
-      useGameStore.getState().setFollowSelectedSim(false);
-    } else if (this.dragMode === 'pan' && movedSinceDown > 5) {
-      const panScale = this.camDistance * 0.0016;
-      const forward = new THREE.Vector3(-Math.sin(this.camAzimuth), 0, -Math.cos(this.camAzimuth));
-      const right = new THREE.Vector3(Math.cos(this.camAzimuth), 0, -Math.sin(this.camAzimuth));
-      this.desiredTarget.addScaledVector(right, -dx * panScale);
-      this.desiredTarget.addScaledVector(forward, dy * panScale);
-      this.clampCameraTarget();
+      let dAngle = m.angle - this.lastPinchAngle;
+      if (dAngle > Math.PI) dAngle -= Math.PI * 2;
+      if (dAngle < -Math.PI) dAngle += Math.PI * 2;
+      if (Math.abs(dAngle) < 0.45) {
+        this.desiredAzimuth -= dAngle * 0.9;
+      }
+
+      const midDy = m.mid.y - this.lastPinchMid.y;
+      if (Math.abs(midDy) < 40) {
+        this.desiredPolar = Math.max(0.32, Math.min(1.36, this.desiredPolar - midDy * 0.0045));
+      }
+
+      this.lastPinchDist = m.dist;
+      this.lastPinchAngle = m.angle;
+      this.lastPinchMid = m.mid;
       if (useGameStore.getState().followSelectedSim) {
         useGameStore.getState().setFollowSelectedSim(false);
       }
+      return;
     }
 
-    // Update live build-mode ghost preview
-    const store = useGameStore.getState();
-    if (store.mode === 'build' && store.buildToolType) {
-      const hit = this.raycastGround();
-      if (hit) {
-        const def = BUILDING_CATALOG[store.buildToolType];
-        const gx = Math.round(hit.x / CELL_SIZE - (def.widthCells - 1) / 2);
-        const gz = Math.round(hit.z / CELL_SIZE - (def.depthCells - 1) / 2);
-        this.hoverCell = { gx, gz };
-        this.updateBuildGhost(store.buildToolType, gx, gz);
+    this.updatePointerNDC(e);
+
+    if (tracked && !this.hadMultiTouch) {
+      const dx = e.clientX - this.lastPointerPos.x;
+      const dy = e.clientY - this.lastPointerPos.y;
+      this.lastPointerPos = { x: e.clientX, y: e.clientY };
+
+      const movedSinceDown = Math.hypot(
+        e.clientX - this.pointerDownPos.x,
+        e.clientY - this.pointerDownPos.y,
+      );
+      const dragThreshold = e.pointerType === 'touch' ? 9 : 4;
+
+      if (this.dragMode === 'orbit' && movedSinceDown > dragThreshold) {
+        const rotScale = e.pointerType === 'touch' ? 0.0075 : 0.0065;
+        this.desiredAzimuth -= dx * rotScale;
+        this.desiredPolar = Math.max(0.32, Math.min(1.36, this.desiredPolar - dy * 0.0055));
+        if (useGameStore.getState().followSelectedSim) {
+          useGameStore.getState().setFollowSelectedSim(false);
+        }
+      } else if (this.dragMode === 'pan' && movedSinceDown > dragThreshold) {
+        const panScale = this.camDistance * (e.pointerType === 'touch' ? 0.0019 : 0.0016);
+        const forward = new THREE.Vector3(-Math.sin(this.camAzimuth), 0, -Math.cos(this.camAzimuth));
+        const right = new THREE.Vector3(Math.cos(this.camAzimuth), 0, -Math.sin(this.camAzimuth));
+        this.desiredTarget.addScaledVector(right, -dx * panScale);
+        this.desiredTarget.addScaledVector(forward, dy * panScale);
+        this.clampCameraTarget();
+        if (useGameStore.getState().followSelectedSim) {
+          useGameStore.getState().setFollowSelectedSim(false);
+        }
       }
-    } else {
-      this.buildGhost.visible = false;
-      this.hoverCell = null;
+    }
+
+    // Update live build-mode ghost preview on desktop mouse hover
+    if (e.pointerType !== 'touch') {
+      const store = useGameStore.getState();
+      if (store.mode === 'build' && store.buildToolType) {
+        const hit = this.raycastGround();
+        if (hit) {
+          const def = BUILDING_CATALOG[store.buildToolType];
+          const gx = Math.round(hit.x / CELL_SIZE - (def.widthCells - 1) / 2);
+          const gz = Math.round(hit.z / CELL_SIZE - (def.depthCells - 1) / 2);
+          this.hoverCell = { gx, gz };
+          this.updateBuildGhost(store.buildToolType, gx, gz);
+        }
+      } else if (!store.pendingBuildPlacement) {
+        this.buildGhost.visible = false;
+        this.hoverCell = null;
+      }
     }
   };
 
   private onPointerUp = (e: PointerEvent) => {
-    const moved = Math.hypot(
-      e.clientX - this.pointerDownPos.x,
-      e.clientY - this.pointerDownPos.y,
-    );
-    const wasButton = e.button;
-    this.dragMode = 'none';
+    const tracked = this.activePointers.get(e.pointerId);
+    if (!tracked) return;
 
-    // Only treat as click if pointer didn't drag
-    if (moved < 6) {
-      this.updatePointerNDC(e);
-      if (wasButton === 2) {
-        const st = useGameStore.getState();
-        if (st.mode === 'build') st.rotateBuildTool();
-        return;
+    try {
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
+        this.renderer.domElement.releasePointerCapture(e.pointerId);
       }
-      if (wasButton === 0) {
-        this.handleSceneClick();
+    } catch {
+      // ignore
+    }
+
+    this.activePointers.delete(e.pointerId);
+
+    const isTouch = tracked.pointerType === 'touch';
+    const moved = Math.hypot(e.clientX - tracked.downX, e.clientY - tracked.downY);
+    const tapThreshold = isTouch ? 14 : 6;
+    const wasButton = e.button;
+
+    if (this.activePointers.size === 1) {
+      // Transition cleanly back to 1 remaining finger without jump
+      const [remaining] = Array.from(this.activePointers.values());
+      this.pointerDownPos = { x: remaining.x, y: remaining.y };
+      this.lastPointerPos = { x: remaining.x, y: remaining.y };
+      this.dragMode = 'none';
+      return;
+    }
+
+    if (this.activePointers.size === 0) {
+      const wasMulti = this.hadMultiTouch;
+      this.dragMode = 'none';
+      this.hadMultiTouch = false;
+
+      if (e.type === 'pointerup' && !wasMulti && moved < tapThreshold) {
+        this.updatePointerNDC(e);
+        if (!isTouch && wasButton === 2) {
+          const st = useGameStore.getState();
+          if (st.mode === 'build') st.rotateBuildTool();
+          return;
+        }
+        if (isTouch || wasButton === 0) {
+          this.handleSceneClick(isTouch);
+        }
       }
     }
   };
@@ -418,26 +566,53 @@ export class WorldEngine {
   private updateBuildGhost(typeId: BuildingTypeId, gx: number, gz: number) {
     const def = BUILDING_CATALOG[typeId];
     const center = getBuildingWorldCenter(gx, gz, def.widthCells, def.depthCells);
-    const check = useGameStore.getState().canPlaceBuilding(typeId, gx, gz);
+    const store = useGameStore.getState();
+    const check = store.canPlaceBuilding(typeId, gx, gz);
 
     this.buildGhost.visible = true;
     const h = typeId === 'road_tile' ? 0.35 : def.category === 'civic' ? 1.0 : 5.0;
     this.buildGhost.scale.set(def.widthCells * CELL_SIZE - 0.2, h, def.depthCells * CELL_SIZE - 0.2);
     this.buildGhost.position.set(center.x, h / 2 + 0.1, center.z);
+    this.buildGhost.rotation.y = (store.buildRotation * Math.PI) / 2;
     const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
     mat.color.set(check.ok ? '#22c55e' : '#ef4444');
+    return check;
   }
 
-  private handleSceneClick() {
+  private handleSceneClick(isTouch = false) {
     const store = useGameStore.getState();
 
-    // 1. BUILD MODE PLACEMENT
+    // 1. BUILD MODE PLACEMENT (Touch uses tap-to-preview + confirm or double-tap same cell)
     if (store.mode === 'build' && store.buildToolType) {
       const hit = this.raycastGround();
       if (!hit) return;
       const def = BUILDING_CATALOG[store.buildToolType];
       const gx = Math.round(hit.x / CELL_SIZE - (def.widthCells - 1) / 2);
       const gz = Math.round(hit.z / CELL_SIZE - (def.depthCells - 1) / 2);
+
+      if (isTouch) {
+        const pending = store.pendingBuildPlacement;
+        if (
+          pending &&
+          pending.typeId === store.buildToolType &&
+          pending.gx === gx &&
+          pending.gz === gz &&
+          pending.ok
+        ) {
+          store.confirmPendingBuildPlacement();
+          return;
+        }
+        const check = this.updateBuildGhost(store.buildToolType, gx, gz);
+        store.setPendingBuildPlacement({
+          typeId: store.buildToolType,
+          gx,
+          gz,
+          ok: check.ok,
+          reason: check.reason,
+        });
+        return;
+      }
+
       store.placeBuilding(store.buildToolType, gx, gz, store.buildRotation);
       return;
     }
@@ -564,6 +739,72 @@ export class WorldEngine {
     }
   }
 
+  private handleTouchBridge(dt: number) {
+    // Continuous hold-button zoom & orbit
+    if (touchInput.zoomDir !== 0) {
+      const factor = 1 + touchInput.zoomDir * 1.15 * dt;
+      this.desiredDistance = Math.max(10, Math.min(96, this.desiredDistance * factor));
+    }
+    if (touchInput.orbitDir !== 0) {
+      this.desiredAzimuth += touchInput.orbitDir * 1.75 * dt;
+    }
+
+    // One-shot tilt preset cycle
+    if (touchInput.tiltPresetRequest !== this.lastTiltPresetReq) {
+      this.lastTiltPresetReq = touchInput.tiltPresetRequest;
+      this.tiltPresetIdx = (this.tiltPresetIdx + 1) % TILT_PRESETS.length;
+      this.desiredPolar = TILT_PRESETS[this.tiltPresetIdx];
+    }
+
+    // One-shot reset camera view
+    if (touchInput.resetCameraRequest !== this.lastResetCamReq) {
+      this.lastResetCamReq = touchInput.resetCameraRequest;
+      this.desiredTarget.set(0, 0.5, -6);
+      this.desiredDistance = this.camera.aspect < 1 ? 62 : 50;
+      this.desiredPolar = 0.86;
+      this.desiredAzimuth = 0.42;
+      if (useGameStore.getState().followSelectedSim) {
+        useGameStore.getState().setFollowSelectedSim(false);
+      }
+    }
+
+    // Virtual analog joystick (camera pan OR direct Baski walking)
+    const mag = Math.hypot(touchInput.joyX, touchInput.joyY);
+    if (mag > 0.08) {
+      const forward = new THREE.Vector3(-Math.sin(this.camAzimuth), 0, -Math.cos(this.camAzimuth));
+      const right = new THREE.Vector3(Math.cos(this.camAzimuth), 0, -Math.sin(this.camAzimuth));
+
+      if (touchInput.joyTarget === 'camera') {
+        const speed = this.camDistance * 0.82 * dt;
+        this.desiredTarget.addScaledVector(right, touchInput.joyX * speed);
+        this.desiredTarget.addScaledVector(forward, -touchInput.joyY * speed);
+        this.clampCameraTarget();
+        if (useGameStore.getState().followSelectedSim) {
+          useGameStore.getState().setFollowSelectedSim(false);
+        }
+      } else {
+        this.baskiJoyThrottle -= dt;
+        if (this.baskiJoyThrottle <= 0) {
+          this.baskiJoyThrottle = 0.16;
+          const store = useGameStore.getState();
+          const activeSim = store.sims.find((s) => s.id === store.selectedSimId);
+          if (activeSim && activeSim.isPlayable) {
+            const step = 3.6;
+            const moveVec = new THREE.Vector3()
+              .addScaledVector(right, touchInput.joyX)
+              .addScaledVector(forward, -touchInput.joyY)
+              .normalize();
+            const tx = Math.max(-52, Math.min(52, activeSim.x + moveVec.x * step));
+            const tz = Math.max(-48, Math.min(48, activeSim.z + moveVec.z * step));
+            store.commandSimMove(activeSim.id, tx, tz, true);
+          }
+        }
+      }
+    } else {
+      this.baskiJoyThrottle = 0;
+    }
+  }
+
   private projectPopups() {
     if (!this.onPopupsUpdate) return;
     const popups = useGameStore.getState().popups;
@@ -662,6 +903,7 @@ export class WorldEngine {
     }
 
     this.handleKeyboardPan(dt);
+    this.handleTouchBridge(dt);
     this.updateCameraTransform(Math.min(1, dt * 8.5));
 
     // Update sky, shadows, reflective river, streetlamps, rain
@@ -669,8 +911,14 @@ export class WorldEngine {
     const sunAngle = ((freshState.timeOfDay - 6) / 24) * Math.PI * 2;
     const nightFactor = 1 - Math.max(0, Math.min(1, (Math.sin(sunAngle) + 0.08) / 0.38));
 
-    // Toggle build grid
+    // Toggle build grid & sync touch pending placement ghost
     this.buildGridHelper.visible = freshState.mode === 'build';
+    if (freshState.mode === 'build' && freshState.pendingBuildPlacement) {
+      const p = freshState.pendingBuildPlacement;
+      this.updateBuildGhost(p.typeId, p.gx, p.gz);
+    } else if (freshState.mode !== 'build' || !freshState.buildToolType) {
+      this.buildGhost.visible = false;
+    }
 
     // Update buildings (selection outline, interior cutaway mode, animated smoke/fountains)
     for (const [id, handle] of this.buildingHandles.entries()) {
@@ -768,11 +1016,15 @@ export class WorldEngine {
     dom.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
     dom.removeEventListener('wheel', this.onWheel);
     dom.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
 
     this.env.dispose();
     this.textures.dispose();

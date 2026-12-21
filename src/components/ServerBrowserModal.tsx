@@ -83,48 +83,48 @@ export const ServerBrowserModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
-      <div className="glass-panel rounded-3xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden border border-slate-700/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-2.5 sm:p-4">
+      <div className="glass-panel rounded-2xl sm:rounded-3xl w-full max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden border border-slate-700/70">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700/60">
-          <div>
-            <h2 className="font-display font-extrabold text-xl text-white flex items-center gap-2">
-              <Globe className="w-5 h-5 text-emerald-400" />
-              Servidores Persistentes Multijugador
+        <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700/60 gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display font-extrabold text-base sm:text-xl text-white flex items-center gap-2">
+              <Globe className="w-5 h-5 text-emerald-400 shrink-0" />
+              <span className="truncate">Servidores Multijugador</span>
             </h2>
-            <div className="flex flex-wrap items-center gap-2.5 mt-1 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-400">
               <span className="flex items-center gap-1">
                 <span
                   className={`w-2 h-2 rounded-full ${
                     mpSocketOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'
                   }`}
                 />
-                {mpSocketOnline ? `Red online${mpPingMs ? ` (${mpPingMs} ms)` : ''}` : 'Conectando al servidor...'}
+                {mpSocketOnline ? `Red online${mpPingMs ? ` (${mpPingMs} ms)` : ''}` : 'Conectando...'}
               </span>
               <span>•</span>
               <span className="flex items-center gap-1 text-sky-300">
                 <Database className="w-3 h-3" />
-                Persistencia: {mpStorageKind === 'postgres' ? 'PostgreSQL Cloud' : 'Disco Persistente'}
+                {mpStorageKind === 'postgres' ? 'PostgreSQL Cloud' : 'Disco Persistente'}
               </span>
             </div>
           </div>
           <button
             onClick={() => setShow(false)}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Player Identity & Baski Bar */}
-        <div className="px-6 py-3 bg-slate-900/65 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 flex-1 min-w-[180px]">
+        <div className="px-4 py-2.5 sm:px-6 sm:py-3 bg-slate-900/65 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 flex-1 min-w-[160px]">
             <span
               className="w-8 h-8 rounded-full shrink-0 border-2 border-white/30 shadow"
               style={{ backgroundColor: mpProfile.color }}
             />
-            <div className="flex flex-col">
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+            <div className="flex flex-col min-w-0 flex-1">
+              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold truncate">
                 {authUser ? `Cuenta: ${authUser.email}` : 'Tu nombre de Baski'}
               </span>
               <input
@@ -132,18 +132,18 @@ export const ServerBrowserModal: React.FC = () => {
                 value={mpProfile.name}
                 maxLength={22}
                 onChange={(e) => updatePlayerProfile({ name: e.target.value })}
-                className="bg-transparent text-sm font-bold text-white focus:outline-none border-b border-slate-700 focus:border-sky-400 pb-0.5 w-40"
+                className="bg-transparent text-sm font-bold text-white focus:outline-none border-b border-slate-700 focus:border-sky-400 pb-0.5 w-full max-w-[180px]"
               />
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 mr-1">
+            <div className="flex items-center gap-1.5 mr-1">
               {PLAYER_COLORS.map((c) => (
                 <button
                   key={c}
                   onClick={() => updatePlayerProfile({ color: c })}
-                  className={`w-4 h-4 rounded-full cursor-pointer transition ${
+                  className={`w-5 h-5 sm:w-4 sm:h-4 rounded-full cursor-pointer transition ${
                     mpProfile.color === c ? 'ring-2 ring-white scale-110' : 'opacity-70 hover:opacity-100'
                   }`}
                   style={{ backgroundColor: c }}
@@ -163,37 +163,37 @@ export const ServerBrowserModal: React.FC = () => {
               className="px-2.5 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
             >
               <User className="w-3.5 h-3.5" />
-              {authUser ? 'Cuenta' : 'Entrar / Gmail'}
+              {authUser ? 'Cuenta' : 'Entrar'}
             </button>
           </div>
         </div>
 
         {/* Tabs */}
-        <div className="px-6 pt-3 flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-6 pt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1 bg-slate-900/75 p-1 rounded-xl border border-slate-800">
             <button
               onClick={() => {
                 setTab('list');
                 setErrorMsg(null);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
                 tab === 'list' ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
               <Server className="w-3.5 h-3.5" />
-              Servidores Activos ({mpServerList.length})
+              Activos ({mpServerList.length})
             </button>
             <button
               onClick={() => {
                 setTab('create');
                 setErrorMsg(null);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
                 tab === 'create' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
               }`}
             >
               <Plus className="w-3.5 h-3.5" />
-              Crear Servidor Persistente
+              Crear Servidor
             </button>
           </div>
 
@@ -209,7 +209,7 @@ export const ServerBrowserModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="p-6 pt-4 overflow-y-auto flex-1 flex flex-col gap-3">
+        <div className="p-4 sm:p-6 pt-3 sm:pt-4 overflow-y-auto flex-1 flex flex-col gap-3">
           {errorMsg && (
             <div className="px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-xs text-rose-200">
               {errorMsg}

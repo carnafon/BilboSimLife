@@ -56,30 +56,30 @@ export const EconomyModal: React.FC = () => {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
-      <div className="glass-panel rounded-3xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden border border-slate-700/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-2.5 sm:p-4">
+      <div className="glass-panel rounded-2xl sm:rounded-3xl w-full max-w-5xl max-h-[92dvh] flex flex-col overflow-hidden border border-slate-700/70">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700/60">
-          <div>
-            <h2 className="font-display font-extrabold text-xl text-white flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-sky-400" />
-              Economía, Tiendas y Cadena Industrial de BilboSim
+        <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700/60 gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display font-extrabold text-base sm:text-xl text-white flex items-center gap-2">
+              <Building2 className="w-5 h-5 text-sky-400 shrink-0" />
+              <span className="truncate">Economía, Tiendas e Industria</span>
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 hidden sm:block">
               Las fábricas del Polígono Sur suministran por puente a las tiendas del Casco Urbano, donde compran tus Sims.
             </p>
           </div>
           <button
             onClick={() => setShow(false)}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex flex-col gap-5">
+        <div className="p-3.5 sm:p-6 overflow-y-auto flex flex-col gap-4 sm:gap-5">
           {/* KPI Strip */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 sm:gap-3">
             <div className="bg-slate-900/75 rounded-2xl p-3.5 border border-slate-800">
               <div className="text-[11px] text-slate-400 flex items-center gap-1">
                 <Coins className="w-3.5 h-3.5 text-emerald-400" /> Tesorería
@@ -282,9 +282,9 @@ export const EconomyModal: React.FC = () => {
           </div>
 
           {/* Historical Chart */}
-          <div className="bg-slate-900/65 rounded-2xl p-4 border border-slate-800">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-display font-bold text-sm text-white">
+          <div className="bg-slate-900/65 rounded-2xl p-3.5 sm:p-4 border border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="font-display font-bold text-xs sm:text-sm text-white">
                 Balance Diario Histórico (Ingresos vs Mantenimiento)
               </h3>
               <div className="flex items-center gap-3 text-[11px]">
@@ -296,29 +296,31 @@ export const EconomyModal: React.FC = () => {
                 </span>
               </div>
             </div>
-            <div className="grid grid-cols-8 gap-2 h-28 items-end">
-              {recentHistory.map((h) => {
-                const income = h.dailyShopRevenue + h.dailyIndustryRevenue + h.dailyTaxIncome;
-                const incH = Math.max(8, Math.round((income / maxBar) * 100));
-                const expH = Math.max(8, Math.round((h.dailyUpkeep / maxBar) * 100));
-                return (
-                  <div key={h.day} className="flex flex-col items-center gap-1 h-full justify-end">
-                    <div className="flex items-end gap-1 h-20 w-full justify-center">
-                      <div
-                        title={`Ingresos Día ${h.day}: €${income}`}
-                        className="w-4 rounded-t-md bg-emerald-400/85"
-                        style={{ height: `${incH}%` }}
-                      />
-                      <div
-                        title={`Gastos Día ${h.day}: €${h.dailyUpkeep}`}
-                        className="w-4 rounded-t-md bg-rose-400/80"
-                        style={{ height: `${expH}%` }}
-                      />
+            <div className="overflow-x-auto no-scrollbar">
+              <div className="grid grid-cols-8 gap-2 h-28 items-end min-w-[320px]">
+                {recentHistory.map((h) => {
+                  const income = h.dailyShopRevenue + h.dailyIndustryRevenue + h.dailyTaxIncome;
+                  const incH = Math.max(8, Math.round((income / maxBar) * 100));
+                  const expH = Math.max(8, Math.round((h.dailyUpkeep / maxBar) * 100));
+                  return (
+                    <div key={h.day} className="flex flex-col items-center gap-1 h-full justify-end">
+                      <div className="flex items-end gap-1 h-20 w-full justify-center">
+                        <div
+                          title={`Ingresos Día ${h.day}: €${income}`}
+                          className="w-3 sm:w-4 rounded-t-md bg-emerald-400/85"
+                          style={{ height: `${incH}%` }}
+                        />
+                        <div
+                          title={`Gastos Día ${h.day}: €${h.dailyUpkeep}`}
+                          className="w-3 sm:w-4 rounded-t-md bg-rose-400/80"
+                          style={{ height: `${expH}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] text-slate-400">D{h.day}</span>
                     </div>
-                    <span className="text-[10px] text-slate-400">Día {h.day}</span>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

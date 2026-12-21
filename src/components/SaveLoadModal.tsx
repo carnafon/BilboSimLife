@@ -59,24 +59,24 @@ export const SaveLoadModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
-      <div className="glass-panel rounded-3xl w-full max-w-xl overflow-hidden border border-slate-700/70">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700/60">
-          <h2 className="font-display font-bold text-lg text-white flex items-center gap-2">
-            <Save className="w-5 h-5 text-emerald-400" />
-            Guardar, Cargar y Exportar Partida
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-2.5 sm:p-4">
+      <div className="glass-panel rounded-2xl sm:rounded-3xl w-full max-w-xl max-h-[92dvh] flex flex-col overflow-hidden border border-slate-700/70">
+        <div className="flex items-center justify-between px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-700/60 gap-2">
+          <h2 className="font-display font-bold text-base sm:text-lg text-white flex items-center gap-2 truncate">
+            <Save className="w-5 h-5 text-emerald-400 shrink-0" />
+            <span className="truncate">Guardar y Cargar Partida</span>
           </h2>
           <button
             onClick={() => setShow(false)}
-            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 flex flex-col gap-4">
+        <div className="p-4 sm:p-5 overflow-y-auto flex flex-col gap-4">
           {/* Save new slot */}
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
               value={slotName}
@@ -86,7 +86,7 @@ export const SaveLoadModal: React.FC = () => {
             />
             <button
               onClick={handleSave}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center gap-1.5 cursor-pointer transition"
+              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-1.5 cursor-pointer transition"
             >
               <Save className="w-4 h-4" />
               Guardar
@@ -112,12 +112,12 @@ export const SaveLoadModal: React.FC = () => {
               slots.map((slot) => (
                 <div
                   key={slot.key}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/80 border border-slate-800"
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900/80 border border-slate-800"
                 >
-                  <div>
-                    <div className="text-sm font-bold text-white flex items-center gap-2">
-                      {slot.name === 'autosave' ? 'Autoguardado' : slot.name}
-                      <span className="text-[11px] font-medium text-emerald-400">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white flex flex-wrap items-center gap-x-2">
+                      <span className="truncate">{slot.name === 'autosave' ? 'Autoguardado' : slot.name}</span>
+                      <span className="text-[11px] font-medium text-emerald-400 shrink-0">
                         Día {slot.day} · €{Math.round(slot.treasury).toLocaleString('es-ES')}
                       </span>
                     </div>
@@ -127,7 +127,7 @@ export const SaveLoadModal: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => {
                         if (loadFromSlot(slot.name)) setShow(false);
@@ -155,7 +155,7 @@ export const SaveLoadModal: React.FC = () => {
           </div>
 
           {/* Export / Import JSON + Reset */}
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800">
             <button
               onClick={handleExport}
               className="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"

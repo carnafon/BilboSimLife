@@ -14,6 +14,7 @@ import { MultiplayerChat } from './components/MultiplayerChat';
 import { AuthModal } from './components/AuthModal';
 import { BaskiCreatorModal } from './components/BaskiCreatorModal';
 import { SocialFamilyModal } from './components/SocialFamilyModal';
+import { TouchControls } from './components/TouchControls';
 import { useGameStore } from './store/useGameStore';
 
 export function App() {
@@ -36,9 +37,9 @@ export function App() {
   }, []);
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-slate-950">
+    <main className="relative w-screen h-[100dvh] overflow-hidden bg-slate-950">
       {/* Full-bleed 3D WebGL Realistic World */}
-      <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      <div ref={mountRef} className="w-full h-full touch-none cursor-grab active:cursor-grabbing" />
 
       {/* Projected 3D Floating Economy Popups & Multiplayer Nameplates */}
       <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
@@ -52,7 +53,7 @@ export function App() {
               borderColor: p.isNameplate ? p.color : 'rgba(255,255,255,0.1)',
             }}
             className={`absolute font-display font-bold px-2 py-0.5 rounded-full bg-slate-950/80 border shadow-lg whitespace-nowrap flex items-center gap-1.5 ${
-              p.isNameplate ? 'text-[11px]' : 'text-xs font-extrabold'
+              p.isNameplate ? 'text-[10px] sm:text-[11px]' : 'text-[11px] sm:text-xs font-extrabold'
             }`}
           >
             {p.isNameplate && (
@@ -67,6 +68,7 @@ export function App() {
       <TopBar />
       <ToastNotifications />
       <ZoneShortcuts />
+      <TouchControls />
       <InspectorPanel />
       <MultiplayerChat />
       <SimPanel />

@@ -65,6 +65,24 @@ export interface CameraRequest {
   followSimId?: string | null;
 }
 
+export interface PendingBuildPlacement {
+  typeId: BuildingTypeId;
+  gx: number;
+  gz: number;
+  ok: boolean;
+  reason?: string;
+}
+
+function detectTouchControlsDefault(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.innerWidth < 1024
+  );
+}
+
 function loadInitialOrAutosave(): GameStateData {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
@@ -110,8 +128,11 @@ export interface GameStore extends GameStateData {
   interiorBuildingId: string | null;
   buildToolType: BuildingTypeId | null;
   buildRotation: 0 | 1 | 2 | 3;
+  pendingBuildPlacement: PendingBuildPlacement | null;
   furnitureToolType: FurnitureType | null;
   followSelectedSim: boolean;
+  touchControlsVisible: boolean;
+  touchDragMode: 'pan' | 'orbit';
   graphicsQuality: GraphicsQuality;
   soundEnabled: boolean;
   showEconomyModal: boolean;
@@ -155,8 +176,12 @@ export interface GameStore extends GameStateData {
   exitInterior: () => void;
   setBuildTool: (typeId: BuildingTypeId | null) => void;
   rotateBuildTool: () => void;
+  setPendingBuildPlacement: (pending: PendingBuildPlacement | null) => void;
+  confirmPendingBuildPlacement: () => boolean;
   setFurnitureTool: (type: FurnitureType | null) => void;
   setFollowSelectedSim: (follow: boolean) => void;
+  setTouchControlsVisible: (visible: boolean) => void;
+  setTouchDragMode: (mode: 'pan' | 'orbit') => void;
   setGraphicsQuality: (q: GraphicsQuality) => void;
   toggleSound: () => void;
   setWeather: (w: WeatherType) => void;
@@ -191,7 +216,7 @@ export interface GameStore extends GameStateData {
   buyFurniture: (buildingId: string, type: FurnitureType, localX?: number, localZ?: number) => boolean;
   removeFurniture: (buildingId: string, furnitureId: string) => void;
   spawnNewSim: (homeBuildingId: string, customBaski?: BaskiCustomProfile) => boolean;
-  commandSimMove: (simId: string, worldX: number, worldZ: number) => void;
+  commandSimMove: (simId: string, worldX: number, worldZ: number, silent?: boolean) => void;
   commandSimAtBuilding: (
     simId: string,
     buildingId: string,
@@ -243,11 +268,11 @@ const initialSnapshot = cloneState(soloEngine.state);
 
 export const useGameStore = create<GameStore>((set, get) => {
   /** Shared dispatcher: sends action to persistent server when online, or runs locally in solo mode */
-  const runAction = (action: ClientAction, soundKind: 'click' | 'build' = 'click'): boolean => {
+  const runAction = (action: ClientAction, soundKind: 'click' | 'build' | 'none' = 'click'): boolean => {
     const state = get();
     if (state.mpConnectedServer) {
       if (soundKind === 'build') soundManager.playBuild();
-      else soundManager.playClick();
+      else if (soundKind === 'click') soundManager.playClick();
       mpClient.dispatchAction(action, (err) => {
         soundManager.playError();
         get().pushNotification('Acción rechazada', err, 'warning');
@@ -266,7 +291,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       return false;
     }
     if (soundKind === 'build') soundManager.playBuild();
-    else soundManager.playClick();
+    else if (soundKind === 'click') soundManager.playClick();
 
     set((s) => ({
       ...cloneState(soloEngine.state),
@@ -293,6 +318,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       selectedSimId: payload.yourSimId ?? payload.state.sims[0]?.id ?? null,
       selectedBuildingId: null,
       interiorBuildingId: null,
+      pendingBuildPlacement: null,
       mode: 'life',
       showServerModal: false,
       showWelcome: false,
@@ -316,8 +342,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     interiorBuildingId: null,
     buildToolType: null,
     buildRotation: 0,
+    pendingBuildPlacement: null,
     furnitureToolType: null,
     followSelectedSim: false,
+    touchControlsVisible: detectTouchControlsDefault(),
+    touchDragMode: 'pan',
     graphicsQuality: 'high',
     soundEnabled: true,
     showEconomyModal: false,
@@ -372,6 +401,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         const patch: Partial<GameStore> = {
           mode,
           buildToolType: mode === 'build' ? state.buildToolType ?? 'basque_townhouse' : null,
+          pendingBuildPlacement: null,
           furnitureToolType: mode === 'interior' ? state.furnitureToolType : null,
         };
         if (mode !== 'interior') patch.interiorBuildingId = null;
@@ -428,6 +458,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         interiorBuildingId: buildingId,
         selectedBuildingId: buildingId,
         buildToolType: null,
+        pendingBuildPlacement: null,
         followSelectedSim: false,
         cameraRequest: {
           id: ++cameraReqCounter,
@@ -443,13 +474,14 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     exitInterior: () => {
       soundManager.playClick();
-      set({ mode: 'life', interiorBuildingId: null, furnitureToolType: null });
+      set({ mode: 'life', interiorBuildingId: null, furnitureToolType: null, pendingBuildPlacement: null });
     },
 
     setBuildTool: (typeId) => {
       soundManager.playClick();
       set({
         buildToolType: typeId,
+        pendingBuildPlacement: null,
         mode: typeId ? 'build' : 'town',
         interiorBuildingId: null,
         followSelectedSim: false,
@@ -459,6 +491,28 @@ export const useGameStore = create<GameStore>((set, get) => {
     rotateBuildTool: () => {
       soundManager.playClick();
       set((s) => ({ buildRotation: ((s.buildRotation + 1) % 4) as 0 | 1 | 2 | 3 }));
+    },
+
+    setPendingBuildPlacement: (pendingBuildPlacement) => {
+      set({ pendingBuildPlacement });
+    },
+
+    confirmPendingBuildPlacement: () => {
+      const state = get();
+      const pending = state.pendingBuildPlacement;
+      if (!pending) return false;
+      const check = state.canPlaceBuilding(pending.typeId, pending.gx, pending.gz);
+      if (!check.ok) {
+        soundManager.playError();
+        if (check.reason) state.pushNotification('Parcela no válida', check.reason, 'warning');
+        set({ pendingBuildPlacement: { ...pending, ok: false, reason: check.reason } });
+        return false;
+      }
+      const placed = state.placeBuilding(pending.typeId, pending.gx, pending.gz, state.buildRotation);
+      if (placed) {
+        set({ pendingBuildPlacement: null });
+      }
+      return placed;
     },
 
     setFurnitureTool: (furnitureToolType) => {
@@ -476,6 +530,16 @@ export const useGameStore = create<GameStore>((set, get) => {
             ? { id: ++cameraReqCounter, x: sim.x, y: 1, z: sim.z, distance: 18, polar: 0.95, followSimId: sim.id }
             : state.cameraRequest,
       }));
+    },
+
+    setTouchControlsVisible: (touchControlsVisible) => {
+      soundManager.playClick();
+      set({ touchControlsVisible });
+    },
+
+    setTouchDragMode: (touchDragMode) => {
+      soundManager.playClick();
+      set({ touchDragMode });
     },
 
     setGraphicsQuality: (graphicsQuality) => {
@@ -777,8 +841,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     spawnNewSim: (homeBuildingId, customBaski) =>
       runAction({ type: 'spawnNewSim', homeBuildingId, customBaski }, 'build'),
 
-    commandSimMove: (simId, worldX, worldZ) => {
-      runAction({ type: 'commandSimMove', simId, worldX, worldZ });
+    commandSimMove: (simId, worldX, worldZ, silent = false) => {
+      runAction({ type: 'commandSimMove', simId, worldX, worldZ }, silent ? 'none' : 'click');
     },
 
     commandSimAtBuilding: (simId, buildingId, preferredAction) => {

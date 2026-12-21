@@ -62,7 +62,10 @@ export const InspectorPanel: React.FC = () => {
   );
 
   return (
-    <aside className="pointer-events-auto fixed top-20 right-3 z-20 w-80 max-h-[calc(100vh-14.5rem)] overflow-y-auto glass-panel rounded-2xl p-3.5 flex flex-col gap-3">
+    <aside className="pointer-events-auto fixed inset-x-2 bottom-2 md:inset-x-auto md:top-20 md:right-3 md:bottom-auto z-30 md:z-20 md:w-80 max-h-[62dvh] md:max-h-[calc(100dvh-14.5rem)] overflow-y-auto glass-panel rounded-2xl p-3.5 safe-bottom md:pb-3.5 flex flex-col gap-3 shadow-2xl">
+      {/* Mobile Bottom-Sheet Visual Drag Handle */}
+      <div className="md:hidden w-10 h-1 rounded-full bg-slate-600/70 mx-auto -mt-1 mb-0.5 shrink-0" />
+
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-slate-700/60 pb-2.5">
         <div className="min-w-0">
@@ -86,7 +89,7 @@ export const InspectorPanel: React.FC = () => {
         </div>
         <button
           onClick={() => selectBuilding(null)}
-          className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+          className="p-1.5 rounded-xl bg-slate-800/80 md:bg-transparent hover:bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>

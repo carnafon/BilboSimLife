@@ -80,10 +80,11 @@ export const AuthModal: React.FC = () => {
           }
         },
       });
+      const btnWidth = Math.min(340, Math.max(240, (googleBtnRef.current.clientWidth || 300) - 8));
       window.google.accounts.id.renderButton(googleBtnRef.current, {
         theme: 'filled_black',
         size: 'large',
-        width: 360,
+        width: btnWidth,
         text: 'continue_with',
         shape: 'pill',
       });
@@ -146,11 +147,11 @@ export const AuthModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
-      <div className="glass-panel rounded-3xl w-full max-w-md overflow-hidden border border-slate-700/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-2.5 sm:p-4">
+      <div className="glass-panel rounded-2xl sm:rounded-3xl w-full max-w-md max-h-[92dvh] overflow-y-auto border border-slate-700/70">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700/60">
-          <h2 className="font-display font-extrabold text-lg text-white flex items-center gap-2">
+        <div className="flex items-center justify-between px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-700/60 sticky top-0 bg-slate-950/85 backdrop-blur-md z-10">
+          <h2 className="font-display font-extrabold text-base sm:text-lg text-white flex items-center gap-2">
             <User className="w-5 h-5 text-sky-400" />
             {authUser ? 'Mi Cuenta BilboSimLife' : 'Cuenta y Acceso'}
           </h2>

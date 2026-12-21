@@ -17,6 +17,11 @@
   - **Polígono Industrial (Margen Sur):** molino agroalimentario, taller de muebles, acería/fábrica tecnológica, planta solar fotovoltaica y centro logístico con camiones 3D cruzando los puentes sobre La Ría.
 - **Gráficos 3D PBR realistas (`Three.js`):**
   - Texturas PBR procedimentales con mapas de normales, cielo físico (`Sky`), sombras suaves, reflejos IBL (`PMREM`), agua reflectante animada en La Ría (`Water`), iluminación nocturna y clima cambiante (Sol, Nublado, Lluvia con asfalto húmedo).
+- **Diseño 100% Responsive y Controles Táctiles (Móvil / Tablet):**
+  - **Gestos multitáctiles nativos en el mundo 3D:** arrastrar con 1 dedo (modo Mover mapa o Rotar 3D intercambiable), pellizco con 2 dedos para zoom, giro con 2 dedos para rotar la cámara e inclinación vertical con 2 dedos.
+  - **Controles táctiles en pantalla (`TouchControls`):** joystick analógico virtual (conmutable entre **Cámara** y caminar directamente con tu **Baski**), botones táctiles de zoom continuo (`+`/`-`), rotación 3D (`↺`/`↻`), ciclos de inclinación y alternador de modo 1-dedo.
+  - **Construcción táctil asistida:** toca una parcela para previsualizar el edificio en 3D (verde/rojo) y confirma o gira 90° desde la barra flotante.
+  - **HUD adaptable a cualquier pantalla:** barra superior compacta con menú desplegable móvil, panel de Baski colapsable en cajón inferior, inspector como hoja inferior en móviles, chat minimizable y soporte para áreas seguras (`safe-area-inset` y `100dvh`).
 
 ## Desarrollo local (Full-Stack Multijugador)
 

@@ -59,51 +59,51 @@ export const SocialFamilyModal: React.FC = () => {
     });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
-      <div className="glass-panel rounded-3xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden border border-slate-700/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-2.5 sm:p-4">
+      <div className="glass-panel rounded-2xl sm:rounded-3xl w-full max-w-4xl max-h-[92dvh] flex flex-col overflow-hidden border border-slate-700/70">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700/60">
-          <div>
-            <h2 className="font-display font-extrabold text-xl text-white flex items-center gap-2">
-              <Heart className="w-5 h-5 text-rose-400" />
-              Relaciones, Amor y Familia · {active.name}
+        <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700/60 gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display font-extrabold text-base sm:text-xl text-white flex items-center gap-2">
+              <Heart className="w-5 h-5 text-rose-400 shrink-0" />
+              <span className="truncate">Relaciones y Familia · {active.name}</span>
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 hidden sm:block">
               Los Baskis envejecen cada 2 días, hacen amistades, se enamoran, se casan y pueden tener hijos Baskis.
             </p>
           </div>
           <button
             onClick={() => setShow(false)}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Active Baski Life Stage & Family Summary */}
-        <div className="px-6 py-3 bg-slate-900/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="px-4 py-3 sm:px-6 bg-slate-900/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div
-              className="w-11 h-11 rounded-full flex items-center justify-center font-display font-extrabold text-sm text-white border-2 border-white/25"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center font-display font-extrabold text-sm text-white border-2 border-white/25 shrink-0"
               style={{ backgroundColor: active.appearance.shirtColor }}
             >
               {active.name.slice(0, 2).toUpperCase()}
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-display font-bold text-base text-white">{active.name}</span>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/20 text-sky-300 flex items-center gap-1">
-                  <Cake className="w-3 h-3" /> {active.age} años · {STAGE_LABEL[activeStage]}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <span className="font-display font-bold text-sm sm:text-base text-white truncate">{active.name}</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-sky-500/20 text-sky-300 flex items-center gap-1">
+                  <Cake className="w-3 h-3" /> {active.age}a · {STAGE_LABEL[activeStage]}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] text-slate-300">
                 <span>
                   Cónyuge:{' '}
                   <b className="text-amber-300">{spouse ? `💍 ${spouse.name}` : 'Soltero/a'}</b>
                 </span>
                 <span>•</span>
                 <span>
-                  Hijos Baskis:{' '}
+                  Hijos:{' '}
                   <b className="text-pink-300">
                     {children.length > 0 ? children.map((c) => `${c.name.split(' ')[0]} (${c.age}a)`).join(', ') : 'Ninguno'}
                   </b>
@@ -120,7 +120,7 @@ export const SocialFamilyModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="w-40">
+          <div className="w-full sm:w-40">
             <div className="flex justify-between text-[10px] text-slate-400 mb-1">
               <span>Próximo cumpleaños</span>
               <span>{Math.round((active.ageProgress ?? 0) * 100)}%</span>
@@ -135,7 +135,7 @@ export const SocialFamilyModal: React.FC = () => {
         </div>
 
         {/* Relationship Cards */}
-        <div className="p-5 overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="p-3.5 sm:p-5 overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2 gap-3">
           {others.map((other) => {
             const link = active.socialLinks?.[other.id] ?? {
               friendship: active.relationships[other.id] ?? 20,

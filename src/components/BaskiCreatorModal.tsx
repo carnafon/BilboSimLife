@@ -158,6 +158,11 @@ const BaskiPreview3D: React.FC<{
     scene.add(rigHolder);
 
     const onDown = (e: PointerEvent) => {
+      try {
+        renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
       draggingRef.current = true;
       lastXRef.current = e.clientX;
     };
@@ -165,25 +170,40 @@ const BaskiPreview3D: React.FC<{
       if (!draggingRef.current) return;
       const dx = e.clientX - lastXRef.current;
       lastXRef.current = e.clientX;
-      rotYRef.current += dx * 0.012;
+      rotYRef.current += dx * 0.014;
     };
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      try {
+        if (renderer.domElement.hasPointerCapture(e.pointerId)) {
+          renderer.domElement.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
       draggingRef.current = false;
     };
     const onResize = () => {
       if (!el) return;
       const w = el.clientWidth || 320;
-      const h = el.clientHeight || 420;
-      camera.aspect = w / h;
+      const h = el.clientHeight || 240;
+      camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
 
     const dom = renderer.domElement;
+    dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     window.addEventListener('resize', onResize);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(onResize);
+      ro.observe(el);
+    }
 
     let raf = 0;
     let t = 0;
@@ -230,7 +250,9 @@ const BaskiPreview3D: React.FC<{
       dom.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('resize', onResize);
+      ro?.disconnect();
       renderer.dispose();
       if (dom.parentNode === el) el.removeChild(dom);
     };
@@ -249,7 +271,7 @@ const BaskiPreview3D: React.FC<{
   return (
     <div
       ref={mountRef}
-      className="w-full h-full cursor-grab active:cursor-grabbing"
+      className="w-full h-full touch-none cursor-grab active:cursor-grabbing"
       title="Arrastra horizontalmente para girar tu Baski 360°"
     />
   );
@@ -345,35 +367,35 @@ export const BaskiCreatorModal: React.FC = () => {
         : 'Creador de Baskis 3D · Tu Personaje';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-3 sm:p-5">
-      <div className="glass-panel rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-700/70 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-2 sm:p-5">
+      <div className="glass-panel rounded-2xl sm:rounded-3xl w-full max-w-5xl max-h-[94dvh] flex flex-col overflow-hidden border border-slate-700/70 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-700/60">
-          <div>
-            <h2 className="font-display font-extrabold text-lg text-white flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-amber-400" />
-              {titleLabel}
+        <div className="flex items-center justify-between px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-700/60 gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display font-extrabold text-base sm:text-lg text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 shrink-0" />
+              <span className="truncate">{titleLabel}</span>
             </h2>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-400 hidden sm:block">
               Diseña tu Baski 3D al detalle (peinado, ropa, gafas y Txapela vasca). Arrastra para rotar 360°.
             </p>
           </div>
           <button
             onClick={closeBaskiCreator}
-            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Main 2-column Studio */}
-        <div className="flex-1 grid grid-cols-1 md:grid-cols-12 overflow-hidden min-h-0">
-          {/* Left: Live 3D Studio Stage */}
-          <div className="md:col-span-5 relative bg-gradient-to-b from-slate-900 via-indigo-950/60 to-slate-950 border-b md:border-b-0 md:border-r border-slate-800 min-h-[260px] md:min-h-[440px]">
+        {/* Main 2-column Studio (stacked cleanly on mobile) */}
+        <div className="flex-1 flex flex-col md:grid md:grid-cols-12 overflow-hidden min-h-0">
+          {/* Left / Top: Live 3D Studio Stage */}
+          <div className="md:col-span-5 relative bg-gradient-to-b from-slate-900 via-indigo-950/60 to-slate-950 border-b md:border-b-0 md:border-r border-slate-800 h-52 sm:h-64 md:h-auto md:min-h-[420px] shrink-0">
             <BaskiPreview3D appearance={draft.appearance} closeup={closeup} autoSpin={autoSpin} />
 
             {/* Live Badge top-left */}
-            <div className="absolute top-3 left-3 px-2.5 py-1 rounded-xl bg-slate-950/70 border border-slate-700/60 text-xs">
+            <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 px-2.5 py-1 rounded-xl bg-slate-950/70 border border-slate-700/60 text-xs pointer-events-none">
               <div className="font-display font-bold text-white">{draft.name || 'Sin nombre'}</div>
               <div className="text-[10px] text-sky-300">
                 {draft.roleTitle} · {draft.age} años
@@ -381,7 +403,7 @@ export const BaskiCreatorModal: React.FC = () => {
             </div>
 
             {/* Stage Controls bottom */}
-            <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2">
+            <div className="absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-3 sm:left-3 sm:right-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <button
                   onClick={() => setCloseup(!closeup)}
@@ -413,10 +435,10 @@ export const BaskiCreatorModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Customization Controls */}
-          <div className="md:col-span-7 flex flex-col min-h-0">
+          {/* Right / Bottom: Customization Controls */}
+          <div className="md:col-span-7 flex flex-col flex-1 min-h-0">
             {/* Category Tabs */}
-            <div className="px-4 pt-3 pb-2 border-b border-slate-800 flex items-center gap-1 overflow-x-auto">
+            <div className="px-3 sm:px-4 pt-2.5 pb-2 border-b border-slate-800 flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
               {(
                 [
                   { id: 'identity', label: 'Identidad', icon: <User className="w-3.5 h-3.5" /> },
