@@ -16,6 +16,7 @@ import {
   samplePolyline,
 } from './VehicleFactory';
 import { EnvironmentRig, buildBilbaoEnvironment } from './EnvironmentBuilder';
+import { mpClient } from '../multiplayer/mpClient';
 
 interface AmbientCar {
   visual: VehicleVisual;
@@ -31,6 +32,7 @@ export interface ScreenPopupItem {
   text: string;
   color: string;
   opacity: number;
+  isNameplate?: boolean;
 }
 
 export class WorldEngine {
@@ -475,12 +477,17 @@ export class WorldEngine {
 
     // 4. CLICK ON GROUND -> IN LIFE MODE WALK SELECTED SIM THERE!
     const groundPt = this.raycastGround();
-    if (groundPt && store.mode === 'life' && store.selectedSimId) {
-      const activeSim = store.sims.find((s) => s.id === store.selectedSimId);
-      if (activeSim && activeSim.isPlayable) {
-        store.commandSimMove(activeSim.id, groundPt.x, groundPt.z);
-        this.clickRipple.position.set(groundPt.x, 0.14, groundPt.z);
-        this.clickRippleAge = 0;
+    if (groundPt) {
+      if (store.mpConnectedServer) {
+        mpClient.sendCursor(groundPt.x, groundPt.z);
+      }
+      if (store.mode === 'life' && store.selectedSimId) {
+        const activeSim = store.sims.find((s) => s.id === store.selectedSimId);
+        if (activeSim && activeSim.isPlayable) {
+          store.commandSimMove(activeSim.id, groundPt.x, groundPt.z);
+          this.clickRipple.position.set(groundPt.x, 0.14, groundPt.z);
+          this.clickRippleAge = 0;
+        }
       }
     }
   }
@@ -562,6 +569,29 @@ export class WorldEngine {
         opacity: age < 0.7 ? 1 : Math.max(0, (1 - age) / 0.3),
       });
     }
+
+    // Project multiplayer player nameplates above online player-owned Sims
+    const state = useGameStore.getState();
+    if (state.mpConnectedServer) {
+      for (const sim of state.sims) {
+        if (!sim.ownerPlayerName) continue;
+        const rig = this.simRigs.get(sim.id);
+        if (!rig || !rig.root.visible) continue;
+        v.set(rig.root.position.x, 2.7, rig.root.position.z);
+        v.project(this.camera);
+        if (v.z > 1) continue;
+        projected.push({
+          id: `np_${sim.id}`,
+          x: (v.x * 0.5 + 0.5) * w,
+          y: (-v.y * 0.5 + 0.5) * h,
+          text: sim.ownerPlayerName,
+          color: sim.ownerColor ?? '#38bdf8',
+          opacity: 0.95,
+          isNameplate: true,
+        });
+      }
+    }
+
     if (projected.length > 0 || this.lastPopupCount > 0) {
       this.lastPopupCount = projected.length;
       this.onPopupsUpdate(projected);
@@ -655,7 +685,8 @@ export class WorldEngine {
       }
     }
 
-    // Update Sims
+    // Update Sims (smooth 60fps lerp in multiplayer mode!)
+    const simLerp = freshState.mpConnectedServer ? Math.min(1, dt * 10) : 1;
     for (const sim of freshState.sims) {
       const rig = this.simRigs.get(sim.id);
       if (!rig) continue;
@@ -671,6 +702,7 @@ export class WorldEngine {
         this.elapsed,
         freshState.selectedSimId === sim.id,
         !isInsideClosedBuilding,
+        simLerp,
       );
     }
 

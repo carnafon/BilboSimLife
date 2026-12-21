@@ -224,12 +224,28 @@ export function animateSimRig(
   elapsed: number,
   isSelected: boolean,
   isVisible: boolean,
+  smoothLerpAlpha = 1,
 ) {
   rig.root.visible = isVisible;
   if (!isVisible) return;
 
-  rig.root.position.set(sim.x, 0, sim.z);
-  rig.root.rotation.y = sim.facing;
+  if (smoothLerpAlpha < 1) {
+    const dist = Math.hypot(sim.x - rig.root.position.x, sim.z - rig.root.position.z);
+    if (dist > 8 || (rig.root.position.x === 0 && rig.root.position.z === 0)) {
+      rig.root.position.set(sim.x, 0, sim.z);
+    } else {
+      rig.root.position.x += (sim.x - rig.root.position.x) * smoothLerpAlpha;
+      rig.root.position.z += (sim.z - rig.root.position.z) * smoothLerpAlpha;
+    }
+    // Smooth shortest-angle yaw interpolation
+    let deltaAngle = sim.facing - rig.root.rotation.y;
+    while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
+    while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
+    rig.root.rotation.y += deltaAngle * smoothLerpAlpha;
+  } else {
+    rig.root.position.set(sim.x, 0, sim.z);
+    rig.root.rotation.y = sim.facing;
+  }
 
   // Reset base pose
   rig.bodyPivot.position.set(0, 0, 0);

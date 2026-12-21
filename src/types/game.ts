@@ -72,6 +72,9 @@ export interface Sim {
   mood: number; // computed 0..100
   autonomous: boolean;
   insideHomeSlot?: string; // furniture slot id when visible inside home
+  ownerPlayerId?: string;
+  ownerPlayerName?: string;
+  ownerColor?: string;
 }
 
 export type FurnitureType =
@@ -161,6 +164,7 @@ export interface Building {
   condition: number; // 0..100
   furniture: FurnitureItem[];
   isOpen: boolean;
+  builtBy?: string;
 }
 
 export interface DeliveryJob {

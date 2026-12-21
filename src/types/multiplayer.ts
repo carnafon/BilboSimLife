@@ -1,0 +1,95 @@
+import {
+  BuildingTypeId,
+  FloatingPopup,
+  FurnitureType,
+  GameStateData,
+  WeatherType,
+} from './game';
+
+export interface OnlinePlayer {
+  playerId: string;
+  socketId: string;
+  name: string;
+  color: string;
+  ownedSimId: string | null;
+  joinedAt: number;
+  cursorX?: number;
+  cursorZ?: number;
+  activeZone?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderName: string;
+  senderColor: string;
+  text: string;
+  timestamp: number;
+  isSystem?: boolean;
+}
+
+export interface PersistentServerMeta {
+  id: string;
+  name: string;
+  description: string;
+  creatorName: string;
+  hasPassword: boolean;
+  alwaysRunning: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServerSummary extends PersistentServerMeta {
+  onlineCount: number;
+  onlinePlayers: Array<{ name: string; color: string }>;
+  day: number;
+  timeOfDay: number;
+  treasury: number;
+  population: number;
+  buildingCount: number;
+  weather: WeatherType;
+}
+
+export type ClientAction =
+  | { type: 'placeBuilding'; typeId: BuildingTypeId; gx: number; gz: number; rotation: 0 | 1 | 2 | 3 }
+  | { type: 'upgradeBuilding'; buildingId: string }
+  | { type: 'demolishBuilding'; buildingId: string }
+  | { type: 'setShopPriceMultiplier'; buildingId: string; mult: number }
+  | { type: 'adjustNpcWorkers'; buildingId: string; delta: number }
+  | { type: 'toggleBuildingOpen'; buildingId: string }
+  | { type: 'buyFurniture'; buildingId: string; furnitureType: FurnitureType; localX?: number; localZ?: number }
+  | { type: 'removeFurniture'; buildingId: string; furnitureId: string }
+  | { type: 'spawnNewSim'; homeBuildingId: string }
+  | { type: 'commandSimMove'; simId: string; worldX: number; worldZ: number }
+  | {
+      type: 'commandSimAtBuilding';
+      simId: string;
+      buildingId: string;
+      preferredAction?: 'sleep' | 'eat' | 'shower' | 'relax' | 'work' | 'shop' | 'socialize';
+    }
+  | { type: 'commandSimSocialize'; simId: string; targetSimId: string }
+  | { type: 'assignSimHome'; simId: string; buildingId: string }
+  | { type: 'assignSimJob'; simId: string; buildingId: string }
+  | { type: 'toggleSimAutonomous'; simId: string }
+  | { type: 'setWeather'; weather: WeatherType }
+  | { type: 'setTimeOfDay'; hour: number }
+  | { type: 'setSimSpeed'; speed: 0 | 1 | 2 | 4 }
+  | { type: 'setTaxRate'; rate: number };
+
+export interface RoomJoinedPayload {
+  server: PersistentServerMeta;
+  state: GameStateData;
+  simSpeed: 0 | 1 | 2 | 4;
+  worldRevision: number;
+  players: OnlinePlayer[];
+  chat: ChatMessage[];
+  yourPlayerId: string;
+  yourSimId: string | null;
+}
+
+export interface WorldSyncPayload {
+  state: GameStateData;
+  simSpeed: 0 | 1 | 2 | 4;
+  worldRevision: number;
+  players: OnlinePlayer[];
+  popups: FloatingPopup[];
+}

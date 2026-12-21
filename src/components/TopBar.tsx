@@ -5,6 +5,7 @@ import {
   CloudRain,
   Coins,
   FastForward,
+  Globe,
   Hammer,
   Heart,
   Home,
@@ -52,6 +53,10 @@ export const TopBar: React.FC = () => {
   const toggleSound = useGameStore((s) => s.toggleSound);
   const setShowEconomyModal = useGameStore((s) => s.setShowEconomyModal);
   const setShowSaveModal = useGameStore((s) => s.setShowSaveModal);
+  const setShowServerModal = useGameStore((s) => s.setShowServerModal);
+  const mpConnectedServer = useGameStore((s) => s.mpConnectedServer);
+  const mpPlayers = useGameStore((s) => s.mpPlayers);
+  const mpSocketOnline = useGameStore((s) => s.mpSocketOnline);
 
   const power = computePowerSummary(buildings);
   const avgMood =
@@ -209,6 +214,37 @@ export const TopBar: React.FC = () => {
 
       {/* Right: Treasury, KPIs, Economy, Save, Quality, Sound */}
       <div className="pointer-events-auto glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 shrink-0">
+        <button
+          onClick={() => setShowServerModal(true)}
+          title={
+            mpConnectedServer
+              ? `Servidor persistente: ${mpConnectedServer.name} (${mpPlayers.length} online)`
+              : 'Abrir Navegador de Servidores Persistentes Multijugador'
+          }
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap border ${
+            mpConnectedServer
+              ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/30'
+              : 'bg-indigo-500/20 border-indigo-400/35 text-indigo-200 hover:bg-indigo-500/30'
+          }`}
+        >
+          <Globe className="w-3.5 h-3.5" />
+          {mpConnectedServer ? (
+            <>
+              <span className="max-w-[78px] truncate hidden xl:inline">{mpConnectedServer.name}</span>
+              <span>{mpPlayers.length}</span>
+            </>
+          ) : (
+            <span className="flex items-center gap-1">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  mpSocketOnline ? 'bg-emerald-400' : 'bg-slate-400'
+                }`}
+              />
+              Online
+            </span>
+          )}
+        </button>
+
         <button
           onClick={() => setShowEconomyModal(true)}
           title="Abrir Panel de Economía, Tiendas e Industria"

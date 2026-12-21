@@ -1,11 +1,13 @@
 import React from 'react';
-import { Building2, Compass, Home, MousePointerClick, Play, Sofa } from 'lucide-react';
+import { Building2, Compass, Globe, Home, MousePointerClick, Play, Sofa } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 
 export const WelcomeOverlay: React.FC = () => {
   const show = useGameStore((s) => s.showWelcome);
   const dismiss = useGameStore((s) => s.dismissWelcome);
   const setMode = useGameStore((s) => s.setMode);
+  const setShowServerModal = useGameStore((s) => s.setShowServerModal);
+  const mpServerList = useGameStore((s) => s.mpServerList);
 
   if (!show) return null;
 
@@ -64,12 +66,22 @@ export const WelcomeOverlay: React.FC = () => {
         <div className="flex flex-wrap items-center justify-end gap-2">
           <button
             onClick={() => {
+              dismiss();
+              setShowServerModal(true);
+            }}
+            className="px-4 py-2.5 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-100 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition"
+          >
+            <Globe className="w-3.5 h-3.5 text-emerald-400" />
+            Multijugador · Servidores Persistentes ({mpServerList.length})
+          </button>
+          <button
+            onClick={() => {
               setMode('town');
               dismiss();
             }}
             className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer transition"
           >
-            Empezar como Alcalde / Empresario
+            Solitario · Alcalde
           </button>
           <button
             onClick={() => {
@@ -79,7 +91,7 @@ export const WelcomeOverlay: React.FC = () => {
             className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-emerald-500/25 cursor-pointer transition"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
-            Entrar a BilboSimLife 3D
+            Solitario · Modo Vida
           </button>
         </div>
       </div>
