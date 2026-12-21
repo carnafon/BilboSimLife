@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowUpCircle,
   Building2,
   Check,
   ChevronDown,
@@ -16,7 +18,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { BUILDING_CATALOG, BUILDING_LIST, FURNITURE_CATALOG, FURNITURE_LIST, GOOD_META } from '../data/catalog';
+import {
+  BUILDING_CATALOG,
+  BUILDING_LIST,
+  FURNITURE_CATALOG,
+  FURNITURE_LIST,
+  GOOD_META,
+  getHouseInteriorSize,
+  getHouseNextExpansion,
+} from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { BuildingCategory, FurnitureCategory } from '../types/game';
 
@@ -35,6 +45,8 @@ export const BuildMenu: React.FC = () => {
   const pendingBuildPlacement = useGameStore((s) => s.pendingBuildPlacement);
   const interiorBuildingId = useGameStore((s) => s.interiorBuildingId);
   const furnitureToolType = useGameStore((s) => s.furnitureToolType);
+  const furnitureRotation = useGameStore((s) => s.furnitureRotation);
+  const pendingFurniturePlacement = useGameStore((s) => s.pendingFurniturePlacement);
   const buildings = useGameStore((s) => s.buildings);
   const sims = useGameStore((s) => s.sims);
   const selectedSimId = useGameStore((s) => s.selectedSimId);
@@ -44,9 +56,15 @@ export const BuildMenu: React.FC = () => {
   const setPendingBuildPlacement = useGameStore((s) => s.setPendingBuildPlacement);
   const confirmPendingBuildPlacement = useGameStore((s) => s.confirmPendingBuildPlacement);
   const setMode = useGameStore((s) => s.setMode);
+  const exitInterior = useGameStore((s) => s.exitInterior);
+  const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
   const setFurnitureTool = useGameStore((s) => s.setFurnitureTool);
+  const rotateFurnitureTool = useGameStore((s) => s.rotateFurnitureTool);
+  const setPendingFurniturePlacement = useGameStore((s) => s.setPendingFurniturePlacement);
+  const confirmPendingFurniturePlacement = useGameStore((s) => s.confirmPendingFurniturePlacement);
   const buyFurniture = useGameStore((s) => s.buyFurniture);
   const removeFurniture = useGameStore((s) => s.removeFurniture);
+  const expandHouse = useGameStore((s) => s.expandHouse);
   const useFurniture = useGameStore((s) => s.useFurniture);
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
 
@@ -54,7 +72,12 @@ export const BuildMenu: React.FC = () => {
   const [furnTab, setFurnTab] = useState<'all' | FurnitureCategory>('all');
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
 
-  // INTERIOR MODE BAR (RESIDENTIAL 16-OBJECT STORE & INTERACTION OR SHOP/FACTORY LIVE INTERIOR)
+  const jumpToIndustry = () => {
+    setMode('town');
+    requestCameraFocus(2, 26, 46, 0.85);
+  };
+
+  // INTERIOR MODE BAR (RESIDENTIAL 16-OBJECT STORE, EXPANSION & INTERACTION OR SHOP/FACTORY LIVE INTERIOR)
   if (mode === 'interior' && interiorBuildingId) {
     const b = buildings.find((item) => item.id === interiorBuildingId);
     if (!b) return null;
@@ -88,16 +111,26 @@ export const BuildMenu: React.FC = () => {
               </div>
             </div>
 
-            {activeSim && (
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {activeSim && (
+                <button
+                  onClick={() =>
+                    commandSimAtBuilding(activeSim.id, b.id, def.category === 'shop' ? 'shop' : 'work')
+                  }
+                  className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer transition"
+                >
+                  Enviar a {activeSim.name.split(' ')[0]} ({def.category === 'shop' ? 'Comprar' : 'Trabajar'})
+                </button>
+              )}
               <button
-                onClick={() =>
-                  commandSimAtBuilding(activeSim.id, b.id, def.category === 'shop' ? 'shop' : 'work')
-                }
-                className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer transition shrink-0"
+                type="button"
+                onClick={exitInterior}
+                className="px-2.5 py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
               >
-                Enviar a {activeSim.name.split(' ')[0]} ({def.category === 'shop' ? 'Comprar' : 'Trabajar'})
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Salir
               </button>
-            )}
+            </div>
           </div>
         </section>
       );
@@ -107,52 +140,121 @@ export const BuildMenu: React.FC = () => {
       (sum, f) => sum + FURNITURE_CATALOG[f.type].comfortBonus,
       0,
     );
+    const houseSize = getHouseInteriorSize(b);
+    const nextExpansion = getHouseNextExpansion(b);
     const visibleFurniture =
       furnTab === 'all' ? FURNITURE_LIST : FURNITURE_LIST.filter((f) => f.category === furnTab);
+    const pendingFurnMeta = pendingFurniturePlacement
+      ? FURNITURE_CATALOG[pendingFurniturePlacement.type]
+      : null;
 
     return (
-      <section className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 px-2 sm:px-3 safe-bottom flex justify-center">
+      <section className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 px-2 sm:px-3 safe-bottom flex flex-col items-center gap-2">
+        {/* Touch / Manual Furniture Placement Confirmation Pill */}
+        {pendingFurniturePlacement && pendingFurnMeta && (
+          <div className="pointer-events-auto glass-panel rounded-2xl px-3 py-2 border border-amber-400/50 shadow-xl flex flex-wrap items-center justify-center gap-2 max-w-xl">
+            <div className="text-xs text-center sm:text-left">
+              <span className="font-display font-bold text-white">{pendingFurnMeta.name}</span>
+              {!pendingFurniturePlacement.ok && pendingFurniturePlacement.reason && (
+                <span className="ml-2 text-[11px] text-rose-300 font-semibold">
+                  · {pendingFurniturePlacement.reason}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={rotateFurnitureTool}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                {furnitureRotation * 90}°
+              </button>
+              <button
+                type="button"
+                disabled={!pendingFurniturePlacement.ok}
+                onClick={() => confirmPendingFurniturePlacement()}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 text-xs font-extrabold flex items-center gap-1 cursor-pointer transition"
+              >
+                <Check className="w-4 h-4" />
+                Colocar (€{pendingFurnMeta.cost})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingFurniturePlacement(null)}
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                title="Cancelar selección"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="pointer-events-auto glass-panel rounded-2xl p-2.5 sm:p-3 w-full max-w-5xl flex flex-col gap-2">
+          {/* Header Row: House Info, Ampliar Casa & Always-Visible Mode Exit Shortcuts */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <Sofa className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="font-display font-bold text-xs sm:text-sm text-white truncate">
                 {b.name}
               </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold bg-sky-500/20 text-sky-200 border border-sky-400/30 shrink-0">
+                {houseSize.areaSqm} m²
+              </span>
               <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 shrink-0">
                 Confort +{totalComfort}
               </span>
-              <span className="text-[11px] text-sky-300 hidden xl:inline">
-                Toca cualquier objeto 3D de la casa para usarlo, o compra más objetos abajo.
-              </span>
+
+              {nextExpansion ? (
+                <button
+                  type="button"
+                  onClick={() => expandHouse(b.id)}
+                  disabled={treasury < nextExpansion.cost}
+                  title={`${nextExpansion.label}: amplía a ${nextExpansion.newAreaSqm} m² y +1 residente`}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-45 border border-emerald-400/50 text-emerald-200 text-[11px] font-extrabold transition cursor-pointer shrink-0"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-300" />
+                  Ampliar (€{nextExpansion.cost.toLocaleString('es-ES')})
+                </button>
+              ) : (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30 shrink-0">
+                  Palacio Máx.
+                </span>
+              )}
             </div>
 
-            <div className="flex items-center gap-1.5 max-w-full">
-              <div className="flex items-center gap-1 bg-slate-900/70 p-0.5 rounded-xl border border-slate-800 text-[11px] overflow-x-auto no-scrollbar">
-                {(
-                  [
-                    { id: 'all', label: 'Todos (16)' },
-                    { id: 'descanso', label: 'Descanso' },
-                    { id: 'cocina_bano', label: 'Cocina' },
-                    { id: 'ocio', label: 'Ocio' },
-                    { id: 'lujo', label: 'Lujo' },
-                  ] as const
-                ).map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => {
-                      setFurnTab(c.id);
-                      setDrawerCollapsed(false);
-                    }}
-                    className={`px-2 py-1 sm:py-0.5 rounded-lg font-semibold cursor-pointer shrink-0 ${
-                      furnTab === c.id ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {c.label}
-                  </button>
-                ))}
-              </div>
-
+            {/* Quick Navigation Out of House (critical on mobile!) + Collapse Toggle */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={exitInterior}
+                title="Salir de la casa y volver a vivir con tu Baski"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold cursor-pointer"
+              >
+                <ArrowLeft className="w-3 h-3" />
+                <span>Vida</span>
+              </button>
+              <button
+                type="button"
+                onClick={jumpToIndustry}
+                title="Salir a gestionar el Poblado y la Industria"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[11px] font-bold cursor-pointer"
+              >
+                <Factory className="w-3 h-3" />
+                <span>Industria</span>
+              </button>
+              {furnitureToolType && (
+                <button
+                  type="button"
+                  onClick={rotateFurnitureTool}
+                  title="Girar mueble 90° (tecla R)"
+                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  {furnitureRotation * 90}°
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setDrawerCollapsed((v) => !v)}
@@ -165,7 +267,35 @@ export const BuildMenu: React.FC = () => {
           </div>
 
           {!drawerCollapsed && (
-            <>
+            <div className={pendingFurniturePlacement ? 'hidden sm:flex sm:flex-col gap-2' : 'flex flex-col gap-2'}>
+              {/* Category Filter Pills + Hint */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 bg-slate-900/70 p-0.5 rounded-xl border border-slate-800 text-[11px] overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { id: 'all', label: 'Todos (16)' },
+                      { id: 'descanso', label: 'Descanso' },
+                      { id: 'cocina_bano', label: 'Cocina/Baño' },
+                      { id: 'ocio', label: 'Ocio' },
+                      { id: 'lujo', label: 'Lujo/Fit' },
+                    ] as const
+                  ).map((c) => (
+                    <button
+                      key={c.id}
+                      onClick={() => setFurnTab(c.id)}
+                      className={`px-2 py-1 sm:py-0.5 rounded-lg font-semibold cursor-pointer shrink-0 ${
+                        furnTab === c.id ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[10px] sm:text-[11px] text-sky-300/90 hidden md:inline">
+                  Sin solapamientos · Toca un objeto 3D para usarlo o el suelo para caminar sin atravesar muebles.
+                </span>
+              </div>
+
               <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                 {visibleFurniture.map((item) => {
                   const active = furnitureToolType === item.type;
@@ -189,7 +319,7 @@ export const BuildMenu: React.FC = () => {
                         <button
                           onClick={() => {
                             setFurnitureTool(active ? null : item.type);
-                            if (!active) setDrawerCollapsed(true);
+                            if (!active && window.innerWidth < 640) setDrawerCollapsed(true);
                           }}
                           className={`flex-1 py-1.5 sm:py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
                             active
@@ -200,8 +330,8 @@ export const BuildMenu: React.FC = () => {
                           {active ? 'Toca suelo...' : 'Elegir sitio'}
                         </button>
                         <button
-                          onClick={() => buyFurniture(b.id, item.type)}
-                          title="Comprar y colocar automáticamente"
+                          onClick={() => buyFurniture(b.id, item.type, undefined, undefined, (furnitureRotation * Math.PI) / 2)}
+                          title="Comprar y colocar en un espacio libre automáticamente"
                           className="px-2 py-1.5 sm:py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[10px] font-bold transition cursor-pointer"
                         >
                           + Auto
@@ -247,7 +377,7 @@ export const BuildMenu: React.FC = () => {
                   })}
                 </div>
               )}
-            </>
+            </div>
           )}
         </div>
       </section>

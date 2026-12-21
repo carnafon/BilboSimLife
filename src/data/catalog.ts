@@ -2,6 +2,7 @@ import {
   BuildingDefinition,
   BuildingTypeId,
   FurnitureCatalogItem,
+  FurnitureItem,
   FurnitureType,
   GoodType,
 } from '../types/game';
@@ -283,6 +284,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 28,
     activity: 'sleeping',
     color: '#60a5fa',
+    footprintW: 1.76,
+    footprintD: 2.08,
   },
   crib: {
     type: 'crib',
@@ -296,6 +299,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 20,
     activity: 'relaxing',
     color: '#f472b6',
+    footprintW: 1.18,
+    footprintD: 0.78,
   },
   sofa: {
     type: 'sofa',
@@ -309,6 +314,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 24,
     activity: 'relaxing',
     color: '#f59e0b',
+    footprintW: 2.08,
+    footprintD: 1.56,
   },
   fireplace: {
     type: 'fireplace',
@@ -322,6 +329,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 26,
     activity: 'relaxing',
     color: '#ea580c',
+    footprintW: 1.92,
+    footprintD: 0.9,
   },
   kitchen: {
     type: 'kitchen',
@@ -335,6 +344,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 48,
     activity: 'eating',
     color: '#e2e8f0',
+    footprintW: 2.96,
+    footprintD: 0.82,
   },
   coffee_bar: {
     type: 'coffee_bar',
@@ -348,6 +359,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 36,
     activity: 'coffee',
     color: '#92400e',
+    footprintW: 1.2,
+    footprintD: 0.68,
   },
   dining_table: {
     type: 'dining_table',
@@ -361,6 +374,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 22,
     activity: 'eating',
     color: '#b45309',
+    footprintW: 2.02,
+    footprintD: 1.0,
   },
   shower: {
     type: 'shower',
@@ -374,6 +389,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 62,
     activity: 'showering',
     color: '#38bdf8',
+    footprintW: 1.22,
+    footprintD: 1.22,
   },
   jacuzzi: {
     type: 'jacuzzi',
@@ -387,6 +404,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 58,
     activity: 'showering',
     color: '#06b6d4',
+    footprintW: 2.24,
+    footprintD: 2.1,
   },
   tv_desk: {
     type: 'tv_desk',
@@ -400,6 +419,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 32,
     activity: 'relaxing',
     color: '#818cf8',
+    footprintW: 1.8,
+    footprintD: 0.72,
   },
   gaming_pc: {
     type: 'gaming_pc',
@@ -413,6 +434,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 44,
     activity: 'gaming',
     color: '#a855f7',
+    footprintW: 1.84,
+    footprintD: 1.28,
   },
   bookshelf: {
     type: 'bookshelf',
@@ -426,6 +449,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 24,
     activity: 'reading',
     color: '#92400e',
+    footprintW: 1.34,
+    footprintD: 0.5,
   },
   easel: {
     type: 'easel',
@@ -439,6 +464,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 30,
     activity: 'painting',
     color: '#f97316',
+    footprintW: 1.0,
+    footprintD: 0.86,
   },
   guitar: {
     type: 'guitar',
@@ -452,6 +479,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 34,
     activity: 'playing_music',
     color: '#eab308',
+    footprintW: 1.12,
+    footprintD: 0.58,
   },
   treadmill: {
     type: 'treadmill',
@@ -465,6 +494,8 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 32,
     activity: 'exercising',
     color: '#10b981',
+    footprintW: 0.92,
+    footprintD: 1.9,
   },
   plant: {
     type: 'plant',
@@ -478,11 +509,238 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     restoreRate: 14,
     activity: 'relaxing',
     color: '#22c55e',
+    footprintW: 0.72,
+    footprintD: 0.72,
   },
 };
 
 export const BUILDING_LIST = Object.values(BUILDING_CATALOG);
 export const FURNITURE_LIST = Object.values(FURNITURE_CATALOG);
+
+export const HOUSE_EXPANSION_TIERS = [
+  { level: 0, label: 'Planta Base', cost: 0, extraW: 0, extraD: 0, extraResidents: 0 },
+  { level: 1, label: 'Ampliación I (Salón + Ala)', cost: 950, extraW: 3.0, extraD: 2.2, extraResidents: 1 },
+  { level: 2, label: 'Ampliación II (Gran Mansión)', cost: 1850, extraW: 5.6, extraD: 4.0, extraResidents: 2 },
+  { level: 3, label: 'Ampliación III (Palacio Bilbaíno)', cost: 3100, extraW: 8.0, extraD: 5.8, extraResidents: 3 },
+] as const;
+
+export const MAX_HOUSE_EXPANSION = 3;
+export const FURNITURE_CLEARANCE = 0.14;
+export const INTERIOR_WALL_MARGIN = 0.28;
+
+type HouseLike = { typeId: BuildingTypeId; expansionLevel?: number };
+type FurnishedHouseLike = {
+  typeId: BuildingTypeId;
+  expansionLevel?: number;
+  furniture: FurnitureItem[];
+};
+
+/** Returns exact playable interior dimensions (meters) including house expansions */
+export function getHouseInteriorSize(b: HouseLike): {
+  innerW: number;
+  innerD: number;
+  expansionLevel: number;
+  areaSqm: number;
+  extraResidents: number;
+} {
+  const def = BUILDING_CATALOG[b.typeId];
+  const baseW = def.widthCells * CELL_SIZE - 1.1;
+  const baseD = def.depthCells * CELL_SIZE - 1.1;
+  const exp = Math.max(0, Math.min(MAX_HOUSE_EXPANSION, b.expansionLevel ?? 0));
+  const tier = HOUSE_EXPANSION_TIERS[exp];
+  const innerW = def.category === 'residential' ? baseW + tier.extraW : baseW;
+  const innerD = def.category === 'residential' ? baseD + tier.extraD : baseD;
+  return {
+    innerW,
+    innerD,
+    expansionLevel: exp,
+    areaSqm: Math.round(innerW * innerD),
+    extraResidents: def.category === 'residential' ? tier.extraResidents : 0,
+  };
+}
+
+/** Returns info for the next available house expansion, or null if already maxed */
+export function getHouseNextExpansion(b: HouseLike) {
+  const def = BUILDING_CATALOG[b.typeId];
+  if (def.category !== 'residential') return null;
+  const cur = Math.max(0, Math.min(MAX_HOUSE_EXPANSION, b.expansionLevel ?? 0));
+  if (cur >= MAX_HOUSE_EXPANSION) return null;
+  const next = HOUSE_EXPANSION_TIERS[cur + 1];
+  const nextSize = getHouseInteriorSize({ typeId: b.typeId, expansionLevel: cur + 1 });
+  return {
+    nextLevel: next.level,
+    label: next.label,
+    cost: next.cost,
+    extraResidents: 1,
+    newAreaSqm: nextSize.areaSqm,
+  };
+}
+
+/** Returns rotated AABB half-extents of a furniture object */
+export function getFurnitureHalfExtents(
+  type: FurnitureType,
+  rotation = 0,
+): { halfW: number; halfD: number } {
+  const cat = FURNITURE_CATALOG[type];
+  const c = Math.abs(Math.cos(rotation));
+  const s = Math.abs(Math.sin(rotation));
+  return {
+    halfW: (cat.footprintW * c + cat.footprintD * s) / 2,
+    halfD: (cat.footprintW * s + cat.footprintD * c) / 2,
+  };
+}
+
+/** Validates whether a furniture item can be placed inside house b without overlapping walls or other objects */
+export function canPlaceFurnitureAt(
+  b: FurnishedHouseLike,
+  type: FurnitureType,
+  localX: number,
+  localZ: number,
+  rotation = 0,
+  ignoreFurnitureId?: string,
+): { ok: boolean; reason?: string } {
+  const { innerW, innerD } = getHouseInteriorSize(b);
+  const { halfW, halfD } = getFurnitureHalfExtents(type, rotation);
+  const maxX = innerW / 2 - INTERIOR_WALL_MARGIN;
+  const maxZ = innerD / 2 - INTERIOR_WALL_MARGIN;
+
+  if (
+    localX - halfW < -maxX ||
+    localX + halfW > maxX ||
+    localZ - halfD < -maxZ ||
+    localZ + halfD > maxZ
+  ) {
+    return {
+      ok: false,
+      reason: 'Choca con las paredes. Amplía la casa o colócalo más hacia el interior.',
+    };
+  }
+
+  for (const existing of b.furniture) {
+    if (ignoreFurnitureId && existing.id === ignoreFurnitureId) continue;
+    const other = getFurnitureHalfExtents(existing.type, existing.rotation);
+    const overlapX = Math.abs(localX - existing.localX) < halfW + other.halfW + FURNITURE_CLEARANCE;
+    const overlapZ = Math.abs(localZ - existing.localZ) < halfD + other.halfD + FURNITURE_CLEARANCE;
+    if (overlapX && overlapZ) {
+      return {
+        ok: false,
+        reason: `Se solapa con ${FURNITURE_CATALOG[existing.type].name}.`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+/** Finds a guaranteed non-overlapping interior spot for auto-placement (+ Auto) */
+export function findFreeFurnitureSpot(
+  b: FurnishedHouseLike,
+  type: FurnitureType,
+  preferredRotation = 0,
+): { localX: number; localZ: number; rotation: number } | null {
+  const { innerW, innerD } = getHouseInteriorSize(b);
+  const rotations = [preferredRotation, (preferredRotation + Math.PI / 2) % (Math.PI * 2)];
+  const step = 0.3;
+
+  for (const rot of rotations) {
+    const { halfW, halfD } = getFurnitureHalfExtents(type, rot);
+    const minX = -(innerW / 2 - INTERIOR_WALL_MARGIN) + halfW;
+    const maxX = innerW / 2 - INTERIOR_WALL_MARGIN - halfW;
+    const minZ = -(innerD / 2 - INTERIOR_WALL_MARGIN) + halfD;
+    const maxZ = innerD / 2 - INTERIOR_WALL_MARGIN - halfD;
+    if (minX > maxX || minZ > maxZ) continue;
+
+    const candidates: Array<{ x: number; z: number; score: number }> = [];
+    for (let z = minZ; z <= maxZ + 0.001; z += step) {
+      for (let x = minX; x <= maxX + 0.001; x += step) {
+        const cx = Math.min(maxX, x);
+        const cz = Math.min(maxZ, z);
+        if (canPlaceFurnitureAt(b, type, cx, cz, rot).ok) {
+          // Prefer perimeter / neatly organized positions over blocking center hallway
+          const edgeDist = Math.min(
+            Math.abs(cx - minX),
+            Math.abs(maxX - cx),
+            Math.abs(cz - minZ),
+            Math.abs(maxZ - cz),
+          );
+          candidates.push({ x: cx, z: cz, score: edgeDist });
+        }
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, bCand) => a.score - bCand.score);
+      return {
+        localX: Number(candidates[0].x.toFixed(2)),
+        localZ: Number(candidates[0].z.toFixed(2)),
+        rotation: rot,
+      };
+    }
+  }
+  return null;
+}
+
+/** Computes a walkable standing position right next to a furniture item so Baskis never clip into it */
+export function getFurnitureInteractionSpot(
+  b: FurnishedHouseLike,
+  item: { id: string; type: FurnitureType; localX: number; localZ: number; rotation: number },
+): { localX: number; localZ: number; faceLocalAngle: number } {
+  const { innerW, innerD } = getHouseInteriorSize(b);
+  const { halfW, halfD } = getFurnitureHalfExtents(item.type, item.rotation);
+  const simRadius = 0.36;
+  const pad = simRadius + 0.14;
+  const maxX = innerW / 2 - INTERIOR_WALL_MARGIN - simRadius;
+  const maxZ = innerD / 2 - INTERIOR_WALL_MARGIN - simRadius;
+
+  // Candidate stand offsets: front (+Z), right (+X), left (-X), back (-Z)
+  const offsets: Array<{ dx: number; dz: number }> = [
+    { dx: 0, dz: halfD + pad },
+    { dx: halfW + pad, dz: 0 },
+    { dx: -(halfW + pad), dz: 0 },
+    { dx: 0, dz: -(halfD + pad) },
+    { dx: halfW + pad, dz: halfD + pad * 0.6 },
+    { dx: -(halfW + pad), dz: halfD + pad * 0.6 },
+    { dx: halfW + pad, dz: -(halfD + pad * 0.6) },
+    { dx: -(halfW + pad), dz: -(halfD + pad * 0.6) },
+  ];
+
+  const isFreeForSim = (lx: number, lz: number) => {
+    if (lx < -maxX || lx > maxX || lz < -maxZ || lz > maxZ) return false;
+    for (const f of b.furniture) {
+      const ext = getFurnitureHalfExtents(f.type, f.rotation);
+      if (
+        Math.abs(lx - f.localX) < ext.halfW + simRadius - 0.04 &&
+        Math.abs(lz - f.localZ) < ext.halfD + simRadius - 0.04
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  for (const off of offsets) {
+    const sx = item.localX + off.dx;
+    const sz = item.localZ + off.dz;
+    if (isFreeForSim(sx, sz)) {
+      return {
+        localX: sx,
+        localZ: sz,
+        faceLocalAngle: Math.atan2(item.localX - sx, item.localZ - sz),
+      };
+    }
+  }
+
+  // Fallback: closest free clamped point toward center of room
+  const dirX = -item.localX;
+  const dirZ = -item.localZ;
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const fx = Math.max(-maxX, Math.min(maxX, item.localX + (dirX / len) * (Math.max(halfW, halfD) + pad)));
+  const fz = Math.max(-maxZ, Math.min(maxZ, item.localZ + (dirZ / len) * (Math.max(halfW, halfD) + pad)));
+  return {
+    localX: fx,
+    localZ: fz,
+    faceLocalAngle: Math.atan2(item.localX - fx, item.localZ - fz),
+  };
+}
 
 /** Helper: converts a building's grid top-left + footprint to its exact world center */
 export function getBuildingWorldCenter(

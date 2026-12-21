@@ -16,7 +16,13 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { BUILDING_CATALOG, FURNITURE_CATALOG, GOOD_META } from '../data/catalog';
+import {
+  BUILDING_CATALOG,
+  FURNITURE_CATALOG,
+  GOOD_META,
+  getHouseInteriorSize,
+  getHouseNextExpansion,
+} from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { GoodType } from '../types/game';
 
@@ -26,11 +32,13 @@ export const InspectorPanel: React.FC = () => {
   const buildings = useGameStore((s) => s.buildings);
   const sims = useGameStore((s) => s.sims);
   const deliveries = useGameStore((s) => s.deliveries);
+  const treasury = useGameStore((s) => s.treasury);
   const mode = useGameStore((s) => s.mode);
 
   const selectBuilding = useGameStore((s) => s.selectBuilding);
   const enterInterior = useGameStore((s) => s.enterInterior);
   const upgradeBuilding = useGameStore((s) => s.upgradeBuilding);
+  const expandHouse = useGameStore((s) => s.expandHouse);
   const demolishBuilding = useGameStore((s) => s.demolishBuilding);
   const setShopPriceMultiplier = useGameStore((s) => s.setShopPriceMultiplier);
   const adjustNpcWorkers = useGameStore((s) => s.adjustNpcWorkers);
@@ -54,7 +62,9 @@ export const InspectorPanel: React.FC = () => {
   );
   const upgradeCost = Math.round(def.cost * (0.65 * building.level));
   const maxStaff = def.workerSlots + (building.level - 1);
-  const maxResidents = def.residentCapacity + (building.level - 1);
+  const houseSize = getHouseInteriorSize(building);
+  const nextExpansion = getHouseNextExpansion(building);
+  const maxResidents = def.residentCapacity + (building.level - 1) + houseSize.extraResidents;
 
   const comfortScore = building.furniture.reduce(
     (sum, f) => sum + FURNITURE_CATALOG[f.type].comfortBonus,
@@ -200,7 +210,7 @@ export const InspectorPanel: React.FC = () => {
         </div>
       )}
 
-      {/* RESIDENTIAL MANAGEMENT & INTERIOR 3D */}
+      {/* RESIDENTIAL MANAGEMENT, EXPANSION & INTERIOR 3D */}
       {def.category === 'residential' && (
         <div className="bg-slate-900/65 rounded-xl p-2.5 border border-slate-800 flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs">
@@ -208,7 +218,9 @@ export const InspectorPanel: React.FC = () => {
               <Home className="w-3.5 h-3.5 text-amber-400" />
               Residentes ({residents.length}/{maxResidents})
             </span>
-            <span className="text-emerald-300 font-semibold">Confort +{comfortScore}</span>
+            <span className="text-emerald-300 font-semibold">
+              {houseSize.areaSqm} m² · +{comfortScore}
+            </span>
           </div>
 
           <div className="flex flex-wrap gap-1">
@@ -242,6 +254,16 @@ export const InspectorPanel: React.FC = () => {
               <UserPlus className="w-3.5 h-3.5" />
               Crear Baski
             </button>
+            {nextExpansion && (
+              <button
+                onClick={() => expandHouse(building.id)}
+                disabled={treasury < nextExpansion.cost}
+                className="col-span-2 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-45 border border-emerald-400/40 text-emerald-200 text-xs font-bold transition cursor-pointer"
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-400" />
+                Ampliar Casa a {nextExpansion.newAreaSqm} m² (€{nextExpansion.cost.toLocaleString('es-ES')})
+              </button>
+            )}
           </div>
         </div>
       )}

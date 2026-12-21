@@ -9,9 +9,9 @@
   - Simulación autoritativa en servidor (`Express` + `Socket.IO`) con sincronización fluida a 60 FPS en cliente, chat en vivo, lista de jugadores online, Sim propio con etiqueta flotante 3D para cada jugador y construcción/economía cooperativa en tiempo real.
   - Doble persistencia automática: usa **PostgreSQL** (`DATABASE_URL`, configurado en [`render.yaml`](./render.yaml) para sobrevivir reinicios y redespliegues en Render) y archivos JSON atómicos en `./data/servers` para desarrollo local.
   - Mantiene también el **Modo Solitario** offline con autoguardado local y exportar/importar JSON.
-- **Modo Vida (Sims) + Vista Interior 3D:**
-  - Controla a múltiples Sims 3D articulados con 6 necesidades (*Energía, Hambre, Higiene, Diversión, Social y Confort*), cartera personal (€), habilidades, empleo y libre albedrío.
-  - Pulsa **Ver Interior y Muebles** en cualquier casa para abrir el tejado y amueblar habitaciones en 3D.
+- **Modo Vida (Sims) + Vista Interior 3D Ampliable:**
+  - Controla a múltiples Sims/Baskis 3D articulados con 6 necesidades (*Energía, Hambre, Higiene, Diversión, Social y Confort*), cartera personal (€), habilidades, empleo, libre albedrío y **navegación sólida con colisiones A*** (los Baskis rodean muebles y edificios sin atravesarlos).
+  - Pulsa **Ver Interior y Muebles** en cualquier casa para abrir el tejado, colocar 16 objetos interactivos **sin solapamientos** (con vista previa verde/roja, rotación 90° y colocación automática inteligente) y **ampliar la casa** hasta 3 niveles (€950 / €1.850 / €3.100) ganando más metros cuadrados y capacidad de residentes.
 - **Modo Poblado, Tiendas e Industria:**
   - **Casco Urbano (Margen Norte):** viviendas vascas, bloques con miradores, villas, panadería-cafetería, supermercado, bar de pintxos, tienda de diseño/tech y plazas con fuente.
   - **Polígono Industrial (Margen Sur):** molino agroalimentario, taller de muebles, acería/fábrica tecnológica, planta solar fotovoltaica y centro logístico con camiones 3D cruzando los puentes sobre La Ría.
@@ -19,9 +19,9 @@
   - Texturas PBR procedimentales con mapas de normales, cielo físico (`Sky`), sombras suaves, reflejos IBL (`PMREM`), agua reflectante animada en La Ría (`Water`), iluminación nocturna y clima cambiante (Sol, Nublado, Lluvia con asfalto húmedo).
 - **Diseño 100% Responsive y Controles Táctiles (Móvil / Tablet):**
   - **Gestos multitáctiles nativos en el mundo 3D:** arrastrar con 1 dedo (modo Mover mapa o Rotar 3D intercambiable), pellizco con 2 dedos para zoom, giro con 2 dedos para rotar la cámara e inclinación vertical con 2 dedos.
-  - **Controles táctiles en pantalla (`TouchControls`):** joystick analógico virtual (conmutable entre **Cámara** y caminar directamente con tu **Baski**), botones táctiles de zoom continuo (`+`/`-`), rotación 3D (`↺`/`↻`), ciclos de inclinación y alternador de modo 1-dedo.
-  - **Construcción táctil asistida:** toca una parcela para previsualizar el edificio en 3D (verde/rojo) y confirma o gira 90° desde la barra flotante.
-  - **HUD adaptable a cualquier pantalla:** barra superior compacta con menú desplegable móvil, panel de Baski colapsable en cajón inferior, inspector como hoja inferior en móviles, chat minimizable y soporte para áreas seguras (`safe-area-inset` y `100dvh`).
+  - **Controles táctiles en pantalla (`TouchControls`):** joystick analógico virtual (conmutable entre **Cámara** y caminar directamente con tu **Baski** tanto fuera como dentro de las casas), botones táctiles de zoom continuo (`+`/`-`), rotación 3D (`↺`/`↻`), ciclos de inclinación y alternador de modo 1-dedo.
+  - **Construcción y amueblado táctil asistido:** toca una parcela o el suelo interior para previsualizar en 3D (verde/rojo) y confirma o gira 90° desde la barra flotante.
+  - **HUD adaptable a cualquier pantalla:** barra superior con selector **Vida / Industria / Obra** siempre accesible incluso dentro de una casa, menú desplegable móvil, panel de Baski colapsable, inspector como hoja inferior, chat minimizable y soporte para áreas seguras (`safe-area-inset` y `100dvh`).
 
 ## Desarrollo local (Full-Stack Multijugador)
 

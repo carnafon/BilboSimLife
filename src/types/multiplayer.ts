@@ -64,15 +64,16 @@ export interface ServerSummary extends PersistentServerMeta {
 export type ClientAction =
   | { type: 'placeBuilding'; typeId: BuildingTypeId; gx: number; gz: number; rotation: 0 | 1 | 2 | 3 }
   | { type: 'upgradeBuilding'; buildingId: string }
+  | { type: 'expandHouse'; buildingId: string }
   | { type: 'demolishBuilding'; buildingId: string }
   | { type: 'setShopPriceMultiplier'; buildingId: string; mult: number }
   | { type: 'adjustNpcWorkers'; buildingId: string; delta: number }
   | { type: 'toggleBuildingOpen'; buildingId: string }
-  | { type: 'buyFurniture'; buildingId: string; furnitureType: FurnitureType; localX?: number; localZ?: number }
+  | { type: 'buyFurniture'; buildingId: string; furnitureType: FurnitureType; localX?: number; localZ?: number; rotation?: number }
   | { type: 'removeFurniture'; buildingId: string; furnitureId: string }
   | { type: 'spawnNewSim'; homeBuildingId: string; customBaski?: BaskiCustomProfile }
   | { type: 'updateBaski'; simId: string; baski: BaskiCustomProfile }
-  | { type: 'commandSimMove'; simId: string; worldX: number; worldZ: number }
+  | { type: 'commandSimMove'; simId: string; worldX: number; worldZ: number; insideBuildingId?: string | null }
   | {
       type: 'commandSimAtBuilding';
       simId: string;

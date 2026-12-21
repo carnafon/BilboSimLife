@@ -49,11 +49,12 @@ export const TouchControls: React.FC = () => {
     showSocialModal ||
     showBaskiCreator;
 
-  // Keep bridge target synced; force camera pan if leaving life mode
+  // Keep bridge target synced; allow Baski steering in both life and interior modes
+  const canSteerBaski = mode === 'life' || mode === 'interior';
   useEffect(() => {
-    const effective = mode === 'life' ? joyTarget : 'camera';
+    const effective = canSteerBaski ? joyTarget : 'camera';
     touchInput.joyTarget = effective;
-  }, [joyTarget, mode]);
+  }, [joyTarget, canSteerBaski]);
 
   // Safety reset whenever hidden or modal opens
   useEffect(() => {
@@ -70,7 +71,7 @@ export const TouchControls: React.FC = () => {
 
   if (!visible || anyModalOpen) return null;
 
-  const effectiveJoyTarget = mode === 'life' ? joyTarget : 'camera';
+  const effectiveJoyTarget = canSteerBaski ? joyTarget : 'camera';
 
   const updateJoystickFromEvent = (clientX: number, clientY: number) => {
     const el = joyBaseRef.current;
@@ -160,7 +161,7 @@ export const TouchControls: React.FC = () => {
         <div
           className={`pointer-events-auto fixed left-3 bottom-[5.4rem] sm:bottom-28 lg:bottom-40 z-20 flex flex-col items-center gap-1.5 select-none touch-none ${mobileInspectorOpenCls}`}
         >
-          {mode === 'life' && (
+          {canSteerBaski && (
             <div className="glass-panel rounded-full p-0.5 flex items-center gap-0.5 border border-slate-700/70">
               <button
                 type="button"
@@ -182,7 +183,7 @@ export const TouchControls: React.FC = () => {
                 onClick={() => {
                   setJoyTarget('baski');
                   touchInput.joyTarget = 'baski';
-                  setFollowSelectedSim(true);
+                  if (mode === 'life') setFollowSelectedSim(true);
                 }}
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 transition cursor-pointer ${
                   effectiveJoyTarget === 'baski'

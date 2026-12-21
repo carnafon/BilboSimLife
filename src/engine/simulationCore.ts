@@ -14,14 +14,22 @@ import {
 import { ClientAction } from '../types/multiplayer';
 import {
   BUILDING_CATALOG,
+  CELL_SIZE,
   FURNITURE_CATALOG,
   GOOD_META,
   GRID_MAX_X,
   GRID_MAX_Z,
   GRID_MIN_X,
   GRID_MIN_Z,
+  INTERIOR_WALL_MARGIN,
+  canPlaceFurnitureAt,
+  findFreeFurnitureSpot,
   getBuildingEntranceWorld,
   getBuildingWorldCenter,
+  getFurnitureHalfExtents,
+  getFurnitureInteractionSpot,
+  getHouseInteriorSize,
+  getHouseNextExpansion,
   isBuiltInRoadCell,
   isRiverOrQuayCell,
 } from '../data/catalog';
@@ -29,6 +37,7 @@ import {
 let uidSeq = 1;
 const uid = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${uidSeq++}`;
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+const SIM_RADIUS = 0.36;
 
 const FIRST_NAMES = [
   'Maite', 'Gorka', 'Ainhoa', 'Unai', 'Leire', 'Ander',
@@ -143,6 +152,434 @@ function localToBuildingWorld(
   };
 }
 
+function worldToBuildingLocal(
+  b: Building,
+  worldX: number,
+  worldZ: number,
+): { localX: number; localZ: number } {
+  const def = BUILDING_CATALOG[b.typeId];
+  const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+  const dx = worldX - center.x;
+  const dz = worldZ - center.z;
+  const angle = (b.rotation * Math.PI) / 2;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return {
+    localX: dx * cos - dz * sin,
+    localZ: dx * sin + dz * cos,
+  };
+}
+
+interface AABB2D {
+  cx: number;
+  cz: number;
+  hw: number;
+  hd: number;
+}
+
+function segmentIntersectsAABB(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  box: AABB2D,
+): boolean {
+  const minX = box.cx - box.hw;
+  const maxX = box.cx + box.hw;
+  const minZ = box.cz - box.hd;
+  const maxZ = box.cz + box.hd;
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  let tmin = 0;
+  let tmax = 1;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (x1 < minX || x1 > maxX) return false;
+  } else {
+    let tx1 = (minX - x1) / dx;
+    let tx2 = (maxX - x1) / dx;
+    if (tx1 > tx2) [tx1, tx2] = [tx2, tx1];
+    tmin = Math.max(tmin, tx1);
+    tmax = Math.min(tmax, tx2);
+    if (tmin > tmax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-6) {
+    if (z1 < minZ || z1 > maxZ) return false;
+  } else {
+    let tz1 = (minZ - z1) / dz;
+    let tz2 = (maxZ - z1) / dz;
+    if (tz1 > tz2) [tz1, tz2] = [tz2, tz1];
+    tmin = Math.max(tmin, tz1);
+    tmax = Math.min(tmax, tz2);
+    if (tmin > tmax) return false;
+  }
+
+  return true;
+}
+
+function getOutdoorSolidBoxes(buildings: Building[], ignoreBuildingId?: string | null): AABB2D[] {
+  const boxes: AABB2D[] = [];
+  for (const b of buildings) {
+    if (ignoreBuildingId && b.id === ignoreBuildingId) continue;
+    const def = BUILDING_CATALOG[b.typeId];
+    if (def.typeId === 'road_tile' || def.category === 'civic') continue;
+    const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+    // Exterior wall dimensions (worldW - 1.1) plus Baski radius
+    boxes.push({
+      cx: center.x,
+      cz: center.z,
+      hw: (def.widthCells * CELL_SIZE - 0.9) / 2 + SIM_RADIUS,
+      hd: (def.depthCells * CELL_SIZE - 0.9) / 2 + SIM_RADIUS,
+    });
+  }
+  return boxes;
+}
+
+function isWaterBlocked(x: number, z: number): boolean {
+  if (z > 2.2 && z < 13.8) {
+    const onWestBridge = Math.abs(x - 0) <= 2.55;
+    const onEastBridge = Math.abs(x - 28) <= 2.55;
+    return !onWestBridge && !onEastBridge;
+  }
+  return false;
+}
+
+/** Pushes a Baski cleanly outside solid buildings and river water so they never clip through objects outdoors */
+function resolveOutdoorCollision(
+  buildings: Building[],
+  x: number,
+  z: number,
+  ignoreBuildingId?: string | null,
+): { x: number; z: number } {
+  let rx = clamp(x, -54, 54);
+  let rz = clamp(z, -50, 50);
+
+  if (isWaterBlocked(rx, rz)) {
+    rz = rz < 8 ? 2.1 : 13.9;
+  }
+
+  const boxes = getOutdoorSolidBoxes(buildings, ignoreBuildingId);
+  for (let pass = 0; pass < 2; pass++) {
+    for (const box of boxes) {
+      const dx = rx - box.cx;
+      const dz = rz - box.cz;
+      const penX = box.hw - Math.abs(dx);
+      const penZ = box.hd - Math.abs(dz);
+      if (penX > 0 && penZ > 0) {
+        if (penX < penZ) {
+          rx += dx >= 0 ? penX + 0.02 : -(penX + 0.02);
+        } else {
+          rz += dz >= 0 ? penZ + 0.02 : -(penZ + 0.02);
+        }
+      }
+    }
+  }
+  return { x: rx, z: rz };
+}
+
+/** Pushes a Baski cleanly inside house walls and outside every furniture object indoors */
+function resolveIndoorCollision(
+  b: Building,
+  worldX: number,
+  worldZ: number,
+): { x: number; z: number } {
+  const { innerW, innerD } = getHouseInteriorSize(b);
+  const maxX = innerW / 2 - INTERIOR_WALL_MARGIN - SIM_RADIUS;
+  const maxZ = innerD / 2 - INTERIOR_WALL_MARGIN - SIM_RADIUS;
+  const loc = worldToBuildingLocal(b, worldX, worldZ);
+  let lx = clamp(loc.localX, -maxX, maxX);
+  let lz = clamp(loc.localZ, -maxZ, maxZ);
+
+  for (let pass = 0; pass < 3; pass++) {
+    for (const f of b.furniture) {
+      const ext = getFurnitureHalfExtents(f.type, f.rotation);
+      const hw = ext.halfW + SIM_RADIUS;
+      const hd = ext.halfD + SIM_RADIUS;
+      const dx = lx - f.localX;
+      const dz = lz - f.localZ;
+      const penX = hw - Math.abs(dx);
+      const penZ = hd - Math.abs(dz);
+      if (penX > 0 && penZ > 0) {
+        if (penX < penZ) {
+          lx += dx >= 0 ? penX + 0.015 : -(penX + 0.015);
+        } else {
+          lz += dz >= 0 ? penZ + 0.015 : -(penZ + 0.015);
+        }
+      }
+    }
+    lx = clamp(lx, -maxX, maxX);
+    lz = clamp(lz, -maxZ, maxZ);
+  }
+  return localToBuildingWorld(b, lx, lz);
+}
+
+/** Lightweight grid A* pathfinder inside a house to walk cleanly around all furniture */
+function buildIndoorWaypoints(
+  b: Building,
+  fromLocalX: number,
+  fromLocalZ: number,
+  toLocalX: number,
+  toLocalZ: number,
+): Array<{ x: number; z: number }> {
+  const { innerW, innerD } = getHouseInteriorSize(b);
+  const maxX = innerW / 2 - INTERIOR_WALL_MARGIN - SIM_RADIUS;
+  const maxZ = innerD / 2 - INTERIOR_WALL_MARGIN - SIM_RADIUS;
+  const sx = clamp(fromLocalX, -maxX, maxX);
+  const sz = clamp(fromLocalZ, -maxZ, maxZ);
+  const gx = clamp(toLocalX, -maxX, maxX);
+  const gz = clamp(toLocalZ, -maxZ, maxZ);
+
+  const furnBoxes: AABB2D[] = b.furniture.map((f) => {
+    const ext = getFurnitureHalfExtents(f.type, f.rotation);
+    return { cx: f.localX, cz: f.localZ, hw: ext.halfW + SIM_RADIUS - 0.03, hd: ext.halfD + SIM_RADIUS - 0.03 };
+  });
+
+  // Fast path: straight line has no furniture blocking it
+  if (!furnBoxes.some((box) => segmentIntersectsAABB(sx, sz, gx, gz, box))) {
+    return [localToBuildingWorld(b, gx, gz)];
+  }
+
+  const step = 0.45;
+  const cols = Math.max(4, Math.ceil((maxX * 2) / step) + 1);
+  const rows = Math.max(4, Math.ceil((maxZ * 2) / step) + 1);
+  const toCol = (lx: number) => clamp(Math.round((lx + maxX) / step), 0, cols - 1);
+  const toRow = (lz: number) => clamp(Math.round((lz + maxZ) / step), 0, rows - 1);
+  const toLX = (c: number) => clamp(-maxX + c * step, -maxX, maxX);
+  const toLZ = (r: number) => clamp(-maxZ + r * step, -maxZ, maxZ);
+
+  const sc = toCol(sx);
+  const sr = toRow(sz);
+  const gc = toCol(gx);
+  const gr = toRow(gz);
+
+  const blocked = new Uint8Array(cols * rows);
+  for (let r = 0; r < rows; r++) {
+    const lz = toLZ(r);
+    for (let c = 0; c < cols; c++) {
+      const lx = toLX(c);
+      for (const box of furnBoxes) {
+        if (Math.abs(lx - box.cx) < box.hw && Math.abs(lz - box.cz) < box.hd) {
+          blocked[r * cols + c] = 1;
+          break;
+        }
+      }
+    }
+  }
+  blocked[sr * cols + sc] = 0;
+  blocked[gr * cols + gc] = 0;
+
+  const total = cols * rows;
+  const gScore = new Float32Array(total).fill(1e9);
+  const parent = new Int32Array(total).fill(-1);
+  const closed = new Uint8Array(total);
+  const startIdx = sr * cols + sc;
+  const goalIdx = gr * cols + gc;
+  gScore[startIdx] = 0;
+  const open: number[] = [startIdx];
+
+  const dirs = [
+    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+    [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+  ];
+
+  let found = false;
+  let expansions = 0;
+  while (open.length > 0 && expansions < 600) {
+    expansions++;
+    let bestI = 0;
+    let bestF = 1e9;
+    for (let i = 0; i < open.length; i++) {
+      const idx = open[i];
+      const r = Math.floor(idx / cols);
+      const c = idx - r * cols;
+      const f = gScore[idx] + Math.hypot(gc - c, gr - r);
+      if (f < bestF) {
+        bestF = f;
+        bestI = i;
+      }
+    }
+    const cur = open.splice(bestI, 1)[0];
+    if (cur === goalIdx) {
+      found = true;
+      break;
+    }
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    const cr = Math.floor(cur / cols);
+    const cc = cur - cr * cols;
+
+    for (const [dc, dr, cost] of dirs) {
+      const nc = cc + dc;
+      const nr = cr + dr;
+      if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+      const nIdx = nr * cols + nc;
+      if (closed[nIdx] || blocked[nIdx]) continue;
+      // Prevent diagonal corner-cutting through furniture
+      if (dc !== 0 && dr !== 0 && (blocked[cr * cols + nc] || blocked[nr * cols + cc])) continue;
+      const tent = gScore[cur] + cost;
+      if (tent < gScore[nIdx]) {
+        gScore[nIdx] = tent;
+        parent[nIdx] = cur;
+        open.push(nIdx);
+      }
+    }
+  }
+
+  if (!found) {
+    return [localToBuildingWorld(b, gx, gz)];
+  }
+
+  const cells: Array<{ lx: number; lz: number }> = [];
+  let trace = goalIdx;
+  while (trace !== -1 && trace !== startIdx) {
+    const r = Math.floor(trace / cols);
+    const c = trace - r * cols;
+    cells.push({ lx: toLX(c), lz: toLZ(r) });
+    trace = parent[trace];
+  }
+  cells.reverse();
+  // Replace last cell with exact target coordinate
+  if (cells.length > 0) {
+    cells[cells.length - 1] = { lx: gx, lz: gz };
+  }
+  return cells.map((p) => localToBuildingWorld(b, p.lx, p.lz));
+}
+
+/** Routes a single outdoor segment around solid buildings using a fast 2m grid A* */
+function routeOutdoorSegment(
+  boxes: AABB2D[],
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+): Array<{ x: number; z: number }> {
+  if (!boxes.some((box) => segmentIntersectsAABB(x1, z1, x2, z2, box))) {
+    return [{ x: x2, z: z2 }];
+  }
+
+  const step = 2.0;
+  const minX = -54;
+  const maxX = 54;
+  const minZ = -50;
+  const maxZ = 50;
+  const cols = Math.round((maxX - minX) / step) + 1;
+  const rows = Math.round((maxZ - minZ) / step) + 1;
+
+  const toC = (x: number) => clamp(Math.round((x - minX) / step), 0, cols - 1);
+  const toR = (z: number) => clamp(Math.round((z - minZ) / step), 0, rows - 1);
+  const toX = (c: number) => minX + c * step;
+  const toZ = (r: number) => minZ + r * step;
+
+  const sc = toC(x1);
+  const sr = toR(z1);
+  const gc = toC(x2);
+  const gr = toR(z2);
+  const startIdx = sr * cols + sc;
+  const goalIdx = gr * cols + gc;
+
+  const isCellBlocked = (c: number, r: number) => {
+    const idx = r * cols + c;
+    if (idx === startIdx || idx === goalIdx) return false;
+    const wx = toX(c);
+    const wz = toZ(r);
+    if (isWaterBlocked(wx, wz)) return true;
+    for (const box of boxes) {
+      if (Math.abs(wx - box.cx) < box.hw && Math.abs(wz - box.cz) < box.hd) return true;
+    }
+    return false;
+  };
+
+  const gScore = new Map<number, number>();
+  const parent = new Map<number, number>();
+  const closed = new Set<number>();
+  const open: number[] = [startIdx];
+  gScore.set(startIdx, 0);
+
+  const dirs = [
+    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+    [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+  ];
+
+  let found = false;
+  let expansions = 0;
+  while (open.length > 0 && expansions < 850) {
+    expansions++;
+    let bestI = 0;
+    let bestF = 1e9;
+    for (let i = 0; i < open.length; i++) {
+      const idx = open[i];
+      const r = Math.floor(idx / cols);
+      const c = idx - r * cols;
+      const f = (gScore.get(idx) ?? 1e9) + Math.hypot(gc - c, gr - r);
+      if (f < bestF) {
+        bestF = f;
+        bestI = i;
+      }
+    }
+    const cur = open.splice(bestI, 1)[0];
+    if (cur === goalIdx) {
+      found = true;
+      break;
+    }
+    if (closed.has(cur)) continue;
+    closed.add(cur);
+    const cr = Math.floor(cur / cols);
+    const cc = cur - cr * cols;
+
+    for (const [dc, dr, cost] of dirs) {
+      const nc = cc + dc;
+      const nr = cr + dr;
+      if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+      const nIdx = nr * cols + nc;
+      if (closed.has(nIdx) || isCellBlocked(nc, nr)) continue;
+      if (dc !== 0 && dr !== 0 && (isCellBlocked(nc, cr) || isCellBlocked(cc, nr))) continue;
+      const tent = (gScore.get(cur) ?? 1e9) + cost;
+      if (tent < (gScore.get(nIdx) ?? 1e9)) {
+        gScore.set(nIdx, tent);
+        parent.set(nIdx, cur);
+        open.push(nIdx);
+      }
+    }
+  }
+
+  if (!found) {
+    return [{ x: x2, z: z2 }];
+  }
+
+  const pts: Array<{ x: number; z: number }> = [];
+  let trace: number | undefined = goalIdx;
+  while (trace !== undefined && trace !== startIdx) {
+    const r = Math.floor(trace / cols);
+    const c = trace - r * cols;
+    pts.push({ x: toX(c), z: toZ(r) });
+    trace = parent.get(trace);
+  }
+  pts.reverse();
+  if (pts.length > 0) pts[pts.length - 1] = { x: x2, z: z2 };
+  return pts;
+}
+
+/** Full outdoor route combining river bridge crossings + building obstacle avoidance */
+function buildOutdoorObstacleWaypoints(
+  buildings: Building[],
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  ignoreBuildingId?: string | null,
+): Array<{ x: number; z: number }> {
+  const safeGoal = resolveOutdoorCollision(buildings, toX, toZ, ignoreBuildingId);
+  const raw = buildBridgeAwareWaypoints(fromX, fromZ, safeGoal.x, safeGoal.z);
+  const boxes = getOutdoorSolidBoxes(buildings, ignoreBuildingId);
+  const result: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < raw.length - 1; i++) {
+    const seg = routeOutdoorSegment(boxes, raw[i].x, raw[i].z, raw[i + 1].x, raw[i + 1].z);
+    result.push(...seg);
+  }
+  return result;
+}
+
 function ensureSocialLink(a: Sim, b: Sim): [RelationshipLink, RelationshipLink] {
   if (!a.socialLinks) a.socialLinks = {};
   if (!b.socialLinks) b.socialLinks = {};
@@ -181,10 +618,13 @@ function syncLinkStatus(a: Sim, b: Sim, linkA: RelationshipLink, linkB: Relation
 
 interface SimWalkQueue {
   waypoints: Array<{ x: number; z: number }>;
+  indoorBuildingId?: string | null;
+  targetBuildingId?: string | null;
   onArrive?: {
     buildingId?: string;
     furnitureId?: string;
     furnitureType?: FurnitureType;
+    faceWorldAngle?: number;
     activity: SimActivity;
     label: string;
     duration: number;
@@ -358,12 +798,12 @@ export class AuthoritativeWorldSim {
         if (!check.ok) return { ok: false, error: check.reason };
         const def = BUILDING_CATALOG[action.typeId];
         const countSame = this.state.buildings.filter((b) => b.typeId === action.typeId).length + 1;
-        const starterFurn = def.hasInterior
+        const starterFurn = def.category === 'residential'
           ? [
-              { id: uid('f'), type: 'bed' as FurnitureType, localX: -2.0, localZ: -1.8, rotation: 0 },
-              { id: uid('f'), type: 'kitchen' as FurnitureType, localX: 1.9, localZ: -1.9, rotation: 0 },
-              { id: uid('f'), type: 'shower' as FurnitureType, localX: -2.1, localZ: 1.6, rotation: Math.PI / 2 },
-              { id: uid('f'), type: 'sofa' as FurnitureType, localX: 1.4, localZ: 1.4, rotation: Math.PI },
+              { id: uid('f'), type: 'bed' as FurnitureType, localX: -2.2, localZ: -2.0, rotation: 0 },
+              { id: uid('f'), type: 'kitchen' as FurnitureType, localX: 1.55, localZ: -2.65, rotation: 0 },
+              { id: uid('f'), type: 'shower' as FurnitureType, localX: -2.45, localZ: 2.4, rotation: Math.PI / 2 },
+              { id: uid('f'), type: 'sofa' as FurnitureType, localX: 1.6, localZ: 2.15, rotation: Math.PI },
             ]
           : [];
         const stock: Record<GoodType, number> = { food: 0, goods: 0, tech: 0, energy: 0 };
@@ -377,6 +817,7 @@ export class AuthoritativeWorldSim {
           gz: action.gz,
           rotation: action.rotation,
           level: 1,
+          expansionLevel: 0,
           stock,
           priceMultiplier: 1.0,
           hiredNpcWorkers: def.workerSlots > 0 ? 1 : 0,
@@ -424,6 +865,41 @@ export class AuthoritativeWorldSim {
           ok: true,
           meshChanged: true,
           announcement: `${actorName} mejoró ${b.name} a Nivel ${b.level}`,
+        };
+      }
+
+      case 'expandHouse': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b) return { ok: false, error: 'Casa no encontrada' };
+        const def = BUILDING_CATALOG[b.typeId];
+        if (def.category !== 'residential') {
+          return { ok: false, error: 'Solo se pueden ampliar viviendas.' };
+        }
+        const next = getHouseNextExpansion(b);
+        if (!next) return { ok: false, error: 'Esta casa ya alcanzó su ampliación máxima.' };
+        if (this.state.treasury < next.cost) {
+          return { ok: false, error: `Faltan €${next.cost.toLocaleString('es-ES')} para ampliar la casa.` };
+        }
+        this.state.treasury -= next.cost;
+        b.expansionLevel = next.nextLevel;
+        b.condition = 100;
+        this.worldRevision += 1;
+        const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `${actorName} amplió ${b.name} (${next.label} · ${next.newAreaSqm} m²)`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: center.x,
+              y: 4.5,
+              z: center.z,
+              text: `🏠 +${next.newAreaSqm} m² (-€${next.cost})`,
+              color: '#34d399',
+              createdAt: Date.now(),
+            },
+          ],
         };
       }
 
@@ -476,27 +952,47 @@ export class AuthoritativeWorldSim {
         const cat = FURNITURE_CATALOG[action.furnitureType];
         if (!b || !cat) return { ok: false };
         if (this.state.treasury < cat.cost) return { ok: false, error: `Cuesta €${cat.cost}` };
-        const slots = [
-          { x: -2.2, z: -2.0 }, { x: 2.1, z: -2.0 }, { x: -2.2, z: 1.7 }, { x: 1.9, z: 1.7 },
-          { x: 0, z: -2.0 }, { x: 0, z: 1.7 }, { x: -0.9, z: 0 }, { x: 1.0, z: 0 },
-        ];
+
+        let rot = action.rotation ?? 0;
         let fx = action.localX;
         let fz = action.localZ;
+
         if (fx === undefined || fz === undefined) {
-          const free = slots.find(
-            (sl) => !b.furniture.some((f) => Math.hypot(f.localX - sl.x, f.localZ - sl.z) < 1.15),
-          );
-          fx = free ? free.x : (Math.random() - 0.5) * 4.2;
-          fz = free ? free.z : (Math.random() - 0.5) * 3.8;
+          // Strict non-overlapping auto placement
+          const spot = findFreeFurnitureSpot(b, action.furnitureType, rot);
+          if (!spot) {
+            return {
+              ok: false,
+              error: 'No queda espacio libre sin solapar objetos. ¡Amplía la casa para añadir más muebles!',
+            };
+          }
+          fx = spot.localX;
+          fz = spot.localZ;
+          rot = spot.rotation;
+        } else {
+          // Strict non-overlapping manual placement validation
+          const check = canPlaceFurnitureAt(b, action.furnitureType, fx, fz, rot);
+          if (!check.ok) {
+            return { ok: false, error: check.reason ?? 'Ese objeto se solapa con otro.' };
+          }
         }
+
         this.state.treasury -= cat.cost;
         b.furniture.push({
           id: uid('f'),
           type: action.furnitureType,
-          localX: clamp(fx, -2.8, 2.8),
-          localZ: clamp(fz, -2.4, 2.4),
-          rotation: 0,
+          localX: Number(fx.toFixed(2)),
+          localZ: Number(fz.toFixed(2)),
+          rotation: rot,
         });
+        // Gently push any Baski currently standing inside that spot outside the new object
+        for (const sim of this.state.sims) {
+          if (sim.currentBuildingId === b.id) {
+            const safe = resolveIndoorCollision(b, sim.x, sim.z);
+            sim.x = safe.x;
+            sim.z = safe.z;
+          }
+        }
         this.worldRevision += 1;
         return {
           ok: true,
@@ -521,9 +1017,9 @@ export class AuthoritativeWorldSim {
         const home = this.state.buildings.find((b) => b.id === action.homeBuildingId);
         if (!home) return { ok: false };
         const def = BUILDING_CATALOG[home.typeId];
-        const cap = def.residentCapacity + (home.level - 1);
+        const cap = def.residentCapacity + (home.level - 1) + getHouseInteriorSize(home).extraResidents;
         const cur = this.state.sims.filter((s) => s.homeBuildingId === home.id).length;
-        if (cur >= cap) return { ok: false, error: 'Vivienda completa' };
+        if (cur >= cap) return { ok: false, error: 'Vivienda completa. Amplía o mejora la casa.' };
         const ent = getBuildingEntranceWorld(home.gx, home.gz, def.widthCells, def.depthCells, home.rotation);
         const openWork = this.state.buildings.find((b) => {
           const bd = BUILDING_CATALOG[b.typeId];
@@ -603,21 +1099,84 @@ export class AuthoritativeWorldSim {
       case 'commandSimMove': {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         if (!sim) return { ok: false };
-        let safeZ = action.worldZ;
-        if (safeZ > 2.2 && safeZ < 13.8 && Math.abs(action.worldX) > 2.4 && Math.abs(action.worldX - 28) > 2.4) {
-          safeZ = safeZ < 8 ? 1.5 : 14.5;
+
+        // Walking inside a residential house (around furniture, never clipping!)
+        if (action.insideBuildingId) {
+          const b = this.state.buildings.find((x) => x.id === action.insideBuildingId);
+          if (b && BUILDING_CATALOG[b.typeId].category === 'residential') {
+            const safeDestWorld = resolveIndoorCollision(b, action.worldX, action.worldZ);
+            const destLoc = worldToBuildingLocal(b, safeDestWorld.x, safeDestWorld.z);
+            if (sim.currentBuildingId === b.id) {
+              const startLoc = worldToBuildingLocal(b, sim.x, sim.z);
+              const wps = buildIndoorWaypoints(b, startLoc.localX, startLoc.localZ, destLoc.localX, destLoc.localZ);
+              this.walkQueues.set(sim.id, {
+                waypoints: wps,
+                indoorBuildingId: b.id,
+                onArrive: { buildingId: b.id, activity: 'idle', label: `En ${b.name}`, duration: 0 },
+              });
+              sim.activity = 'walking';
+              sim.activityLabel = `Caminando por ${b.name}`;
+              sim.targetX = wps[0]?.x ?? safeDestWorld.x;
+              sim.targetZ = wps[0]?.z ?? safeDestWorld.z;
+              return { ok: true };
+            }
+            // Walk outdoors around buildings to the house entrance, then inside
+            const def = BUILDING_CATALOG[b.typeId];
+            const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
+            const startPos = sim.currentBuildingId
+              ? (() => {
+                  const curB = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
+                  if (!curB) return { x: sim.x, z: sim.z };
+                  const cd = BUILDING_CATALOG[curB.typeId];
+                  return getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+                })()
+              : { x: sim.x, z: sim.z };
+            if (sim.currentBuildingId) {
+              sim.x = startPos.x;
+              sim.z = startPos.z;
+              sim.currentBuildingId = null;
+            }
+            const outWps = buildOutdoorObstacleWaypoints(this.state.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
+            this.walkQueues.set(sim.id, {
+              waypoints: outWps,
+              targetBuildingId: b.id,
+              onArrive: { buildingId: b.id, activity: 'idle', label: `En ${b.name}`, duration: 0 },
+            });
+            sim.activity = 'walking';
+            sim.activityLabel = `Entrando en ${b.name}`;
+            sim.targetX = outWps[0]?.x ?? ent.x;
+            sim.targetZ = outWps[0]?.z ?? ent.z;
+            return { ok: true };
+          }
         }
-        const waypoints = buildBridgeAwareWaypoints(sim.x, sim.z, action.worldX, safeZ);
-        waypoints.shift();
+
+        // Stepping out of a building cleanly to its front door before walking outdoors
+        if (sim.currentBuildingId) {
+          const curB = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
+          if (curB) {
+            const cd = BUILDING_CATALOG[curB.typeId];
+            const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+            sim.x = exitPt.x;
+            sim.z = exitPt.z;
+          }
+          sim.currentBuildingId = null;
+        }
+
+        const waypoints = buildOutdoorObstacleWaypoints(
+          this.state.buildings,
+          sim.x,
+          sim.z,
+          action.worldX,
+          action.worldZ,
+        );
         this.walkQueues.set(sim.id, {
           waypoints,
           onArrive: { activity: 'idle', label: 'Paseando por la ciudad', duration: 0 },
         });
-        sim.currentBuildingId = null;
         sim.activity = 'walking';
         sim.activityLabel = 'Caminando hacia el destino';
         sim.targetX = waypoints[0]?.x ?? action.worldX;
-        sim.targetZ = waypoints[0]?.z ?? safeZ;
+        sim.targetZ = waypoints[0]?.z ?? action.worldZ;
         return { ok: true };
       }
 
@@ -640,10 +1199,46 @@ export class AuthoritativeWorldSim {
         else if (def.category === 'industry') { activity = 'working'; label = `Turno en ${b.name}`; duration = 4.0; }
         else if (def.category === 'civic') { activity = 'socializing'; label = `Paseando en ${b.name}`; duration = 1.4; }
 
-        const waypoints = buildBridgeAwareWaypoints(sim.x, sim.z, ent.x, ent.z);
-        waypoints.shift();
+        if (sim.currentBuildingId && sim.currentBuildingId !== b.id) {
+          const curB = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
+          if (curB) {
+            const cd = BUILDING_CATALOG[curB.typeId];
+            const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+            sim.x = exitPt.x;
+            sim.z = exitPt.z;
+          }
+          sim.currentBuildingId = null;
+        }
+
+        // If already inside this residential house, walk cleanly around furniture to the matching object!
+        if (sim.currentBuildingId === b.id && def.category === 'residential') {
+          const chosen = b.furniture.find((f) => FURNITURE_CATALOG[f.type].activity === activity) ?? b.furniture[0];
+          const curLoc = worldToBuildingLocal(b, sim.x, sim.z);
+          const spot = chosen ? getFurnitureInteractionSpot(b, chosen) : { localX: 0, localZ: 0, faceLocalAngle: 0 };
+          const wps = buildIndoorWaypoints(b, curLoc.localX, curLoc.localZ, spot.localX, spot.localZ);
+          this.walkQueues.set(sim.id, {
+            waypoints: wps,
+            indoorBuildingId: b.id,
+            onArrive: {
+              buildingId: b.id,
+              furnitureId: chosen?.id,
+              faceWorldAngle: (b.rotation * Math.PI) / 2 + spot.faceLocalAngle,
+              activity,
+              label,
+              duration,
+            },
+          });
+          sim.activity = 'walking';
+          sim.activityLabel = `Yendo en ${b.name}`;
+          sim.targetX = wps[0]?.x ?? sim.x;
+          sim.targetZ = wps[0]?.z ?? sim.z;
+          return { ok: true };
+        }
+
+        const waypoints = buildOutdoorObstacleWaypoints(this.state.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
         this.walkQueues.set(sim.id, {
           waypoints,
+          targetBuildingId: b.id,
           onArrive: { buildingId: b.id, activity, label, duration },
         });
         sim.currentBuildingId = null;
@@ -658,13 +1253,27 @@ export class AuthoritativeWorldSim {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         const target = this.state.sims.find((s) => s.id === action.targetSimId);
         if (!sim || !target || sim.id === target.id) return { ok: false };
-        const waypoints = buildBridgeAwareWaypoints(sim.x, sim.z, target.x + 1.1, target.z + 0.6);
-        waypoints.shift();
+        if (sim.currentBuildingId) {
+          const curB = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
+          if (curB) {
+            const cd = BUILDING_CATALOG[curB.typeId];
+            const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+            sim.x = exitPt.x;
+            sim.z = exitPt.z;
+          }
+          sim.currentBuildingId = null;
+        }
+        const waypoints = buildOutdoorObstacleWaypoints(
+          this.state.buildings,
+          sim.x,
+          sim.z,
+          target.x + 1.1,
+          target.z + 0.6,
+        );
         this.walkQueues.set(sim.id, {
           waypoints,
           onArrive: { activity: 'socializing', label: `Charlando con ${target.name}`, duration: 1.2, targetSimId: target.id },
         });
-        sim.currentBuildingId = null;
         sim.activity = 'walking';
         sim.activityLabel = `Acercándose a ${target.name}`;
         return { ok: true };
@@ -676,11 +1285,9 @@ export class AuthoritativeWorldSim {
         const furn = b?.furniture.find((f) => f.id === action.furnitureId);
         if (!sim || !b || !furn) return { ok: false, error: 'Objeto no disponible' };
         const cat = FURNITURE_CATALOG[furn.type];
-        const targetPt = localToBuildingWorld(b, furn.localX, furn.localZ);
-        const alreadyInside = sim.currentBuildingId === b.id;
-        const waypoints = alreadyInside
-          ? [{ x: targetPt.x, z: targetPt.z }]
-          : buildBridgeAwareWaypoints(sim.x, sim.z, targetPt.x, targetPt.z).slice(1);
+        const def = BUILDING_CATALOG[b.typeId];
+        const spot = getFurnitureInteractionSpot(b, furn);
+        const faceWorldAngle = (b.rotation * Math.PI) / 2 + spot.faceLocalAngle;
 
         const duration =
           cat.activity === 'sleeping'
@@ -691,12 +1298,51 @@ export class AuthoritativeWorldSim {
                 ? 0.6
                 : 1.3;
 
+        const alreadyInside = sim.currentBuildingId === b.id;
+        if (alreadyInside) {
+          const curLoc = worldToBuildingLocal(b, sim.x, sim.z);
+          const wps = buildIndoorWaypoints(b, curLoc.localX, curLoc.localZ, spot.localX, spot.localZ);
+          this.walkQueues.set(sim.id, {
+            waypoints: wps,
+            indoorBuildingId: b.id,
+            onArrive: {
+              buildingId: b.id,
+              furnitureId: furn.id,
+              furnitureType: furn.type,
+              faceWorldAngle,
+              activity: cat.activity,
+              label: `${cat.actionLabel} (${cat.name.split(' ')[0]})`,
+              duration,
+            },
+          });
+          sim.activity = 'walking';
+          sim.activityLabel = `Yendo a ${cat.name}`;
+          sim.targetX = wps[0]?.x ?? sim.x;
+          sim.targetZ = wps[0]?.z ?? sim.z;
+          return { ok: true };
+        }
+
+        // Walk outdoors around buildings to house entrance, then step cleanly to furniture interaction spot
+        if (sim.currentBuildingId) {
+          const curB = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
+          if (curB) {
+            const cd = BUILDING_CATALOG[curB.typeId];
+            const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+            sim.x = exitPt.x;
+            sim.z = exitPt.z;
+          }
+          sim.currentBuildingId = null;
+        }
+        const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
+        const outWps = buildOutdoorObstacleWaypoints(this.state.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
         this.walkQueues.set(sim.id, {
-          waypoints,
+          waypoints: outWps,
+          targetBuildingId: b.id,
           onArrive: {
             buildingId: b.id,
             furnitureId: furn.id,
             furnitureType: furn.type,
+            faceWorldAngle,
             activity: cat.activity,
             label: `${cat.actionLabel} (${cat.name.split(' ')[0]})`,
             duration,
@@ -704,8 +1350,8 @@ export class AuthoritativeWorldSim {
         });
         sim.activity = 'walking';
         sim.activityLabel = `Yendo a ${cat.name}`;
-        sim.targetX = waypoints[0]?.x ?? targetPt.x;
-        sim.targetZ = waypoints[0]?.z ?? targetPt.z;
+        sim.targetX = outWps[0]?.x ?? ent.x;
+        sim.targetZ = outWps[0]?.z ?? ent.z;
         return { ok: true };
       }
 
@@ -722,7 +1368,17 @@ export class AuthoritativeWorldSim {
         // Move Baski A closer to Baski B if far away
         const dist = Math.hypot(a.x - b.x, a.z - b.z);
         if (dist > 3.2 && action.interaction !== 'have_baby') {
-          const wps = buildBridgeAwareWaypoints(a.x, a.z, b.x + 0.95, b.z + 0.55).slice(1);
+          if (a.currentBuildingId) {
+            const curB = this.state.buildings.find((x) => x.id === a.currentBuildingId);
+            if (curB) {
+              const cd = BUILDING_CATALOG[curB.typeId];
+              const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+              a.x = exitPt.x;
+              a.z = exitPt.z;
+            }
+            a.currentBuildingId = null;
+          }
+          const wps = buildOutdoorObstacleWaypoints(this.state.buildings, a.x, a.z, b.x + 0.95, b.z + 0.55);
           this.walkQueues.set(a.id, {
             waypoints: wps,
             onArrive: {
@@ -735,7 +1391,6 @@ export class AuthoritativeWorldSim {
               targetSimId: b.id,
             },
           });
-          a.currentBuildingId = null;
           a.activity = 'walking';
           a.activityLabel = `Yendo a ver a ${b.name}`;
         }
@@ -1171,11 +1826,6 @@ export class AuthoritativeWorldSim {
           this.walkQueues.delete(sim.id);
           const arrival = wq.onArrive;
           if (arrival) {
-            sim.activity = arrival.activity;
-            sim.activityLabel = arrival.label;
-            sim.activityTimer = arrival.duration;
-            sim.currentBuildingId = arrival.buildingId ?? null;
-
             if (arrival.buildingId) {
               const b = st.buildings.find((x) => x.id === arrival.buildingId);
               if (b && BUILDING_CATALOG[b.typeId].hasInterior) {
@@ -1185,9 +1835,42 @@ export class AuthoritativeWorldSim {
                     (arrival.furnitureId ? b.furniture.find((f) => f.id === arrival.furnitureId) : null) ??
                     b.furniture.find((f) => FURNITURE_CATALOG[f.type].activity === arrival.activity) ??
                     b.furniture[0];
-                  const pt = localToBuildingWorld(b, chosen?.localX ?? 0, chosen?.localZ ?? 0);
-                  sim.x = pt.x;
-                  sim.z = pt.z;
+
+                  // Just arrived at the front door from outside -> enter house and walk around furniture!
+                  if (wq.indoorBuildingId !== b.id) {
+                    const { innerD } = getHouseInteriorSize(b);
+                    const entryLocalZ = innerD / 2 - INTERIOR_WALL_MARGIN - SIM_RADIUS - 0.15;
+                    const entryWorld = resolveIndoorCollision(b, localToBuildingWorld(b, 0, entryLocalZ).x, localToBuildingWorld(b, 0, entryLocalZ).z);
+                    sim.x = entryWorld.x;
+                    sim.z = entryWorld.z;
+                    sim.currentBuildingId = b.id;
+
+                    if (chosen && arrival.activity !== 'idle') {
+                      const spot = getFurnitureInteractionSpot(b, chosen);
+                      const entryLoc = worldToBuildingLocal(b, sim.x, sim.z);
+                      const indoorWps = buildIndoorWaypoints(b, entryLoc.localX, entryLoc.localZ, spot.localX, spot.localZ);
+                      this.walkQueues.set(sim.id, {
+                        waypoints: indoorWps,
+                        indoorBuildingId: b.id,
+                        onArrive: {
+                          ...arrival,
+                          furnitureId: chosen.id,
+                          faceWorldAngle: (b.rotation * Math.PI) / 2 + spot.faceLocalAngle,
+                        },
+                      });
+                      sim.targetX = indoorWps[0]?.x ?? sim.x;
+                      sim.targetZ = indoorWps[0]?.z ?? sim.z;
+                      continue;
+                    }
+                  }
+
+                  // Already walked indoors to the exact non-overlapping interaction spot!
+                  const safeFinal = resolveIndoorCollision(b, sim.x, sim.z);
+                  sim.x = safeFinal.x;
+                  sim.z = safeFinal.z;
+                  if (arrival.faceWorldAngle !== undefined) {
+                    sim.facing = arrival.faceWorldAngle;
+                  }
                   sim.insideHomeSlot = chosen?.id;
                 } else if (def.category === 'shop') {
                   // Place Baskis visibly INSIDE the shop behind the panoramic glass!
@@ -1209,6 +1892,11 @@ export class AuthoritativeWorldSim {
                 }
               }
             }
+
+            sim.activity = arrival.activity;
+            sim.activityLabel = arrival.label;
+            sim.activityTimer = arrival.duration;
+            sim.currentBuildingId = arrival.buildingId ?? null;
 
             if (arrival.activity === 'shopping' && arrival.buildingId) {
               const shop = st.buildings.find((x) => x.id === arrival.buildingId);
@@ -1256,15 +1944,40 @@ export class AuthoritativeWorldSim {
           const dz = nextWp.z - sim.z;
           const dist = Math.hypot(dx, dz);
           const step = walkSpeed * dt;
-          if (dist <= step + 0.15) {
-            sim.x = nextWp.x;
-            sim.z = nextWp.z;
+          let nextX = sim.x;
+          let nextZ = sim.z;
+          if (dist <= step + 0.16) {
+            nextX = nextWp.x;
+            nextZ = nextWp.z;
             wq.waypoints.shift();
           } else {
-            sim.x += (dx / dist) * step;
-            sim.z += (dz / dist) * step;
+            nextX = sim.x + (dx / dist) * step;
+            nextZ = sim.z + (dz / dist) * step;
             sim.facing = Math.atan2(dx, dz);
           }
+
+          // Enforce solid collision every single frame so Baskis NEVER pass through furniture or buildings!
+          if (wq.indoorBuildingId) {
+            const indoorB = st.buildings.find((x) => x.id === wq.indoorBuildingId);
+            if (indoorB) {
+              const safe = resolveIndoorCollision(indoorB, nextX, nextZ);
+              sim.x = safe.x;
+              sim.z = safe.z;
+            } else {
+              sim.x = nextX;
+              sim.z = nextZ;
+            }
+          } else {
+            const safe = resolveOutdoorCollision(st.buildings, nextX, nextZ, wq.targetBuildingId);
+            sim.x = safe.x;
+            sim.z = safe.z;
+          }
+
+          // If solid collision blocked progress on an intermediate waypoint, advance cleanly
+          if (Math.hypot(sim.x - nextWp.x, sim.z - nextWp.z) < 0.42 && wq.waypoints.length > 0 && wq.waypoints[0] === nextWp) {
+            wq.waypoints.shift();
+          }
+
           sim.targetX = nextWp.x;
           sim.targetZ = nextWp.z;
         }
@@ -1367,19 +2080,44 @@ export class AuthoritativeWorldSim {
 
         const go = (b: Building, act: SimActivity, lbl: string, dur: number, furnId?: string) => {
           const def = BUILDING_CATALOG[b.typeId];
-          const targetPt =
-            furnId && b.furniture.find((f) => f.id === furnId)
-              ? (() => {
-                  const f = b.furniture.find((x) => x.id === furnId)!;
-                  return localToBuildingWorld(b, f.localX, f.localZ);
-                })()
-              : getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
-          const wps =
-            sim.currentBuildingId === b.id
-              ? [targetPt]
-              : buildBridgeAwareWaypoints(sim.x, sim.z, targetPt.x, targetPt.z).slice(1);
+          if (sim.currentBuildingId === b.id && def.category === 'residential') {
+            const f = furnId ? b.furniture.find((x) => x.id === furnId) : b.furniture[0];
+            const curLoc = worldToBuildingLocal(b, sim.x, sim.z);
+            const spot = f ? getFurnitureInteractionSpot(b, f) : { localX: 0, localZ: 0, faceLocalAngle: 0 };
+            const wps = buildIndoorWaypoints(b, curLoc.localX, curLoc.localZ, spot.localX, spot.localZ);
+            this.walkQueues.set(sim.id, {
+              waypoints: wps,
+              indoorBuildingId: b.id,
+              onArrive: {
+                buildingId: b.id,
+                furnitureId: f?.id,
+                faceWorldAngle: (b.rotation * Math.PI) / 2 + spot.faceLocalAngle,
+                activity: act,
+                label: lbl,
+                duration: dur,
+              },
+            });
+            sim.activity = 'walking';
+            sim.activityLabel = `En ${b.name}`;
+            return;
+          }
+
+          if (sim.currentBuildingId) {
+            const curB = st.buildings.find((x) => x.id === sim.currentBuildingId);
+            if (curB) {
+              const cd = BUILDING_CATALOG[curB.typeId];
+              const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+              sim.x = exitPt.x;
+              sim.z = exitPt.z;
+            }
+            sim.currentBuildingId = null;
+          }
+
+          const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
+          const wps = buildOutdoorObstacleWaypoints(st.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
           this.walkQueues.set(sim.id, {
             waypoints: wps,
+            targetBuildingId: b.id,
             onArrive: { buildingId: b.id, furnitureId: furnId, activity: act, label: lbl, duration: dur },
           });
           sim.activity = 'walking';

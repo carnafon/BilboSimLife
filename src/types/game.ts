@@ -172,6 +172,10 @@ export interface FurnitureCatalogItem {
   restoreRate: number;
   activity: SimActivity;
   color: string;
+  /** Physical footprint width in meters (X axis at rotation 0) */
+  footprintW: number;
+  /** Physical footprint depth in meters (Z axis at rotation 0) */
+  footprintD: number;
 }
 
 export type BuildingTypeId =
@@ -222,6 +226,8 @@ export interface Building {
   gz: number;
   rotation: 0 | 1 | 2 | 3; // 0: South (+z), 1: East (+x), 2: North (-z), 3: West (-x)
   level: number; // 1..3
+  /** Optional residential floorplan expansion tier (0..3) */
+  expansionLevel?: number;
   stock: Record<GoodType, number>;
   priceMultiplier: number; // 0.7..1.5 for shops
   hiredNpcWorkers: number;

@@ -1,20 +1,20 @@
 import { Building, FurnitureItem, GameStateData, Sim } from '../types/game';
 import { getBuildingEntranceWorld, BUILDING_CATALOG } from './catalog';
 
-function starterHomeFurniture(prefix: string, spacious = false): FurnitureItem[] {
+function starterHomeFurniture(prefix: string, wideApartment = false): FurnitureItem[] {
   const items: FurnitureItem[] = [
-    { id: `${prefix}_bed`, type: 'bed', localX: -2.1, localZ: -1.8, rotation: 0 },
-    { id: `${prefix}_kitchen`, type: 'kitchen', localX: 2.0, localZ: -2.1, rotation: 0 },
-    { id: `${prefix}_shower`, type: 'shower', localX: -2.3, localZ: 1.7, rotation: Math.PI / 2 },
-    { id: `${prefix}_sofa`, type: 'sofa', localX: 1.4, localZ: 1.5, rotation: Math.PI },
-    { id: `${prefix}_table`, type: 'dining_table', localX: 0.1, localZ: -0.3, rotation: 0 },
-    { id: `${prefix}_plant`, type: 'plant', localX: 2.6, localZ: 2.1, rotation: 0 },
+    { id: `${prefix}_bed`, type: 'bed', localX: -2.2, localZ: -2.0, rotation: 0 },
+    { id: `${prefix}_kitchen`, type: 'kitchen', localX: 1.55, localZ: -2.65, rotation: 0 },
+    { id: `${prefix}_shower`, type: 'shower', localX: -2.45, localZ: 2.4, rotation: Math.PI / 2 },
+    { id: `${prefix}_sofa`, type: 'sofa', localX: 1.6, localZ: 2.15, rotation: Math.PI },
+    { id: `${prefix}_table`, type: 'dining_table', localX: 1.8, localZ: -0.35, rotation: 0 },
+    { id: `${prefix}_plant`, type: 'plant', localX: -2.65, localZ: 0.45, rotation: 0 },
   ];
-  if (spacious) {
+  if (wideApartment) {
     items.push(
-      { id: `${prefix}_tv`, type: 'tv_desk', localX: 1.4, localZ: -0.2, rotation: 0 },
-      { id: `${prefix}_book`, type: 'bookshelf', localX: -0.5, localZ: -2.3, rotation: 0 },
-      { id: `${prefix}_coffee`, type: 'coffee_bar', localX: 0.9, localZ: -2.2, rotation: 0 },
+      { id: `${prefix}_tv`, type: 'tv_desk', localX: 4.1, localZ: 2.55, rotation: Math.PI },
+      { id: `${prefix}_book`, type: 'bookshelf', localX: -4.35, localZ: -0.1, rotation: 0 },
+      { id: `${prefix}_coffee`, type: 'coffee_bar', localX: 4.35, localZ: -2.65, rotation: 0 },
     );
   }
   return items;
@@ -31,6 +31,7 @@ export function createInitialGameState(): GameStateData {
       gz: -3,
       rotation: 0,
       level: 1,
+      expansionLevel: 0,
       stock: { food: 0, goods: 0, tech: 0, energy: 0 },
       priceMultiplier: 1,
       hiredNpcWorkers: 0,
@@ -38,7 +39,7 @@ export function createInitialGameState(): GameStateData {
       revenueTotal: 0,
       salesToday: 0,
       condition: 96,
-      furniture: starterHomeFurniture('abando', true),
+      furniture: starterHomeFurniture('abando', false),
       isOpen: true,
     },
     {
@@ -67,6 +68,7 @@ export function createInitialGameState(): GameStateData {
       gz: -6,
       rotation: 2,
       level: 1,
+      expansionLevel: 0,
       stock: { food: 0, goods: 0, tech: 0, energy: 0 },
       priceMultiplier: 1,
       hiredNpcWorkers: 0,
@@ -139,6 +141,7 @@ export function createInitialGameState(): GameStateData {
       gz: -6,
       rotation: 2,
       level: 1,
+      expansionLevel: 0,
       stock: { food: 0, goods: 0, tech: 0, energy: 0 },
       priceMultiplier: 1,
       hiredNpcWorkers: 0,
@@ -146,7 +149,7 @@ export function createInitialGameState(): GameStateData {
       revenueTotal: 0,
       salesToday: 0,
       condition: 100,
-      furniture: starterHomeFurniture('villa', true),
+      furniture: starterHomeFurniture('villa', false),
       isOpen: true,
     },
     {

@@ -129,53 +129,56 @@ export const TopBar: React.FC = () => {
             </div>
           </div>
 
-          {mode === 'interior' ? (
+          <div className="flex items-center gap-0.5 bg-slate-900/70 p-0.5 rounded-xl border border-slate-700/50">
+            <button
+              onClick={() => setMode('life')}
+              title="Vivir con tu Baski"
+              className={`flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                mode === 'life'
+                  ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/30'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              }`}
+            >
+              <Home className="w-3.5 h-3.5 shrink-0" />
+              <span>Vida</span>
+            </button>
+            <button
+              onClick={() => setMode('town')}
+              title="Gestionar Poblado, Tiendas e Industria"
+              className={`flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                mode === 'town'
+                  ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/30'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Poblado</span>
+              <span className="sm:hidden">Industria</span>
+            </button>
+            <button
+              onClick={() => setMode('build')}
+              title="Construir edificios y carreteras"
+              className={`flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                mode === 'build'
+                  ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-400/30'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              }`}
+            >
+              <Hammer className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Construir</span>
+              <span className="sm:hidden">Obra</span>
+            </button>
+          </div>
+
+          {mode === 'interior' && (
             <button
               onClick={exitInterior}
-              className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+              title="Salir de la Vista Interior"
+              className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="sm:hidden">Salir</span>
-              <span className="hidden sm:inline">Salir de Vista Interior</span>
+              Salir Interior
             </button>
-          ) : (
-            <div className="flex items-center gap-0.5 bg-slate-900/70 p-0.5 rounded-xl border border-slate-700/50">
-              <button
-                onClick={() => setMode('life')}
-                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                  mode === 'life'
-                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/30'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
-                }`}
-              >
-                <Home className="w-3.5 h-3.5" />
-                <span>Vida</span>
-              </button>
-              <button
-                onClick={() => setMode('town')}
-                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                  mode === 'town'
-                    ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/30'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Poblado</span>
-                <span className="sm:hidden">Mapa</span>
-              </button>
-              <button
-                onClick={() => setMode('build')}
-                className={`flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                  mode === 'build'
-                    ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-400/30'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
-                }`}
-              >
-                <Hammer className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Construir</span>
-                <span className="sm:hidden">Obra</span>
-              </button>
-            </div>
           )}
         </div>
 

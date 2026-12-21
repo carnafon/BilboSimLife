@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import {
   BUILDING_CATALOG,
   CELL_SIZE,
+  FURNITURE_CATALOG,
+  canPlaceFurnitureAt,
   getBuildingWorldCenter,
+  getHouseInteriorSize,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
-import { BuildingTypeId, GraphicsQuality } from '../types/game';
+import { Building, BuildingTypeId, FurnitureType, GraphicsQuality } from '../types/game';
 import { TextureLibrary } from './textures';
 import { BuildingMeshHandle, createBuildingMesh } from './BuildingMeshFactory';
 import { SimVisualRig, animateSimRig, createSimRig, hashAppearance } from './SimMeshFactory';
@@ -345,6 +348,8 @@ export class WorldEngine {
     const store = useGameStore.getState();
     if (k === 'r' && store.mode === 'build') {
       store.rotateBuildTool();
+    } else if (k === 'r' && store.mode === 'interior' && store.furnitureToolType) {
+      store.rotateFurnitureTool();
     } else if (k === 'escape') {
       if (store.mode === 'interior') store.exitInterior();
       else if (store.mode === 'build') store.setBuildTool(null);
@@ -492,6 +497,7 @@ export class WorldEngine {
     }
 
     // Update live build-mode ghost preview on desktop mouse hover
+    // Update live build-mode OR interior furniture ghost preview on desktop mouse hover
     if (e.pointerType !== 'touch') {
       const store = useGameStore.getState();
       if (store.mode === 'build' && store.buildToolType) {
@@ -503,7 +509,14 @@ export class WorldEngine {
           this.hoverCell = { gx, gz };
           this.updateBuildGhost(store.buildToolType, gx, gz);
         }
-      } else if (!store.pendingBuildPlacement) {
+      } else if (store.mode === 'interior' && store.interiorBuildingId && store.furnitureToolType) {
+        const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
+        const hit = this.raycastGround();
+        if (b && hit) {
+          const local = this.worldToLocal(b, hit.x, hit.z);
+          this.updateFurnitureGhost(b, store.furnitureToolType, local.localX, local.localZ, (store.furnitureRotation * Math.PI) / 2);
+        }
+      } else if (!store.pendingBuildPlacement && !store.pendingFurniturePlacement) {
         this.buildGhost.visible = false;
         this.hoverCell = null;
       }
@@ -548,6 +561,7 @@ export class WorldEngine {
         if (!isTouch && wasButton === 2) {
           const st = useGameStore.getState();
           if (st.mode === 'build') st.rotateBuildTool();
+          else if (st.mode === 'interior' && st.furnitureToolType) st.rotateFurnitureTool();
           return;
         }
         if (isTouch || wasButton === 0) {
@@ -563,6 +577,32 @@ export class WorldEngine {
     this.desiredDistance = Math.max(10, Math.min(96, this.desiredDistance * factor));
   };
 
+  private worldToLocal(b: Building, worldX: number, worldZ: number) {
+    const def = BUILDING_CATALOG[b.typeId];
+    const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+    const dx = worldX - center.x;
+    const dz = worldZ - center.z;
+    const angle = (b.rotation * Math.PI) / 2;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return {
+      localX: dx * cos - dz * sin,
+      localZ: dx * sin + dz * cos,
+    };
+  }
+
+  private localToWorld(b: Building, localX: number, localZ: number) {
+    const def = BUILDING_CATALOG[b.typeId];
+    const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+    const angle = (b.rotation * Math.PI) / 2;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return {
+      x: center.x + localX * cos + localZ * sin,
+      z: center.z - localX * sin + localZ * cos,
+    };
+  }
+
   private updateBuildGhost(typeId: BuildingTypeId, gx: number, gz: number) {
     const def = BUILDING_CATALOG[typeId];
     const center = getBuildingWorldCenter(gx, gz, def.widthCells, def.depthCells);
@@ -574,6 +614,27 @@ export class WorldEngine {
     this.buildGhost.scale.set(def.widthCells * CELL_SIZE - 0.2, h, def.depthCells * CELL_SIZE - 0.2);
     this.buildGhost.position.set(center.x, h / 2 + 0.1, center.z);
     this.buildGhost.rotation.y = (store.buildRotation * Math.PI) / 2;
+    const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
+    mat.color.set(check.ok ? '#22c55e' : '#ef4444');
+    return check;
+  }
+
+  private updateFurnitureGhost(
+    b: Building,
+    type: FurnitureType,
+    localX: number,
+    localZ: number,
+    localRot: number,
+  ) {
+    const cat = FURNITURE_CATALOG[type];
+    const check = canPlaceFurnitureAt(b, type, localX, localZ, localRot);
+    const worldPt = this.localToWorld(b, localX, localZ);
+    const h = 1.05;
+
+    this.buildGhost.visible = true;
+    this.buildGhost.scale.set(cat.footprintW, h, cat.footprintD);
+    this.buildGhost.position.set(worldPt.x, 0.28 + h / 2, worldPt.z);
+    this.buildGhost.rotation.y = (b.rotation * Math.PI) / 2 + localRot;
     const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
     mat.color.set(check.ok ? '#22c55e' : '#ef4444');
     return check;
@@ -617,21 +678,43 @@ export class WorldEngine {
       return;
     }
 
-    // 2. INTERIOR MODE: PLACE FURNITURE OR CLICK EXISTING 3D OBJECT TO USE IT!
+    // 2. INTERIOR MODE: PLACE FURNITURE (NO OVERLAP), USE 3D OBJECT, OR WALK INSIDE ROOM!
     if (store.mode === 'interior' && store.interiorBuildingId) {
-      if (store.furnitureToolType) {
-        const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
+      const openBuilding = store.buildings.find((item) => item.id === store.interiorBuildingId);
+      if (store.furnitureToolType && openBuilding) {
         const hit = this.raycastGround();
-        if (b && hit) {
-          const def = BUILDING_CATALOG[b.typeId];
-          const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
-          const dx = hit.x - center.x;
-          const dz = hit.z - center.z;
-          const angle = -(b.rotation * Math.PI) / 2;
-          const localX = dx * Math.cos(angle) - dz * Math.sin(angle);
-          const localZ = dx * Math.sin(angle) + dz * Math.cos(angle);
-          store.buyFurniture(b.id, store.furnitureToolType, localX, localZ);
-          store.setFurnitureTool(null);
+        if (hit) {
+          const { localX, localZ } = this.worldToLocal(openBuilding, hit.x, hit.z);
+          const rotRad = (store.furnitureRotation * Math.PI) / 2;
+
+          if (isTouch) {
+            const pending = store.pendingFurniturePlacement;
+            if (
+              pending &&
+              pending.buildingId === openBuilding.id &&
+              pending.type === store.furnitureToolType &&
+              pending.ok &&
+              Math.hypot(pending.localX - localX, pending.localZ - localZ) < 0.75
+            ) {
+              store.confirmPendingFurniturePlacement();
+              return;
+            }
+            const check = this.updateFurnitureGhost(openBuilding, store.furnitureToolType, localX, localZ, rotRad);
+            store.setPendingFurniturePlacement({
+              buildingId: openBuilding.id,
+              type: store.furnitureToolType,
+              localX: Number(localX.toFixed(2)),
+              localZ: Number(localZ.toFixed(2)),
+              ok: check.ok,
+              reason: check.reason,
+            });
+            return;
+          }
+
+          const placed = store.buyFurniture(openBuilding.id, store.furnitureToolType, localX, localZ, rotRad);
+          if (placed) {
+            store.setFurnitureTool(null);
+          }
         }
         return;
       }
@@ -645,6 +728,24 @@ export class WorldEngine {
         const fId = furnHit.object.userData.furnitureId as string;
         store.useFurniture(store.selectedSimId, bId, fId);
         return;
+      }
+
+      // Clicking empty floor inside the open residential house walks your Baski there around all objects!
+      if (openBuilding && BUILDING_CATALOG[openBuilding.typeId].category === 'residential' && store.selectedSimId) {
+        const hit = this.raycastGround();
+        if (hit) {
+          const { localX, localZ } = this.worldToLocal(openBuilding, hit.x, hit.z);
+          const { innerW, innerD } = getHouseInteriorSize(openBuilding);
+          if (Math.abs(localX) <= innerW / 2 && Math.abs(localZ) <= innerD / 2) {
+            const activeSim = store.sims.find((s) => s.id === store.selectedSimId);
+            if (activeSim && activeSim.isPlayable) {
+              store.commandSimMove(activeSim.id, hit.x, hit.z, false, openBuilding.id);
+              this.clickRipple.position.set(hit.x, 0.3, hit.z);
+              this.clickRippleAge = 0;
+              return;
+            }
+          }
+        }
       }
     }
 
@@ -789,14 +890,18 @@ export class WorldEngine {
           const store = useGameStore.getState();
           const activeSim = store.sims.find((s) => s.id === store.selectedSimId);
           if (activeSim && activeSim.isPlayable) {
-            const step = 3.6;
+            const insideHome =
+              store.mode === 'interior' && store.interiorBuildingId
+                ? store.interiorBuildingId
+                : null;
+            const step = insideHome ? 1.8 : 3.6;
             const moveVec = new THREE.Vector3()
               .addScaledVector(right, touchInput.joyX)
               .addScaledVector(forward, -touchInput.joyY)
               .normalize();
             const tx = Math.max(-52, Math.min(52, activeSim.x + moveVec.x * step));
             const tz = Math.max(-48, Math.min(48, activeSim.z + moveVec.z * step));
-            store.commandSimMove(activeSim.id, tx, tz, true);
+            store.commandSimMove(activeSim.id, tx, tz, true, insideHome);
           }
         }
       }
@@ -911,19 +1016,71 @@ export class WorldEngine {
     const sunAngle = ((freshState.timeOfDay - 6) / 24) * Math.PI * 2;
     const nightFactor = 1 - Math.max(0, Math.min(1, (Math.sin(sunAngle) + 0.08) / 0.38));
 
-    // Toggle build grid & sync touch pending placement ghost
+    // Toggle build grid & sync touch pending build/furniture ghosts
     this.buildGridHelper.visible = freshState.mode === 'build';
     if (freshState.mode === 'build' && freshState.pendingBuildPlacement) {
       const p = freshState.pendingBuildPlacement;
       this.updateBuildGhost(p.typeId, p.gx, p.gz);
-    } else if (freshState.mode !== 'build' || !freshState.buildToolType) {
+    } else if (freshState.mode === 'interior' && freshState.pendingFurniturePlacement) {
+      const pf = freshState.pendingFurniturePlacement;
+      const openB = freshState.buildings.find((x) => x.id === pf.buildingId);
+      if (openB) {
+        this.updateFurnitureGhost(
+          openB,
+          pf.type,
+          pf.localX,
+          pf.localZ,
+          (freshState.furnitureRotation * Math.PI) / 2,
+        );
+      }
+    } else if (
+      !(freshState.mode === 'build' && freshState.buildToolType) &&
+      !(freshState.mode === 'interior' && freshState.furnitureToolType)
+    ) {
       this.buildGhost.visible = false;
+    }
+
+    // Compute open expanded house world bounds so neighboring buildings never visually clip into an expanded interior
+    let openHouseBounds: { cx: number; cz: number; hw: number; hd: number } | null = null;
+    if (freshState.mode === 'interior' && freshState.interiorBuildingId) {
+      const openB = freshState.buildings.find((x) => x.id === freshState.interiorBuildingId);
+      if (openB && (openB.expansionLevel ?? 0) > 0) {
+        const def = BUILDING_CATALOG[openB.typeId];
+        const c = getBuildingWorldCenter(openB.gx, openB.gz, def.widthCells, def.depthCells);
+        const { innerW, innerD } = getHouseInteriorSize(openB);
+        const rotated = openB.rotation % 2 === 1;
+        openHouseBounds = {
+          cx: c.x,
+          cz: c.z,
+          hw: (rotated ? innerD : innerW) / 2 + 1.0,
+          hd: (rotated ? innerW : innerD) / 2 + 1.0,
+        };
+      }
     }
 
     // Update buildings (selection outline, interior cutaway mode, animated smoke/fountains)
     for (const [id, handle] of this.buildingHandles.entries()) {
       const isSelected = freshState.selectedBuildingId === id;
       const isInteriorOpen = freshState.mode === 'interior' && freshState.interiorBuildingId === id;
+
+      // Temporarily hide adjacent buildings that overlap an expanded open interior
+      let hideForExpandedInterior = false;
+      if (openHouseBounds && !isInteriorOpen) {
+        const other = freshState.buildings.find((x) => x.id === id);
+        if (other && other.typeId !== 'road_tile') {
+          const oDef = BUILDING_CATALOG[other.typeId];
+          const oc = getBuildingWorldCenter(other.gx, other.gz, oDef.widthCells, oDef.depthCells);
+          const ohw = (oDef.widthCells * CELL_SIZE) / 2;
+          const ohd = (oDef.depthCells * CELL_SIZE) / 2;
+          if (
+            Math.abs(oc.x - openHouseBounds.cx) < openHouseBounds.hw + ohw &&
+            Math.abs(oc.z - openHouseBounds.cz) < openHouseBounds.hd + ohd
+          ) {
+            hideForExpandedInterior = true;
+          }
+        }
+      }
+      handle.root.visible = !hideForExpandedInterior;
 
       handle.selectionOutline.visible = isSelected && !isInteriorOpen;
       if (handle.exteriorShell) {
@@ -933,7 +1090,7 @@ export class WorldEngine {
         handle.interiorGroup.visible = handle.alwaysShowInterior || isInteriorOpen;
       }
       if (handle.interiorLight) {
-        handle.interiorLight.intensity = isInteriorOpen ? 9.5 : handle.alwaysShowInterior ? 2.8 : 0;
+        handle.interiorLight.intensity = isInteriorOpen ? 10.5 : handle.alwaysShowInterior ? 2.8 : 0;
       }
 
       for (const part of handle.animatedParts) {

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { Building, FurnitureItem } from '../types/game';
-import { BUILDING_CATALOG, CELL_SIZE, getBuildingWorldCenter } from '../data/catalog';
+import {
+  BUILDING_CATALOG,
+  CELL_SIZE,
+  getBuildingWorldCenter,
+  getHouseInteriorSize,
+} from '../data/catalog';
 import { TextureLibrary, createShopSignTexture } from './textures';
 
 export interface BuildingMeshHandle {
@@ -76,32 +81,32 @@ function buildFurnitureMesh(
     }
     case 'sofa': {
       const base = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.38, 0.9), fabricWarm);
-      base.position.set(0, 0.24, 0);
+      base.position.set(0, 0.24, -0.32);
       const back = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.52, 0.22), fabricWarm);
-      back.position.set(0, 0.58, -0.34);
+      back.position.set(0, 0.58, -0.66);
       const armL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.48, 0.9), fabricWarm);
-      armL.position.set(-0.92, 0.44, 0);
+      armL.position.set(-0.92, 0.44, -0.32);
       const armR = armL.clone();
       armR.position.x = 0.92;
-      const coffeeTable = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.32, 0.55), woodMat);
-      coffeeTable.position.set(0, 0.18, 0.92);
+      const coffeeTable = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.32, 0.52), woodMat);
+      coffeeTable.position.set(0, 0.18, 0.5);
       g.add(addShadow(base), addShadow(back), addShadow(armL), addShadow(armR), addShadow(coffeeTable));
       break;
     }
     case 'kitchen': {
-      const counter = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 0.7), ceramicMat);
-      counter.position.set(0, 0.43, 0);
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.85, 0.7), ceramicMat);
+      counter.position.set(-0.38, 0.43, 0);
       const top = new THREE.Mesh(
-        new THREE.BoxGeometry(2.24, 0.08, 0.74),
+        new THREE.BoxGeometry(2.18, 0.08, 0.74),
         new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.35, metalness: 0.2 }),
       );
-      top.position.set(0, 0.88, 0);
+      top.position.set(-0.38, 0.88, 0);
       const stove = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.04, 0.52), IRON_MAT);
-      stove.position.set(-0.4, 0.93, 0);
+      stove.position.set(-0.78, 0.93, 0);
       const sink = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.04, 0.44), chromeMat);
-      sink.position.set(0.45, 0.93, 0);
+      sink.position.set(0.06, 0.93, 0);
       const fridge = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.82, 0.72), chromeMat);
-      fridge.position.set(1.48, 0.91, 0);
+      fridge.position.set(1.08, 0.91, 0);
       g.add(addShadow(counter), addShadow(top), stove, sink, addShadow(fridge));
       break;
     }
@@ -259,8 +264,8 @@ function buildFurnitureMesh(
       break;
     }
     case 'gaming_pc': {
-      const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.72, 0.75), IRON_MAT);
-      desk.position.y = 0.36;
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.72, 0.72), IRON_MAT);
+      desk.position.set(0, 0.36, -0.24);
       const monitorMat = new THREE.MeshStandardMaterial({
         color: '#0f172a',
         emissive: '#a855f7',
@@ -268,21 +273,21 @@ function buildFurnitureMesh(
         roughness: 0.12,
       });
       const mon1 = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.46, 0.06), monitorMat);
-      mon1.position.set(-0.36, 1.08, -0.15);
+      mon1.position.set(-0.36, 1.08, -0.38);
       mon1.rotation.y = 0.18;
       const mon2 = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.46, 0.06), monitorMat);
-      mon2.position.set(0.36, 1.08, -0.15);
+      mon2.position.set(0.36, 1.08, -0.38);
       mon2.rotation.y = -0.18;
       const tower = new THREE.Mesh(
         new THREE.BoxGeometry(0.28, 0.56, 0.5),
         new THREE.MeshStandardMaterial({ color: '#1e1b4b', emissive: '#ec4899', emissiveIntensity: 0.4 }),
       );
-      tower.position.set(0.76, 1.0, 0);
+      tower.position.set(0.76, 1.0, -0.24);
       const chair = new THREE.Mesh(
         new THREE.BoxGeometry(0.55, 0.92, 0.55),
         new THREE.MeshStandardMaterial({ color: '#7c3aed', roughness: 0.65 }),
       );
-      chair.position.set(0, 0.5, 0.62);
+      chair.position.set(0, 0.5, 0.34);
       g.add(addShadow(desk), mon1, mon2, tower, addShadow(chair));
       break;
     }
@@ -628,50 +633,73 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   const bd = worldD - 1.1;
 
   // =========================================================================
-  // RESIDENTIAL BUILDINGS (WITH CUTAWAY 3D INTERIOR & 16 INTERACTIVE OBJECTS!)
+  // RESIDENTIAL BUILDINGS (WITH CUTAWAY 3D INTERIOR, EXPANSIONS & 16 OBJECTS!)
   // =========================================================================
   if (def.category === 'residential') {
-    // 1) Cutaway Interior Group
+    const { innerW, innerD, expansionLevel } = getHouseInteriorSize(building);
+
+    // 1) Cutaway Interior Group (grows dynamically with house expansions!)
     interiorGroup = new THREE.Group();
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.2, 0.08, bd - 0.2), tex.mats.woodFloor);
+
+    // Expanded stone foundation base underneath enlarged interior floor
+    if (expansionLevel > 0) {
+      const expPlinth = new THREE.Mesh(
+        new THREE.BoxGeometry(innerW + 0.45, 0.22, innerD + 0.45),
+        tex.mats.cobble,
+      );
+      expPlinth.position.y = 0.11;
+      addShadow(expPlinth, false, true);
+      interiorGroup.add(expPlinth);
+    }
+
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.16, 0.08, innerD - 0.16), tex.mats.woodFloor);
     floor.position.y = 0.24;
     floor.receiveShadow = true;
     interiorGroup.add(floor);
 
     // Back & Left full interior walls, Front & Right low cutaway walls so camera sees right inside
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.85 });
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.16, 2.3, 0.16), wallMat);
-    backWall.position.set(0, 1.38, -(bd / 2 - 0.16));
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.3, bd - 0.16), wallMat);
-    leftWall.position.set(-(bw / 2 - 0.16), 1.38, 0);
-    const frontLow = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.16, 0.42, 0.14), wallMat);
-    frontLow.position.set(0, 0.44, bd / 2 - 0.16);
-    const rightLow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, bd - 0.16), wallMat);
-    rightLow.position.set(bw / 2 - 0.16, 0.44, 0);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.12, 2.35, 0.16), wallMat);
+    backWall.position.set(0, 1.4, -(innerD / 2 - 0.14));
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.35, innerD - 0.12), wallMat);
+    leftWall.position.set(-(innerW / 2 - 0.14), 1.4, 0);
+    const frontLow = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.12, 0.42, 0.14), wallMat);
+    frontLow.position.set(0, 0.44, innerD / 2 - 0.14);
+    const rightLow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, innerD - 0.12), wallMat);
+    rightLow.position.set(innerW / 2 - 0.14, 0.44, 0);
     interiorGroup.add(addShadow(backWall), addShadow(leftWall), frontLow, rightLow);
 
-    // Cozy rug in the center
+    // Cozy rug(s) scaled with the house expansion
     const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.03, 1.9),
+      new THREE.BoxGeometry(2.6 + expansionLevel * 0.55, 0.03, 1.9 + expansionLevel * 0.35),
       new THREE.MeshStandardMaterial({ color: '#9f1239', roughness: 0.95 }),
     );
-    rug.position.set(0.3, 0.29, 0.3);
+    rug.position.set(0, 0.29, 0.2);
     interiorGroup.add(rug);
+
+    if (expansionLevel >= 2) {
+      const loungeRug = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 0.03, 2.0),
+        new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.95 }),
+      );
+      loungeRug.position.set(innerW * 0.26, 0.29, -innerD * 0.18);
+      interiorGroup.add(loungeRug);
+    }
 
     // Populate actual 3D interactive furniture from building state
     for (const item of building.furniture) {
       interiorGroup.add(buildFurnitureMesh(item, building.id, tex, animatedParts));
     }
 
-    // Warm interior ceiling bounce light (enabled when in interior mode)
-    interiorLight = new THREE.PointLight('#ffe4b5', 0, 14, 1.5);
-    interiorLight.position.set(0, 3.8, 0);
+    // Warm interior ceiling bounce light (scaled for expanded rooms)
+    interiorLight = new THREE.PointLight('#ffe4b5', 0, 16 + expansionLevel * 5, 1.35);
+    interiorLight.position.set(0, 4.2 + expansionLevel * 0.4, 0);
     interiorGroup.add(interiorLight);
     root.add(interiorGroup);
 
     // 2) Exterior Architectural Shell
     exteriorShell = new THREE.Group();
-    const extraFloors = building.level - 1;
+    const extraFloors = building.level - 1 + (expansionLevel >= 2 ? 1 : 0);
 
     if (building.typeId === 'basque_townhouse') {
       const stories = 2 + extraFloors;
@@ -781,6 +809,22 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
       const terraceGlass = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.3, 0.9, 0.08), tex.mats.shopGlass);
       terraceGlass.position.set(0, 0.22 + totalH + 0.72, bd / 2 - 0.1);
       exteriorShell.add(terraceGlass);
+    }
+
+    // Visual exterior architectural conservatory/veranda when expanded!
+    if (expansionLevel >= 1) {
+      const porch = new THREE.Mesh(
+        new THREE.BoxGeometry(bw * 0.72, 0.18, 0.95),
+        tex.mats.woodWarm,
+      );
+      porch.position.set(0, 0.3, bd / 2 + 0.44);
+      addShadow(porch, false, true);
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(bw * 0.74, 0.12, 1.05),
+        tex.mats.shopGlass,
+      );
+      canopy.position.set(0, 2.65, bd / 2 + 0.48);
+      exteriorShell.add(porch, canopy);
     }
 
     root.add(exteriorShell);
