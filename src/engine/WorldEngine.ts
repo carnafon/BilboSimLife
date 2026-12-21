@@ -442,23 +442,35 @@ export class WorldEngine {
       return;
     }
 
-    // 2. INTERIOR MODE FURNITURE PLACEMENT
-    if (store.mode === 'interior' && store.interiorBuildingId && store.furnitureToolType) {
-      const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
-      const hit = this.raycastGround();
-      if (b && hit) {
-        const def = BUILDING_CATALOG[b.typeId];
-        const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
-        // Convert world click into building local coordinates accounting for rotation
-        const dx = hit.x - center.x;
-        const dz = hit.z - center.z;
-        const angle = -(b.rotation * Math.PI) / 2;
-        const localX = dx * Math.cos(angle) - dz * Math.sin(angle);
-        const localZ = dx * Math.sin(angle) + dz * Math.cos(angle);
-        store.buyFurniture(b.id, store.furnitureToolType, localX, localZ);
-        store.setFurnitureTool(null);
+    // 2. INTERIOR MODE: PLACE FURNITURE OR CLICK EXISTING 3D OBJECT TO USE IT!
+    if (store.mode === 'interior' && store.interiorBuildingId) {
+      if (store.furnitureToolType) {
+        const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
+        const hit = this.raycastGround();
+        if (b && hit) {
+          const def = BUILDING_CATALOG[b.typeId];
+          const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+          const dx = hit.x - center.x;
+          const dz = hit.z - center.z;
+          const angle = -(b.rotation * Math.PI) / 2;
+          const localX = dx * Math.cos(angle) - dz * Math.sin(angle);
+          const localZ = dx * Math.sin(angle) + dz * Math.cos(angle);
+          store.buyFurniture(b.id, store.furnitureToolType, localX, localZ);
+          store.setFurnitureTool(null);
+        }
+        return;
       }
-      return;
+
+      // Raycast 3D furniture inside the open house so clicking an object commands your Baski to use it!
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const furnHits = this.raycaster.intersectObjects(this.buildingsGroup.children, true);
+      const furnHit = furnHits.find((h) => h.object.userData?.entityType === 'furniture');
+      if (furnHit && store.selectedSimId) {
+        const bId = furnHit.object.userData.buildingId as string;
+        const fId = furnHit.object.userData.furnitureId as string;
+        store.useFurniture(store.selectedSimId, bId, fId);
+        return;
+      }
     }
 
     // 3. RAYCAST SIMS AND BUILDINGS
@@ -670,10 +682,10 @@ export class WorldEngine {
         handle.exteriorShell.visible = !isInteriorOpen;
       }
       if (handle.interiorGroup) {
-        handle.interiorGroup.visible = isInteriorOpen;
+        handle.interiorGroup.visible = handle.alwaysShowInterior || isInteriorOpen;
       }
       if (handle.interiorLight) {
-        handle.interiorLight.intensity = isInteriorOpen ? 9.5 : 0;
+        handle.interiorLight.intensity = isInteriorOpen ? 9.5 : handle.alwaysShowInterior ? 2.8 : 0;
       }
 
       for (const part of handle.animatedParts) {
@@ -688,27 +700,36 @@ export class WorldEngine {
         } else if (part.kind === 'beacon') {
           const mat = (part.obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
           mat.emissiveIntensity = 0.7 + Math.sin(this.elapsed * 3.5) * 0.6;
+        } else if (part.kind === 'flame') {
+          part.obj.scale.set(
+            0.9 + Math.sin(this.elapsed * 11 + part.phase) * 0.14,
+            0.85 + Math.cos(this.elapsed * 15 + part.phase) * 0.22,
+            0.9 + Math.sin(this.elapsed * 9 + part.phase) * 0.14,
+          );
         }
       }
     }
 
-    // Update Sims (smooth 60fps lerp in multiplayer mode!)
+    // Update Baskis (ALWAYS visible outdoors, ALWAYS visible inside Shops & Factories, and visible inside open Houses!)
     const simLerp = freshState.mpConnectedServer ? Math.min(1, dt * 10) : 1;
     for (const sim of freshState.sims) {
       const rig = this.simRigs.get(sim.id);
       if (!rig) continue;
-      const isInsideClosedBuilding =
-        sim.currentBuildingId !== null &&
-        !(
-          freshState.mode === 'interior' &&
-          freshState.interiorBuildingId === sim.currentBuildingId
-        );
+      let visible = true;
+      if (sim.currentBuildingId !== null) {
+        const b = freshState.buildings.find((x) => x.id === sim.currentBuildingId);
+        const cat = b ? BUILDING_CATALOG[b.typeId].category : 'residential';
+        const isShopOrFactory = cat === 'shop' || cat === 'industry';
+        const isOpenInterior =
+          freshState.mode === 'interior' && freshState.interiorBuildingId === sim.currentBuildingId;
+        visible = isShopOrFactory || isOpenInterior;
+      }
       animateSimRig(
         rig,
         sim,
         this.elapsed,
         freshState.selectedSimId === sim.id,
-        !isInsideClosedBuilding,
+        visible,
         simLerp,
       );
     }

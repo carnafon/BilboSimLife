@@ -14,6 +14,7 @@ function starterHomeFurniture(prefix: string, spacious = false): FurnitureItem[]
     items.push(
       { id: `${prefix}_tv`, type: 'tv_desk', localX: 1.4, localZ: -0.2, rotation: 0 },
       { id: `${prefix}_book`, type: 'bookshelf', localX: -0.5, localZ: -2.3, rotation: 0 },
+      { id: `${prefix}_coffee`, type: 'coffee_bar', localX: 0.9, localZ: -2.2, rotation: 0 },
     );
   }
   return items;
@@ -304,7 +305,16 @@ export function createInitialGameState(): GameStateData {
         heightScale: 0.97,
         hairStyle: 'bun',
       },
-      relationships: { sim_iker: 84, sim_lucia: 62, sim_mikel: 54 },
+      relationships: { sim_iker: 86, sim_lucia: 62, sim_mikel: 54 },
+      socialLinks: {
+        sim_iker: { friendship: 86, romance: 78, status: 'pareja' },
+        sim_lucia: { friendship: 62, romance: 0, status: 'amigo' },
+        sim_mikel: { friendship: 54, romance: 0, status: 'amigo' },
+      },
+      lifeStage: 'adult',
+      ageProgress: 0.25,
+      spouseId: null,
+      childrenIds: [],
       thought: '¡Qué buen día junto a la Ría para abrir el horno!',
       mood: 81,
       autonomous: true,
@@ -339,7 +349,16 @@ export function createInitialGameState(): GameStateData {
         heightScale: 1.05,
         hairStyle: 'short',
       },
-      relationships: { sim_ane: 84, sim_lucia: 48, sim_mikel: 70 },
+      relationships: { sim_ane: 86, sim_lucia: 48, sim_mikel: 70 },
+      socialLinks: {
+        sim_ane: { friendship: 86, romance: 78, status: 'pareja' },
+        sim_lucia: { friendship: 48, romance: 0, status: 'amigo' },
+        sim_mikel: { friendship: 70, romance: 0, status: 'amigo' },
+      },
+      lifeStage: 'adult',
+      ageProgress: 0.4,
+      spouseId: null,
+      childrenIds: [],
       thought: 'La nueva línea de electrónica va a impulsar las tiendas.',
       mood: 77,
       autonomous: true,

@@ -414,6 +414,11 @@ export function animateSimRig(
     rig.root.rotation.y = sim.facing;
   }
 
+  const stage = sim.lifeStage ?? (sim.age <= 12 ? 'child' : sim.age <= 18 ? 'teen' : sim.age >= 63 ? 'elder' : 'adult');
+  const stageHeightMult = stage === 'child' ? 0.62 : stage === 'teen' ? 0.86 : stage === 'elder' ? 0.94 : 1.0;
+  const hScale = (sim.appearance.heightScale || 1) * stageHeightMult;
+  const bScale = (sim.appearance.buildScale || 1) * (stage === 'child' ? 0.78 : 1.0);
+  rig.bodyPivot.scale.set(bScale, hScale, bScale);
   rig.bodyPivot.position.set(0, 0, 0);
   rig.bodyPivot.rotation.set(0, 0, 0);
 
@@ -425,6 +430,14 @@ export function animateSimRig(
     rig.leftArm.rotation.x = -swing * 0.72;
     rig.rightArm.rotation.x = swing * 0.72;
     rig.bodyPivot.position.y = Math.abs(Math.sin(phase)) * 0.05;
+  } else if (sim.activity === 'exercising') {
+    const phase = elapsed * 12.5;
+    const swing = Math.sin(phase) * 0.75;
+    rig.leftLeg.rotation.x = swing;
+    rig.rightLeg.rotation.x = -swing;
+    rig.leftArm.rotation.x = -0.8 - swing * 0.5;
+    rig.rightArm.rotation.x = -0.8 + swing * 0.5;
+    rig.bodyPivot.position.y = 0.22 + Math.abs(Math.sin(phase)) * 0.08;
   } else if (sim.activity === 'sleeping') {
     rig.bodyPivot.position.set(0, 0.68, -0.4);
     rig.bodyPivot.rotation.x = -Math.PI / 2;
@@ -432,18 +445,25 @@ export function animateSimRig(
     rig.rightLeg.rotation.x = 0;
     rig.leftArm.rotation.x = 0.1;
     rig.rightArm.rotation.x = -0.1;
-  } else if (sim.activity === 'relaxing' || sim.activity === 'eating') {
+  } else if (sim.activity === 'relaxing' || sim.activity === 'eating' || sim.activity === 'gaming' || sim.activity === 'reading') {
     rig.bodyPivot.position.y = -0.22;
     rig.leftLeg.rotation.x = -1.15;
     rig.rightLeg.rotation.x = -1.15;
-    rig.leftArm.rotation.x = -0.45 + Math.sin(elapsed * 2.2) * 0.08;
-    rig.rightArm.rotation.x = -0.45 - Math.sin(elapsed * 2.2) * 0.08;
-  } else if (sim.activity === 'socializing' || sim.activity === 'working') {
+    const motion = sim.activity === 'gaming' ? Math.sin(elapsed * 11) * 0.12 : Math.sin(elapsed * 2.2) * 0.08;
+    rig.leftArm.rotation.x = -0.55 + motion;
+    rig.rightArm.rotation.x = -0.55 - motion;
+  } else if (sim.activity === 'painting' || sim.activity === 'playing_music' || sim.activity === 'coffee') {
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;
-    rig.leftArm.rotation.x = -0.3 + Math.sin(elapsed * 3.8) * 0.25;
-    rig.rightArm.rotation.x = -0.3 + Math.cos(elapsed * 3.4) * 0.25;
-    rig.head.rotation.y = Math.sin(elapsed * 1.8) * 0.22;
+    rig.leftArm.rotation.x = -0.55 + Math.sin(elapsed * 4.5) * 0.22;
+    rig.rightArm.rotation.x = -0.75 + Math.cos(elapsed * 5.2) * 0.3;
+    rig.head.rotation.y = Math.sin(elapsed * 2.0) * 0.18;
+  } else if (sim.activity === 'socializing' || sim.activity === 'flirting' || sim.activity === 'working') {
+    rig.leftLeg.rotation.x = 0;
+    rig.rightLeg.rotation.x = 0;
+    rig.leftArm.rotation.x = -0.35 + Math.sin(elapsed * 3.8) * 0.28;
+    rig.rightArm.rotation.x = -0.35 + Math.cos(elapsed * 3.4) * 0.28;
+    rig.head.rotation.y = Math.sin(elapsed * 1.8) * 0.24;
   } else {
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;

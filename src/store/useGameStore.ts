@@ -118,6 +118,7 @@ export interface GameStore extends GameStateData {
   showSaveModal: boolean;
   showServerModal: boolean;
   showAuthModal: boolean;
+  showSocialModal: boolean;
   showBaskiCreator: boolean;
   baskiCreatorMode: 'account' | 'edit_sim' | 'spawn';
   baskiCreatorTargetSimId: string | null;
@@ -165,6 +166,7 @@ export interface GameStore extends GameStateData {
   setShowSaveModal: (open: boolean) => void;
   setShowServerModal: (open: boolean) => void;
   setShowAuthModal: (open: boolean) => void;
+  setShowSocialModal: (open: boolean) => void;
   openBaskiCreator: (opts?: { mode?: 'account' | 'edit_sim' | 'spawn'; simId?: string; homeBuildingId?: string }) => void;
   closeBaskiCreator: () => void;
   dismissWelcome: () => void;
@@ -196,6 +198,12 @@ export interface GameStore extends GameStateData {
     preferredAction?: 'sleep' | 'eat' | 'shower' | 'relax' | 'work' | 'shop' | 'socialize',
   ) => void;
   commandSimSocialize: (simId: string, targetSimId: string) => void;
+  socialInteract: (
+    simId: string,
+    targetSimId: string,
+    interaction: 'chat' | 'joke' | 'flirt' | 'date' | 'marry' | 'have_baby',
+  ) => void;
+  useFurniture: (simId: string, buildingId: string, furnitureId: string) => void;
   assignSimHome: (simId: string, buildingId: string) => void;
   assignSimJob: (simId: string, buildingId: string) => void;
   toggleSimAutonomous: (simId: string) => void;
@@ -316,6 +324,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     showSaveModal: false,
     showServerModal: false,
     showAuthModal: false,
+    showSocialModal: false,
     showBaskiCreator: false,
     baskiCreatorMode: 'account',
     baskiCreatorTargetSimId: null,
@@ -514,6 +523,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     setShowAuthModal: (showAuthModal) => {
       soundManager.playClick();
       set({ showAuthModal });
+    },
+
+    setShowSocialModal: (showSocialModal) => {
+      soundManager.playClick();
+      set({ showSocialModal });
     },
 
     openBaskiCreator: (opts) => {
@@ -773,6 +787,14 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     commandSimSocialize: (simId, targetSimId) => {
       runAction({ type: 'commandSimSocialize', simId, targetSimId });
+    },
+
+    socialInteract: (simId, targetSimId, interaction) => {
+      runAction({ type: 'socialInteract', simId, targetSimId, interaction }, interaction === 'marry' || interaction === 'have_baby' ? 'build' : 'click');
+    },
+
+    useFurniture: (simId, buildingId, furnitureId) => {
+      runAction({ type: 'useFurniture', simId, buildingId, furnitureId });
     },
 
     assignSimHome: (simId, buildingId) => {

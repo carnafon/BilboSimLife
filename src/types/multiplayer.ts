@@ -80,6 +80,18 @@ export type ClientAction =
       preferredAction?: 'sleep' | 'eat' | 'shower' | 'relax' | 'work' | 'shop' | 'socialize';
     }
   | { type: 'commandSimSocialize'; simId: string; targetSimId: string }
+  | {
+      type: 'socialInteract';
+      simId: string;
+      targetSimId: string;
+      interaction: 'chat' | 'joke' | 'flirt' | 'date' | 'marry' | 'have_baby';
+    }
+  | {
+      type: 'useFurniture';
+      simId: string;
+      buildingId: string;
+      furnitureId: string;
+    }
   | { type: 'assignSimHome'; simId: string; buildingId: string }
   | { type: 'assignSimJob'; simId: string; buildingId: string }
   | { type: 'toggleSimAutonomous'; simId: string }

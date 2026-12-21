@@ -5,6 +5,7 @@ import {
   Coffee,
   Crosshair,
   Droplets,
+  Heart,
   Home,
   MessageCircle,
   ShoppingBag,
@@ -46,8 +47,9 @@ export const SimPanel: React.FC = () => {
   const enterInterior = useGameStore((s) => s.enterInterior);
   const toggleSimAutonomous = useGameStore((s) => s.toggleSimAutonomous);
   const openBaskiCreator = useGameStore((s) => s.openBaskiCreator);
+  const setShowSocialModal = useGameStore((s) => s.setShowSocialModal);
 
-  if (mode === 'build') return null;
+  if (mode === 'build' || mode === 'interior') return null;
 
   const activeSim = sims.find((s) => s.id === selectedSimId) ?? sims[0];
   if (!activeSim) return null;
@@ -102,10 +104,10 @@ export const SimPanel: React.FC = () => {
         <div className="flex-1 min-w-0 flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <h3 className="font-display font-bold text-sm text-white truncate">{activeSim.name}</h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-sky-300 border border-slate-700/70">
-                  {activeSim.roleTitle}
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-sky-300 border border-slate-700/70">
+                  {activeSim.age}a{activeSim.spouseId ? ' · 💍' : ''} · {activeSim.roleTitle}
                 </span>
                 <span className="text-xs font-bold text-emerald-400">
                   €{Math.round(activeSim.wallet).toLocaleString('es-ES')}
@@ -118,7 +120,15 @@ export const SimPanel: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                onClick={() => setShowSocialModal(true)}
+                title="Amistades, amores, bodas e hijos Baskis"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[11px] font-bold transition cursor-pointer"
+              >
+                <Heart className="w-3 h-3" />
+                Relaciones
+              </button>
               <button
                 onClick={() => openBaskiCreator({ mode: 'edit_sim', simId: activeSim.id })}
                 title="Personalizar apariencia, ropa y Txapela de este Baski en 3D"

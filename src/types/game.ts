@@ -17,7 +17,30 @@ export type SimActivity =
   | 'relaxing'
   | 'working'
   | 'shopping'
-  | 'socializing';
+  | 'socializing'
+  | 'flirting'
+  | 'exercising'
+  | 'painting'
+  | 'playing_music'
+  | 'gaming'
+  | 'reading'
+  | 'coffee';
+
+export type LifeStage = 'child' | 'teen' | 'adult' | 'elder';
+
+export type RelationshipStatus =
+  | 'conocido'
+  | 'amigo'
+  | 'mejor_amigo'
+  | 'pareja'
+  | 'casado'
+  | 'familia';
+
+export interface RelationshipLink {
+  friendship: number; // 0..100
+  romance: number;    // 0..100
+  status: RelationshipStatus;
+}
 
 export interface SimNeeds {
   energy: number;   // 0..100
@@ -92,24 +115,40 @@ export interface Sim {
   skills: SimSkills;
   appearance: SimAppearance;
   trait?: BaskiTrait;
-  relationships: Record<string, number>; // simId -> 0..100
+  relationships: Record<string, number>; // legacy friendship score 0..100
+  socialLinks?: Record<string, RelationshipLink>; // full friendship + romance + status
+  lifeStage?: LifeStage;
+  ageProgress?: number; // 0..1 fraction toward next birthday
+  spouseId?: string | null;
+  parentIds?: string[];
+  childrenIds?: string[];
   thought: string;
   mood: number; // computed 0..100
   autonomous: boolean;
-  insideHomeSlot?: string; // furniture slot id when visible inside home
+  insideHomeSlot?: string; // furniture slot id when visible inside building
   ownerPlayerId?: string;
   ownerPlayerName?: string;
   ownerColor?: string;
 }
 
+export type FurnitureCategory = 'descanso' | 'cocina_bano' | 'ocio' | 'lujo';
+
 export type FurnitureType =
   | 'bed'
+  | 'crib'
   | 'sofa'
   | 'kitchen'
+  | 'coffee_bar'
   | 'shower'
+  | 'jacuzzi'
   | 'tv_desk'
+  | 'gaming_pc'
   | 'dining_table'
   | 'bookshelf'
+  | 'easel'
+  | 'guitar'
+  | 'treadmill'
+  | 'fireplace'
   | 'plant';
 
 export interface FurnitureItem {
@@ -124,11 +163,14 @@ export interface FurnitureItem {
 export interface FurnitureCatalogItem {
   type: FurnitureType;
   name: string;
+  actionLabel: string;
+  category: FurnitureCategory;
   description: string;
   cost: number;
   comfortBonus: number;
   needRestored: keyof SimNeeds;
   restoreRate: number;
+  activity: SimActivity;
   color: string;
 }
 

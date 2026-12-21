@@ -146,6 +146,15 @@ export const InspectorPanel: React.FC = () => {
                   <Briefcase className="w-3 h-3" />
                   Asignar Empleo
                 </button>
+                {def.hasInterior && (
+                  <button
+                    onClick={() => enterInterior(building.id)}
+                    className="col-span-2 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/35 text-[11px] font-bold text-amber-200 cursor-pointer"
+                  >
+                    <Sofa className="w-3 h-3" />
+                    Ver Interior 3D (Baskis dentro)
+                  </button>
+                )}
               </>
             )}
 
@@ -164,6 +173,15 @@ export const InspectorPanel: React.FC = () => {
                 >
                   Contratar Baski
                 </button>
+                {def.hasInterior && (
+                  <button
+                    onClick={() => enterInterior(building.id)}
+                    className="col-span-2 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/35 text-[11px] font-bold text-amber-200 cursor-pointer"
+                  >
+                    <Sofa className="w-3 h-3" />
+                    Ver Interior Nave 3D (Baskis dentro)
+                  </button>
+                )}
               </>
             )}
 
@@ -180,7 +198,7 @@ export const InspectorPanel: React.FC = () => {
       )}
 
       {/* RESIDENTIAL MANAGEMENT & INTERIOR 3D */}
-      {def.hasInterior && (
+      {def.category === 'residential' && (
         <div className="bg-slate-900/65 rounded-xl p-2.5 border border-slate-800 flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-300 font-semibold flex items-center gap-1.5">

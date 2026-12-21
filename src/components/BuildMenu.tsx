@@ -3,17 +3,19 @@ import {
   Building2,
   Factory,
   Home,
+  Play,
   RotateCw,
   ShoppingBag,
   Sofa,
   Trash2,
   Trees,
+  Users,
   X,
   Zap,
 } from 'lucide-react';
-import { BUILDING_LIST, FURNITURE_CATALOG, FURNITURE_LIST, GOOD_META } from '../data/catalog';
+import { BUILDING_CATALOG, BUILDING_LIST, FURNITURE_CATALOG, FURNITURE_LIST, GOOD_META } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
-import { BuildingCategory } from '../types/game';
+import { BuildingCategory, FurnitureCategory } from '../types/game';
 
 const TABS: Array<{ id: BuildingCategory; label: string; icon: React.ReactNode }> = [
   { id: 'residential', label: 'Viviendas', icon: <Home className="w-3.5 h-3.5" /> },
@@ -30,6 +32,8 @@ export const BuildMenu: React.FC = () => {
   const interiorBuildingId = useGameStore((s) => s.interiorBuildingId);
   const furnitureToolType = useGameStore((s) => s.furnitureToolType);
   const buildings = useGameStore((s) => s.buildings);
+  const sims = useGameStore((s) => s.sims);
+  const selectedSimId = useGameStore((s) => s.selectedSimId);
 
   const setBuildTool = useGameStore((s) => s.setBuildTool);
   const rotateBuildTool = useGameStore((s) => s.rotateBuildTool);
@@ -37,41 +41,110 @@ export const BuildMenu: React.FC = () => {
   const setFurnitureTool = useGameStore((s) => s.setFurnitureTool);
   const buyFurniture = useGameStore((s) => s.buyFurniture);
   const removeFurniture = useGameStore((s) => s.removeFurniture);
+  const useFurniture = useGameStore((s) => s.useFurniture);
+  const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
 
   const [tab, setTab] = useState<BuildingCategory>('residential');
+  const [furnTab, setFurnTab] = useState<'all' | FurnitureCategory>('all');
 
-  // INTERIOR FURNITURE DECORATOR BAR
+  // INTERIOR MODE BAR (RESIDENTIAL 16-OBJECT STORE & INTERACTION OR SHOP/FACTORY LIVE INTERIOR)
   if (mode === 'interior' && interiorBuildingId) {
-    const home = buildings.find((b) => b.id === interiorBuildingId);
-    if (!home) return null;
-    const totalComfort = home.furniture.reduce(
+    const b = buildings.find((item) => item.id === interiorBuildingId);
+    if (!b) return null;
+    const def = BUILDING_CATALOG[b.typeId];
+    const activeSim = sims.find((s) => s.id === selectedSimId);
+
+    // Shop or Factory cutaway live viewer bar
+    if (def.category !== 'residential') {
+      const insideSims = sims.filter((s) => s.currentBuildingId === b.id);
+      return (
+        <section className="pointer-events-none fixed bottom-3 left-3 right-3 z-20 flex justify-center">
+          <div className="pointer-events-auto glass-panel rounded-2xl p-3 w-full max-w-4xl flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              {def.category === 'shop' ? (
+                <ShoppingBag className="w-5 h-5 text-amber-400" />
+              ) : (
+                <Factory className="w-5 h-5 text-sky-400" />
+              )}
+              <div>
+                <div className="font-display font-bold text-sm text-white">
+                  Interior 3D en vivo · {b.name}
+                </div>
+                <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-emerald-400" />
+                  {insideSims.length > 0
+                    ? `Baskis dentro ahora: ${insideSims.map((s) => `${s.name.split(' ')[0]} (${s.activityLabel})`).join(' · ')}`
+                    : 'Ningún Baski dentro en este momento. Envía al tuyo para verlo trabajar o comprar en 3D.'}
+                </div>
+              </div>
+            </div>
+
+            {activeSim && (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() =>
+                    commandSimAtBuilding(activeSim.id, b.id, def.category === 'shop' ? 'shop' : 'work')
+                  }
+                  className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer transition"
+                >
+                  Enviar a {activeSim.name.split(' ')[0]} ({def.category === 'shop' ? 'Comprar' : 'Trabajar'})
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    const totalComfort = b.furniture.reduce(
       (sum, f) => sum + FURNITURE_CATALOG[f.type].comfortBonus,
       0,
     );
+    const visibleFurniture =
+      furnTab === 'all' ? FURNITURE_LIST : FURNITURE_LIST.filter((f) => f.category === furnTab);
 
     return (
       <section className="pointer-events-none fixed bottom-3 left-3 right-3 z-20 flex justify-center">
-        <div className="pointer-events-auto glass-panel rounded-2xl p-3 w-full max-w-5xl flex flex-col gap-2.5">
+        <div className="pointer-events-auto glass-panel rounded-2xl p-3 w-full max-w-5xl flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Sofa className="w-4 h-4 text-amber-400" />
               <span className="font-display font-bold text-sm text-white">
-                Interior 3D: {home.name}
+                Interior 3D: {b.name}
               </span>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
                 Confort +{totalComfort}
               </span>
-              <span className="text-xs text-slate-400 hidden md:inline">
-                Pulsa un mueble y haz clic en el suelo de la casa para colocarlo, o usa &ldquo;+ Auto&rdquo;.
+              <span className="text-[11px] text-sky-300 hidden xl:inline">
+                Haz clic sobre cualquier objeto 3D de la casa para que tu Baski lo use, o compra más objetos abajo.
               </span>
             </div>
-            <div className="flex items-center gap-2 text-xs text-slate-300">
-              <span>{home.furniture.length} muebles instalados</span>
+
+            <div className="flex items-center gap-1 bg-slate-900/70 p-0.5 rounded-xl border border-slate-800 text-[11px]">
+              {(
+                [
+                  { id: 'all', label: 'Todos (16)' },
+                  { id: 'descanso', label: 'Descanso' },
+                  { id: 'cocina_bano', label: 'Cocina/Baño' },
+                  { id: 'ocio', label: 'Ocio' },
+                  { id: 'lujo', label: 'Lujo/Fit' },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => setFurnTab(c.id)}
+                  className={`px-2 py-0.5 rounded-lg font-semibold cursor-pointer ${
+                    furnTab === c.id ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
             </div>
           </div>
 
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {FURNITURE_LIST.map((item) => {
+            {visibleFurniture.map((item) => {
               const active = furnitureToolType === item.type;
               return (
                 <div
@@ -101,8 +174,8 @@ export const BuildMenu: React.FC = () => {
                       {active ? 'Clic en suelo...' : 'Elegir sitio'}
                     </button>
                     <button
-                      onClick={() => buyFurniture(home.id, item.type)}
-                      title="Colocar automáticamente en un hueco libre"
+                      onClick={() => buyFurniture(b.id, item.type)}
+                      title="Comprar y colocar automáticamente"
                       className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[10px] font-bold transition cursor-pointer"
                     >
                       + Auto
@@ -113,26 +186,39 @@ export const BuildMenu: React.FC = () => {
             })}
           </div>
 
-          {home.furniture.length > 0 && (
+          {b.furniture.length > 0 && (
             <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-slate-800">
               <span className="text-[10px] uppercase tracking-wider text-slate-400 shrink-0 mr-1">
-                En esta casa:
+                Usar objetos ({b.furniture.length}):
               </span>
-              {home.furniture.map((f) => (
-                <span
-                  key={f.id}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/80 text-[11px] text-slate-200 shrink-0"
-                >
-                  {FURNITURE_CATALOG[f.type].name.split(' ')[0]}
-                  <button
-                    onClick={() => removeFurniture(home.id, f.id)}
-                    title="Vender mueble (50% reembolso)"
-                    className="text-slate-400 hover:text-rose-400 cursor-pointer"
+              {b.furniture.map((f) => {
+                const cat = FURNITURE_CATALOG[f.type];
+                return (
+                  <span
+                    key={f.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/90 border border-slate-700/60 text-[11px] text-slate-200 shrink-0"
                   >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+                    {activeSim && (
+                      <button
+                        onClick={() => useFurniture(activeSim.id, b.id, f.id)}
+                        title={`${activeSim.name.split(' ')[0]}: ${cat.actionLabel}`}
+                        className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-semibold cursor-pointer"
+                      >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        {cat.actionLabel.split(' ')[0]}
+                      </button>
+                    )}
+                    <span className="text-slate-400">· {cat.name.split(' ')[0]}</span>
+                    <button
+                      onClick={() => removeFurniture(b.id, f.id)}
+                      title="Vender objeto (50% reembolso)"
+                      className="text-slate-500 hover:text-rose-400 cursor-pointer ml-0.5"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </span>
+                );
+              })}
             </div>
           )}
         </div>

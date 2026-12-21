@@ -9,3 +9,5 @@ data
 .env
 .env.*
 !.env.example
+GOOGLE CRED.txt
+*CRED*.txt

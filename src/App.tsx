@@ -13,6 +13,7 @@ import { ServerBrowserModal } from './components/ServerBrowserModal';
 import { MultiplayerChat } from './components/MultiplayerChat';
 import { AuthModal } from './components/AuthModal';
 import { BaskiCreatorModal } from './components/BaskiCreatorModal';
+import { SocialFamilyModal } from './components/SocialFamilyModal';
 import { useGameStore } from './store/useGameStore';
 
 export function App() {
@@ -77,6 +78,7 @@ export function App() {
       <ServerBrowserModal />
       <AuthModal />
       <BaskiCreatorModal />
+      <SocialFamilyModal />
       <WelcomeOverlay />
     </main>
   );
