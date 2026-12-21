@@ -11,6 +11,8 @@ import { WelcomeOverlay } from './components/WelcomeOverlay';
 import { ZoneShortcuts } from './components/ZoneShortcuts';
 import { ServerBrowserModal } from './components/ServerBrowserModal';
 import { MultiplayerChat } from './components/MultiplayerChat';
+import { AuthModal } from './components/AuthModal';
+import { BaskiCreatorModal } from './components/BaskiCreatorModal';
 import { useGameStore } from './store/useGameStore';
 
 export function App() {
@@ -18,6 +20,7 @@ export function App() {
   const [popups, setPopups] = useState<ScreenPopupItem[]>([]);
 
   useEffect(() => {
+    void useGameStore.getState().initAuth();
     useGameStore.getState().initMultiplayer();
     const el = mountRef.current;
     if (!el) return;
@@ -72,6 +75,8 @@ export function App() {
       <EconomyModal />
       <SaveLoadModal />
       <ServerBrowserModal />
+      <AuthModal />
+      <BaskiCreatorModal />
       <WelcomeOverlay />
     </main>
   );

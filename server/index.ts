@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import express from 'express';
 import cors from 'cors';
 import { Server as SocketIOServer } from 'socket.io';
+import { BaskiCustomProfile } from '../src/types/game';
 import { ClientAction } from '../src/types/multiplayer';
 import { createPersistenceBackend } from './persistence';
 import { PersistentWorldManager } from './worldManager';
+import { AuthService } from './auth';
 
 const PORT = Number(process.env.PORT || 3001);
 const DIST_DIR = path.resolve(process.cwd(), 'dist');
@@ -16,9 +18,83 @@ async function main() {
   const worlds = new PersistentWorldManager(persistence);
   await worlds.bootstrap();
 
+  const auth = new AuthService();
+  await auth.init();
+
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
+
+  const extractBearer = (req: express.Request): string | null => {
+    const h = req.headers.authorization;
+    if (!h || !h.startsWith('Bearer ')) return null;
+    return h.slice(7).trim();
+  };
+
+  // =========================================================================
+  // REST API: AUTHENTICATION (EMAIL/PASSWORD + GOOGLE / GMAIL + BASKI PROFILE)
+  // =========================================================================
+  app.get('/api/auth/config', (_req, res) => {
+    res.json({ googleClientId: auth.googleClientId });
+  });
+
+  app.post('/api/auth/register', async (req, res) => {
+    const { email, password, displayName, baski } = req.body ?? {};
+    const result = await auth.registerWithEmail({ email, password, displayName, baski });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ token: result.token, user: result.user });
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    const { email, password } = req.body ?? {};
+    const result = await auth.loginWithEmail({ email, password });
+    if (!result.ok) {
+      res.status(401).json({ error: result.error });
+      return;
+    }
+    res.json({ token: result.token, user: result.user });
+  });
+
+  app.post('/api/auth/google', async (req, res) => {
+    const { credential } = req.body ?? {};
+    const result = await auth.loginWithGoogleIdToken(credential);
+    if (!result.ok) {
+      res.status(401).json({ error: result.error });
+      return;
+    }
+    res.json({ token: result.token, user: result.user, isNew: result.isNew });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const user = auth.verifyToken(extractBearer(req));
+    if (!user) {
+      res.status(401).json({ error: 'Sesión no iniciada o expirada.' });
+      return;
+    }
+    res.json({ user });
+  });
+
+  app.put('/api/auth/baski', async (req, res) => {
+    const user = auth.verifyToken(extractBearer(req));
+    if (!user) {
+      res.status(401).json({ error: 'Inicia sesión para guardar tu Baski en tu cuenta.' });
+      return;
+    }
+    const { baski, avatarColor } = req.body ?? {};
+    if (!baski || !baski.appearance) {
+      res.status(400).json({ error: 'Datos de Baski inválidos.' });
+      return;
+    }
+    const updated = await auth.updateUserBaski(user.id, baski as BaskiCustomProfile, avatarColor);
+    if (!updated) {
+      res.status(404).json({ error: 'Cuenta no encontrada.' });
+      return;
+    }
+    res.json({ user: updated });
+  });
 
   // =========================================================================
   // REST API: HEALTH & PERSISTENT SERVER BROWSER
@@ -92,10 +168,20 @@ async function main() {
           playerName: string;
           playerColor: string;
           password?: string;
+          baski?: BaskiCustomProfile;
+          authToken?: string;
         },
         ack?: (res: { ok: boolean; error?: string; payload?: unknown }) => void,
       ) => {
-        const result = worlds.joinRoom(socket.id, opts);
+        const verifiedUser = opts.authToken ? auth.verifyToken(opts.authToken) : null;
+        const result = worlds.joinRoom(socket.id, {
+          serverId: opts.serverId,
+          playerId: verifiedUser ? verifiedUser.id : opts.playerId,
+          playerName: verifiedUser ? verifiedUser.baski.name : opts.playerName,
+          playerColor: verifiedUser ? verifiedUser.avatarColor : opts.playerColor,
+          password: opts.password,
+          baski: verifiedUser ? verifiedUser.baski : opts.baski,
+        });
         if (!result.ok) {
           ack?.({ ok: false, error: result.error });
           return;
@@ -201,6 +287,7 @@ async function main() {
     console.log('[BilboSimLife Server] Shutting down, flushing all persistent servers...');
     clearInterval(tickInterval);
     await worlds.flushAll();
+    await auth.close();
     httpServer.close(() => process.exit(0));
   };
   process.on('SIGTERM', () => void shutdown());

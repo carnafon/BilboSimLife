@@ -28,6 +28,13 @@ export interface SimNeeds {
   comfort: number;  // 0..100
 }
 
+export type HairStyle = 'short' | 'bob' | 'bun' | 'wavy' | 'curly' | 'ponytail' | 'buzz';
+export type FacialHairStyle = 'none' | 'stubble' | 'beard' | 'mustache';
+export type HatStyle = 'none' | 'txapela' | 'cap';
+export type GlassesStyle = 'none' | 'classic' | 'sunglasses';
+export type TopStyle = 'tshirt' | 'jacket' | 'sweater' | 'shirt';
+export type BaskiTrait = 'emprendedor' | 'sociable' | 'creativo' | 'deportista' | 'gourmet';
+
 export interface SimAppearance {
   skinColor: string;
   hairColor: string;
@@ -35,7 +42,24 @@ export interface SimAppearance {
   pantsColor: string;
   accentColor: string;
   heightScale: number;
-  hairStyle: 'short' | 'bob' | 'bun' | 'wavy';
+  hairStyle: HairStyle;
+  // Extended Baski Creator attributes (optional for full backwards-compatibility)
+  buildScale?: number;
+  eyeColor?: string;
+  facialHair?: FacialHairStyle;
+  hat?: HatStyle;
+  hatColor?: string;
+  glasses?: GlassesStyle;
+  topStyle?: TopStyle;
+  shoeColor?: string;
+}
+
+export interface BaskiCustomProfile {
+  name: string;
+  age: number;
+  roleTitle: string;
+  trait: BaskiTrait;
+  appearance: SimAppearance;
 }
 
 export interface SimSkills {
@@ -67,6 +91,7 @@ export interface Sim {
   needs: SimNeeds;
   skills: SimSkills;
   appearance: SimAppearance;
+  trait?: BaskiTrait;
   relationships: Record<string, number>; // simId -> 0..100
   thought: string;
   mood: number; // computed 0..100

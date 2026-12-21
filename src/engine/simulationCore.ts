@@ -1,4 +1,5 @@
 import {
+  BaskiCustomProfile,
   Building,
   BuildingTypeId,
   FloatingPopup,
@@ -188,12 +189,25 @@ export class AuthoritativeWorldSim {
     return { ok: true };
   }
 
-  /** Ensures a joining multiplayer user owns a dedicated personal Sim in this persistent world */
-  public ensurePlayerSim(playerId: string, playerName: string, playerColor: string): Sim {
+  /** Ensures a joining multiplayer user owns a dedicated personal Baski in this persistent world */
+  public ensurePlayerSim(
+    playerId: string,
+    playerName: string,
+    playerColor: string,
+    customBaski?: BaskiCustomProfile,
+  ): Sim {
     const existing = this.state.sims.find((s) => s.ownerPlayerId === playerId);
     if (existing) {
       existing.ownerPlayerName = playerName;
       existing.ownerColor = playerColor;
+      if (customBaski) {
+        existing.name = customBaski.name.trim().slice(0, 24) || playerName;
+        existing.age = customBaski.age;
+        existing.roleTitle = customBaski.roleTitle;
+        existing.trait = customBaski.trait;
+        existing.appearance = { ...customBaski.appearance };
+        this.worldRevision += 1;
+      }
       return existing;
     }
 
@@ -220,10 +234,10 @@ export class AuthoritativeWorldSim {
 
     const styles: Sim['appearance']['hairStyle'][] = ['short', 'bob', 'bun', 'wavy'];
     const sim: Sim = {
-      id: uid('psim'),
-      name: playerName,
-      roleTitle: 'Ciudadano Online',
-      age: 28,
+      id: uid('baski'),
+      name: customBaski?.name?.trim().slice(0, 24) || playerName,
+      roleTitle: customBaski?.roleTitle || 'Baski Online',
+      age: customBaski?.age || 28,
       isPlayable: true,
       wallet: 1500,
       homeBuildingId: home?.id ?? null,
@@ -240,17 +254,23 @@ export class AuthoritativeWorldSim {
       activityTimer: 0,
       needs: { energy: 92, hunger: 85, hygiene: 92, fun: 86, social: 82, comfort: 88 },
       skills: { culinary: 3, commerce: 3, engineering: 3, charisma: 4 },
-      appearance: {
-        skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
-        hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
-        shirtColor: playerColor,
-        pantsColor: '#1e293b',
-        accentColor: '#ffffff',
-        heightScale: 1.0,
-        hairStyle: styles[Math.floor(Math.random() * styles.length)],
-      },
+      appearance: customBaski?.appearance
+        ? { ...customBaski.appearance }
+        : {
+            skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
+            hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
+            shirtColor: playerColor,
+            pantsColor: '#1e293b',
+            accentColor: '#ffffff',
+            heightScale: 1.0,
+            buildScale: 1.0,
+            hairStyle: styles[Math.floor(Math.random() * styles.length)],
+            hat: 'txapela',
+            hatColor: '#111827',
+          },
+      trait: customBaski?.trait || 'emprendedor',
       relationships: {},
-      thought: `¡Hola a todos en ${this.state.townName}!`,
+      thought: `¡Kaixo! ¡Qué buen día en ${this.state.townName}!`,
       mood: 88,
       autonomous: false,
       ownerPlayerId: playerId,
@@ -451,10 +471,10 @@ export class AuthoritativeWorldSim {
         const first = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
         const last = LAST_NAMES[Math.floor(Math.random() * LAST_NAMES.length)];
         const newSim: Sim = {
-          id: uid('sim'),
-          name: `${first} ${last}`,
-          roleTitle: openWork ? `Empleado en ${openWork.name}` : 'Nuevo Vecino',
-          age: 22 + Math.floor(Math.random() * 20),
+          id: uid('baski'),
+          name: action.customBaski?.name?.trim().slice(0, 24) || `${first} ${last}`,
+          roleTitle: action.customBaski?.roleTitle || (openWork ? `Empleado en ${openWork.name}` : 'Nuevo Baski'),
+          age: action.customBaski?.age || 22 + Math.floor(Math.random() * 20),
           isPlayable: true,
           wallet: 950,
           homeBuildingId: home.id,
@@ -471,17 +491,20 @@ export class AuthoritativeWorldSim {
           activityTimer: 0,
           needs: { energy: 90, hunger: 85, hygiene: 90, fun: 80, social: 75, comfort: 85 },
           skills: { culinary: 2, commerce: 2, engineering: 2, charisma: 3 },
-          appearance: {
-            skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
-            hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
-            shirtColor: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
-            pantsColor: '#1e293b',
-            accentColor: '#38bdf8',
-            heightScale: 0.96 + Math.random() * 0.08,
-            hairStyle: styles[Math.floor(Math.random() * styles.length)],
-          },
+          appearance: action.customBaski?.appearance
+            ? { ...action.customBaski.appearance }
+            : {
+                skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
+                hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
+                shirtColor: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
+                pantsColor: '#1e293b',
+                accentColor: '#38bdf8',
+                heightScale: 0.96 + Math.random() * 0.08,
+                hairStyle: styles[Math.floor(Math.random() * styles.length)],
+              },
+          trait: action.customBaski?.trait || 'sociable',
           relationships: {},
-          thought: '¡Qué gran ciudad multijugador!',
+          thought: '¡Qué gran poblado de Baskis!',
           mood: 84,
           autonomous: true,
         };
@@ -491,6 +514,26 @@ export class AuthoritativeWorldSim {
           ok: true,
           meshChanged: true,
           announcement: `${newSim.name} se mudó a ${home.name}`,
+        };
+      }
+
+      case 'updateBaski': {
+        const sim = this.state.sims.find((s) => s.id === action.simId);
+        if (!sim) return { ok: false, error: 'Baski no encontrado' };
+        sim.name = action.baski.name.trim().slice(0, 24) || sim.name;
+        sim.age = action.baski.age;
+        sim.roleTitle = action.baski.roleTitle;
+        sim.trait = action.baski.trait;
+        sim.appearance = { ...action.baski.appearance };
+        if (sim.ownerPlayerId) {
+          sim.ownerPlayerName = sim.name;
+          sim.ownerColor = sim.appearance.shirtColor;
+        }
+        this.worldRevision += 1;
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `${sim.name} estrenó nuevo look de Baski`,
         };
       }
 

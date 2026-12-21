@@ -8,7 +8,7 @@ import { useGameStore } from '../store/useGameStore';
 import { BuildingTypeId, GraphicsQuality } from '../types/game';
 import { TextureLibrary } from './textures';
 import { BuildingMeshHandle, createBuildingMesh } from './BuildingMeshFactory';
-import { SimVisualRig, animateSimRig, createSimRig } from './SimMeshFactory';
+import { SimVisualRig, animateSimRig, createSimRig, hashAppearance } from './SimMeshFactory';
 import {
   VehicleVisual,
   createDeliveryTruckMesh,
@@ -231,8 +231,15 @@ export class WorldEngine {
       }
     }
     for (const sim of state.sims) {
-      if (!this.simRigs.has(sim.id)) {
+      const existing = this.simRigs.get(sim.id);
+      const nextHash = hashAppearance(sim.appearance);
+      if (!existing || existing.appearanceHash !== nextHash) {
+        if (existing) {
+          this.simsGroup.remove(existing.root);
+        }
         const rig = createSimRig(sim);
+        rig.root.position.set(sim.x, 0, sim.z);
+        rig.root.rotation.y = sim.facing;
         this.simsGroup.add(rig.root);
         this.simRigs.set(sim.id, rig);
       }

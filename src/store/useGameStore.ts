@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  BaskiCustomProfile,
   BuildingTypeId,
   FloatingPopup,
   FurnitureType,
@@ -14,6 +15,7 @@ import {
   ClientAction,
   OnlinePlayer,
   PersistentServerMeta,
+  PublicUserAccount,
   RoomJoinedPayload,
   ServerSummary,
   WorldSyncPayload,
@@ -31,6 +33,18 @@ import {
   mpClient,
   savePlayerProfile,
 } from '../multiplayer/mpClient';
+import {
+  apiLogin,
+  apiLoginWithGoogle,
+  apiRegister,
+  apiSaveAccountBaski,
+  fetchAuthConfig,
+  fetchCurrentUser,
+  loadLocalBaski,
+  loadStoredToken,
+  saveLocalBaski,
+  saveStoredToken,
+} from '../multiplayer/authClient';
 
 const STORAGE_PREFIX = 'bilbosimlife_save_v1_';
 const AUTOSAVE_KEY = `${STORAGE_PREFIX}autosave`;
@@ -103,11 +117,22 @@ export interface GameStore extends GameStateData {
   showEconomyModal: boolean;
   showSaveModal: boolean;
   showServerModal: boolean;
+  showAuthModal: boolean;
+  showBaskiCreator: boolean;
+  baskiCreatorMode: 'account' | 'edit_sim' | 'spawn';
+  baskiCreatorTargetSimId: string | null;
+  baskiCreatorSpawnHomeId: string | null;
   showWelcome: boolean;
   notifications: GameNotification[];
   popups: FloatingPopup[];
   cameraRequest: CameraRequest | null;
   worldRevision: number;
+
+  // User Accounts & Custom Baski
+  authUser: PublicUserAccount | null;
+  authToken: string | null;
+  googleClientId: string | null;
+  customBaski: BaskiCustomProfile;
 
   // Multiplayer & Persistent Server state
   mpProfile: PlayerProfile;
@@ -139,8 +164,19 @@ export interface GameStore extends GameStateData {
   setShowEconomyModal: (open: boolean) => void;
   setShowSaveModal: (open: boolean) => void;
   setShowServerModal: (open: boolean) => void;
+  setShowAuthModal: (open: boolean) => void;
+  openBaskiCreator: (opts?: { mode?: 'account' | 'edit_sim' | 'spawn'; simId?: string; homeBuildingId?: string }) => void;
+  closeBaskiCreator: () => void;
   dismissWelcome: () => void;
   requestCameraFocus: (x: number, z: number, distance?: number, polar?: number) => void;
+
+  // Accounts & Custom Baski actions
+  initAuth: () => Promise<void>;
+  registerAccount: (opts: { email: string; password: string; displayName: string }) => Promise<{ ok: boolean; error?: string }>;
+  loginAccount: (opts: { email: string; password: string }) => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: (credential: string) => Promise<{ ok: boolean; isNew?: boolean; error?: string }>;
+  logoutAccount: () => void;
+  saveCustomBaski: (baski: BaskiCustomProfile) => Promise<void>;
 
   // Gameplay actions (automatically solo OR server-authoritative multiplayer!)
   canPlaceBuilding: (typeId: BuildingTypeId, gx: number, gz: number) => { ok: boolean; reason?: string };
@@ -152,7 +188,7 @@ export interface GameStore extends GameStateData {
   toggleBuildingOpen: (buildingId: string) => void;
   buyFurniture: (buildingId: string, type: FurnitureType, localX?: number, localZ?: number) => boolean;
   removeFurniture: (buildingId: string, furnitureId: string) => void;
-  spawnNewSim: (homeBuildingId: string) => boolean;
+  spawnNewSim: (homeBuildingId: string, customBaski?: BaskiCustomProfile) => boolean;
   commandSimMove: (simId: string, worldX: number, worldZ: number) => void;
   commandSimAtBuilding: (
     simId: string,
@@ -194,6 +230,7 @@ export interface GameStore extends GameStateData {
 }
 
 const initialProfile = loadOrCreatePlayerProfile();
+const initialLocalBaski = loadLocalBaski(initialProfile.name);
 const initialSnapshot = cloneState(soloEngine.state);
 
 export const useGameStore = create<GameStore>((set, get) => {
@@ -278,19 +315,29 @@ export const useGameStore = create<GameStore>((set, get) => {
     showEconomyModal: false,
     showSaveModal: false,
     showServerModal: false,
+    showAuthModal: false,
+    showBaskiCreator: false,
+    baskiCreatorMode: 'account',
+    baskiCreatorTargetSimId: null,
+    baskiCreatorSpawnHomeId: null,
     showWelcome: true,
     notifications: [
       {
         id: 'welcome_notif',
         timestamp: Date.now(),
-        title: 'BilboSimLife 3D Multijugador',
-        message: 'Juega en solitario o únete a un Servidor Persistente online desde la barra superior.',
+        title: 'BilboSimLife 3D · Baskis Online',
+        message: 'Crea tu cuenta con Gmail, diseña tu Baski 3D y únete a servidores persistentes.',
         tone: 'info',
       },
     ],
     popups: [],
     cameraRequest: null,
     worldRevision: 1,
+
+    authUser: null,
+    authToken: loadStoredToken(),
+    googleClientId: null,
+    customBaski: initialLocalBaski,
 
     mpProfile: initialProfile,
     mpSocketOnline: false,
@@ -464,6 +511,193 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
     },
 
+    setShowAuthModal: (showAuthModal) => {
+      soundManager.playClick();
+      set({ showAuthModal });
+    },
+
+    openBaskiCreator: (opts) => {
+      soundManager.playClick();
+      set({
+        showBaskiCreator: true,
+        baskiCreatorMode: opts?.mode ?? 'account',
+        baskiCreatorTargetSimId: opts?.simId ?? null,
+        baskiCreatorSpawnHomeId: opts?.homeBuildingId ?? null,
+      });
+    },
+
+    closeBaskiCreator: () => {
+      soundManager.playClick();
+      set({
+        showBaskiCreator: false,
+        baskiCreatorTargetSimId: null,
+        baskiCreatorSpawnHomeId: null,
+      });
+    },
+
+    initAuth: async () => {
+      const cfg = await fetchAuthConfig();
+      set({ googleClientId: cfg.googleClientId });
+
+      const token = get().authToken;
+      if (!token) return;
+      const user = await fetchCurrentUser(token);
+      if (user) {
+        const syncedProfile: PlayerProfile = {
+          playerId: user.id,
+          name: user.baski.name || user.displayName,
+          color: user.avatarColor,
+        };
+        savePlayerProfile(syncedProfile);
+        saveLocalBaski(user.baski);
+        set({
+          authUser: user,
+          customBaski: user.baski,
+          mpProfile: syncedProfile,
+        });
+      } else {
+        saveStoredToken(null);
+        set({ authToken: null, authUser: null });
+      }
+    },
+
+    registerAccount: async ({ email, password, displayName }) => {
+      const baseBaski = get().customBaski;
+      const baskiPayload: BaskiCustomProfile = {
+        ...baseBaski,
+        name: displayName.trim().slice(0, 24) || baseBaski.name,
+      };
+      const res = await apiRegister({ email, password, displayName, baski: baskiPayload });
+      if (!res.ok) return { ok: false, error: res.error };
+
+      saveStoredToken(res.token);
+      saveLocalBaski(res.user.baski);
+      const profile: PlayerProfile = {
+        playerId: res.user.id,
+        name: res.user.baski.name,
+        color: res.user.avatarColor,
+      };
+      savePlayerProfile(profile);
+      soundManager.playBuild();
+      set({
+        authToken: res.token,
+        authUser: res.user,
+        customBaski: res.user.baski,
+        mpProfile: profile,
+      });
+      get().pushNotification(
+        `¡Cuenta creada, ${res.user.displayName}!`,
+        'Ahora puedes personalizar tu Baski 3D y jugar en cualquier servidor.',
+        'success',
+      );
+      return { ok: true };
+    },
+
+    loginAccount: async ({ email, password }) => {
+      const res = await apiLogin({ email, password });
+      if (!res.ok) return { ok: false, error: res.error };
+
+      saveStoredToken(res.token);
+      saveLocalBaski(res.user.baski);
+      const profile: PlayerProfile = {
+        playerId: res.user.id,
+        name: res.user.baski.name,
+        color: res.user.avatarColor,
+      };
+      savePlayerProfile(profile);
+      soundManager.playBuild();
+      set({
+        authToken: res.token,
+        authUser: res.user,
+        customBaski: res.user.baski,
+        mpProfile: profile,
+      });
+      get().pushNotification(
+        `¡Hola de nuevo, ${res.user.displayName}!`,
+        'Tu Baski guardado en la nube está listo.',
+        'success',
+      );
+      return { ok: true };
+    },
+
+    loginWithGoogle: async (credential) => {
+      const res = await apiLoginWithGoogle(credential);
+      if (!res.ok) return { ok: false, error: res.error };
+
+      saveStoredToken(res.token);
+      saveLocalBaski(res.user.baski);
+      const profile: PlayerProfile = {
+        playerId: res.user.id,
+        name: res.user.baski.name,
+        color: res.user.avatarColor,
+      };
+      savePlayerProfile(profile);
+      soundManager.playBuild();
+      set({
+        authToken: res.token,
+        authUser: res.user,
+        customBaski: res.user.baski,
+        mpProfile: profile,
+      });
+      get().pushNotification(
+        `Conectado con Gmail (${res.user.displayName})`,
+        res.isNew ? 'Cuenta creada con Google. ¡Diseña tu Baski 3D!' : 'Sesión restaurada con tu Baski.',
+        'success',
+      );
+      return { ok: true, isNew: res.isNew };
+    },
+
+    logoutAccount: () => {
+      saveStoredToken(null);
+      soundManager.playClick();
+      set({ authToken: null, authUser: null });
+      get().pushNotification('Sesión cerrada', 'Sigues jugando como invitado.', 'info');
+    },
+
+    saveCustomBaski: async (baski) => {
+      const state = get();
+      const mode = state.baskiCreatorMode;
+
+      // Case 1: Spawning a brand-new customized Baski into a residential home
+      if (mode === 'spawn' && state.baskiCreatorSpawnHomeId) {
+        runAction({ type: 'spawnNewSim', homeBuildingId: state.baskiCreatorSpawnHomeId, customBaski: baski }, 'build');
+        return;
+      }
+
+      // Case 2: Editing a specific existing Baski in-world
+      if (mode === 'edit_sim' && state.baskiCreatorTargetSimId) {
+        runAction({ type: 'updateBaski', simId: state.baskiCreatorTargetSimId, baski }, 'build');
+        // If it's also the player's own Baski, persist to account too
+        if (state.baskiCreatorTargetSimId !== state.mpYourSimId) return;
+      }
+
+      // Case 3: Saving main player Baski (local + cloud account + live in-world sync!)
+      saveLocalBaski(baski);
+      const updatedProfile: PlayerProfile = {
+        ...state.mpProfile,
+        name: baski.name.trim().slice(0, 24) || state.mpProfile.name,
+        color: baski.appearance.shirtColor,
+      };
+      savePlayerProfile(updatedProfile);
+      set({ customBaski: baski, mpProfile: updatedProfile });
+
+      if (state.authToken && state.authUser) {
+        const saved = await apiSaveAccountBaski(state.authToken, baski);
+        if (saved.ok) {
+          set({ authUser: saved.user });
+        }
+      }
+
+      // Apply live to currently controlled personal Baski in Multiplayer OR selected Baski in Solo!
+      const liveTargetId = state.mpConnectedServer ? state.mpYourSimId : state.selectedSimId;
+      if (liveTargetId) {
+        runAction({ type: 'updateBaski', simId: liveTargetId, baski }, 'build');
+      } else {
+        soundManager.playBuild();
+        get().pushNotification('¡Baski guardado!', `${baski.name} listo para entrar al poblado.`, 'success');
+      }
+    },
+
     dismissWelcome: () => set({ showWelcome: false }),
 
     requestCameraFocus: (x, z, distance = 28, polar = 0.85) => {
@@ -526,7 +760,8 @@ export const useGameStore = create<GameStore>((set, get) => {
       runAction({ type: 'removeFurniture', buildingId, furnitureId });
     },
 
-    spawnNewSim: (homeBuildingId) => runAction({ type: 'spawnNewSim', homeBuildingId }, 'build'),
+    spawnNewSim: (homeBuildingId, customBaski) =>
+      runAction({ type: 'spawnNewSim', homeBuildingId, customBaski }, 'build'),
 
     commandSimMove: (simId, worldX, worldZ) => {
       runAction({ type: 'commandSimMove', simId, worldX, worldZ });
@@ -660,8 +895,14 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     joinMultiplayerServer: async (serverId, password) => {
-      const profile = get().mpProfile;
-      const res = await mpClient.joinServer({ serverId, profile, password });
+      const state = get();
+      const res = await mpClient.joinServer({
+        serverId,
+        profile: state.mpProfile,
+        password,
+        baski: state.customBaski,
+        authToken: state.authToken,
+      });
       if (!res.ok || !res.payload) {
         soundManager.playError();
         return { ok: false, error: res.error ?? 'No se pudo conectar al servidor' };

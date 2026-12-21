@@ -1,4 +1,5 @@
 import { io, Socket } from 'socket.io-client';
+import { BaskiCustomProfile } from '../types/game';
 import {
   ChatMessage,
   ClientAction,
@@ -149,6 +150,8 @@ class MultiplayerClient {
     serverId: string;
     profile: PlayerProfile;
     password?: string;
+    baski?: BaskiCustomProfile;
+    authToken?: string | null;
   }): Promise<{ ok: boolean; payload?: RoomJoinedPayload; error?: string }> {
     return new Promise((resolve) => {
       if (!this.socket) {
@@ -163,6 +166,8 @@ class MultiplayerClient {
           playerName: opts.profile.name,
           playerColor: opts.profile.color,
           password: opts.password,
+          baski: opts.baski,
+          authToken: opts.authToken ?? undefined,
         },
         (res: { ok: boolean; payload?: RoomJoinedPayload; error?: string }) => {
           resolve(res ?? { ok: false, error: 'Sin respuesta del servidor' });

@@ -17,6 +17,7 @@ import {
   Sunset,
   Moon,
   TrendingUp,
+  User,
   Users,
   Volume2,
   VolumeX,
@@ -54,6 +55,8 @@ export const TopBar: React.FC = () => {
   const setShowEconomyModal = useGameStore((s) => s.setShowEconomyModal);
   const setShowSaveModal = useGameStore((s) => s.setShowSaveModal);
   const setShowServerModal = useGameStore((s) => s.setShowServerModal);
+  const setShowAuthModal = useGameStore((s) => s.setShowAuthModal);
+  const authUser = useGameStore((s) => s.authUser);
   const mpConnectedServer = useGameStore((s) => s.mpConnectedServer);
   const mpPlayers = useGameStore((s) => s.mpPlayers);
   const mpSocketOnline = useGameStore((s) => s.mpSocketOnline);
@@ -246,6 +249,31 @@ export const TopBar: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setShowAuthModal(true)}
+          title={authUser ? `Cuenta: ${authUser.email}` : 'Iniciar sesión o crear cuenta con Gmail'}
+          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap border ${
+            authUser
+              ? 'bg-sky-500/15 border-sky-400/35 text-sky-200 hover:bg-sky-500/25'
+              : 'bg-slate-800/80 border-slate-700/60 text-slate-200 hover:bg-slate-700'
+          }`}
+        >
+          {authUser ? (
+            <>
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/40"
+                style={{ backgroundColor: authUser.avatarColor }}
+              />
+              <span className="max-w-[68px] truncate hidden xl:inline">{authUser.displayName}</span>
+            </>
+          ) : (
+            <>
+              <User className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden xl:inline">Cuenta</span>
+            </>
+          )}
+        </button>
+
+        <button
           onClick={() => setShowEconomyModal(true)}
           title="Abrir Panel de Economía, Tiendas e Industria"
           className="flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-300 font-bold text-xs transition cursor-pointer whitespace-nowrap"
@@ -255,7 +283,7 @@ export const TopBar: React.FC = () => {
 
         <div
           title={`Energía generada: ${power.generated} kW / Consumo: ${power.consumed} kW`}
-          className={`hidden md:flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-semibold border whitespace-nowrap ${
+          className={`hidden lg:flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-semibold border whitespace-nowrap ${
             power.net >= 0
               ? 'bg-slate-800/60 border-slate-700/50 text-emerald-300'
               : 'bg-rose-500/20 border-rose-400/40 text-rose-300 animate-pulse'
@@ -282,7 +310,7 @@ export const TopBar: React.FC = () => {
           className="flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer whitespace-nowrap"
         >
           <TrendingUp className="w-3.5 h-3.5 text-sky-400" />
-          <span className="hidden lg:inline">Economía</span>
+          <span className="hidden xl:inline">Economía</span>
         </button>
 
         <button
@@ -295,11 +323,11 @@ export const TopBar: React.FC = () => {
 
         <button
           onClick={cycleQuality}
-          title="Calidad de gráficos 3D"
+          title={`Calidad de gráficos: ${qualityLabel}`}
           className="hidden sm:flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-[11px] font-medium text-slate-300 transition cursor-pointer whitespace-nowrap"
         >
           <Sliders className="w-3.5 h-3.5 text-amber-300" />
-          {qualityLabel}
+          <span className="hidden xl:inline">{qualityLabel}</span>
         </button>
 
         <button

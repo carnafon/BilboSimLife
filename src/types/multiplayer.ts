@@ -1,10 +1,22 @@
 import {
+  BaskiCustomProfile,
   BuildingTypeId,
   FloatingPopup,
   FurnitureType,
   GameStateData,
   WeatherType,
 } from './game';
+
+export interface PublicUserAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  provider: 'email' | 'google';
+  avatarColor: string;
+  avatarPicture: string | null;
+  baski: BaskiCustomProfile;
+  createdAt: string;
+}
 
 export interface OnlinePlayer {
   playerId: string;
@@ -58,7 +70,8 @@ export type ClientAction =
   | { type: 'toggleBuildingOpen'; buildingId: string }
   | { type: 'buyFurniture'; buildingId: string; furnitureType: FurnitureType; localX?: number; localZ?: number }
   | { type: 'removeFurniture'; buildingId: string; furnitureId: string }
-  | { type: 'spawnNewSim'; homeBuildingId: string }
+  | { type: 'spawnNewSim'; homeBuildingId: string; customBaski?: BaskiCustomProfile }
+  | { type: 'updateBaski'; simId: string; baski: BaskiCustomProfile }
   | { type: 'commandSimMove'; simId: string; worldX: number; worldZ: number }
   | {
       type: 'commandSimAtBuilding';

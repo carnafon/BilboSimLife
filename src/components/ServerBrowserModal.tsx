@@ -10,6 +10,8 @@ import {
   RefreshCw,
   Server,
   Shield,
+  Sparkles,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -26,8 +28,11 @@ export const ServerBrowserModal: React.FC = () => {
   const mpConnectedServer = useGameStore((s) => s.mpConnectedServer);
   const mpProfile = useGameStore((s) => s.mpProfile);
   const mpPingMs = useGameStore((s) => s.mpPingMs);
+  const authUser = useGameStore((s) => s.authUser);
 
   const updatePlayerProfile = useGameStore((s) => s.updatePlayerProfile);
+  const setShowAuthModal = useGameStore((s) => s.setShowAuthModal);
+  const openBaskiCreator = useGameStore((s) => s.openBaskiCreator);
   const refreshServers = useGameStore((s) => s.refreshServers);
   const joinMultiplayerServer = useGameStore((s) => s.joinMultiplayerServer);
   const createAndJoinServer = useGameStore((s) => s.createAndJoinServer);
@@ -111,39 +116,55 @@ export const ServerBrowserModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Player Identity Bar */}
+        {/* Player Identity & Baski Bar */}
         <div className="px-6 py-3 bg-slate-900/65 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
+          <div className="flex items-center gap-2.5 flex-1 min-w-[180px]">
             <span
-              className="w-7 h-7 rounded-full shrink-0 border-2 border-white/30 shadow"
+              className="w-8 h-8 rounded-full shrink-0 border-2 border-white/30 shadow"
               style={{ backgroundColor: mpProfile.color }}
             />
             <div className="flex flex-col">
               <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                Tu nombre de jugador / Sim
+                {authUser ? `Cuenta: ${authUser.email}` : 'Tu nombre de Baski'}
               </span>
               <input
                 type="text"
                 value={mpProfile.name}
                 maxLength={22}
                 onChange={(e) => updatePlayerProfile({ name: e.target.value })}
-                className="bg-transparent text-sm font-bold text-white focus:outline-none border-b border-slate-700 focus:border-sky-400 pb-0.5 w-44"
+                className="bg-transparent text-sm font-bold text-white focus:outline-none border-b border-slate-700 focus:border-sky-400 pb-0.5 w-40"
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {PLAYER_COLORS.map((c) => (
-              <button
-                key={c}
-                onClick={() => updatePlayerProfile({ color: c })}
-                className={`w-5 h-5 rounded-full cursor-pointer transition ${
-                  mpProfile.color === c ? 'ring-2 ring-white scale-110' : 'opacity-70 hover:opacity-100'
-                }`}
-                style={{ backgroundColor: c }}
-                title="Elegir color de emblema"
-              />
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 mr-1">
+              {PLAYER_COLORS.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => updatePlayerProfile({ color: c })}
+                  className={`w-4 h-4 rounded-full cursor-pointer transition ${
+                    mpProfile.color === c ? 'ring-2 ring-white scale-110' : 'opacity-70 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: c }}
+                  title="Elegir color de emblema"
+                />
+              ))}
+            </div>
+            <button
+              onClick={() => openBaskiCreator({ mode: 'account' })}
+              className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Mi Baski 3D
+            </button>
+            <button
+              onClick={() => setShowAuthModal(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <User className="w-3.5 h-3.5" />
+              {authUser ? 'Cuenta' : 'Entrar / Gmail'}
+            </button>
           </div>
         </div>
 
@@ -241,7 +262,7 @@ export const ServerBrowserModal: React.FC = () => {
                         <span className="flex items-center gap-1 text-emerald-400 font-semibold">
                           <Coins className="w-3 h-3" /> €{srv.treasury.toLocaleString('es-ES')}
                         </span>
-                        <span>{srv.population} Sims · {srv.buildingCount} edificios</span>
+                        <span>{srv.population} Baskis · {srv.buildingCount} edificios</span>
                         {srv.onlinePlayers.length > 0 && (
                           <span className="flex items-center gap-1">
                             {srv.onlinePlayers.slice(0, 4).map((p, idx) => (

@@ -242,7 +242,7 @@ export const BuildMenu: React.FC = () => {
                   {def.residentCapacity > 0 && (
                     <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 flex items-center gap-0.5">
                       <Building2 className="w-2.5 h-2.5" />
-                      {def.residentCapacity} Sims
+                      {def.residentCapacity} Baskis
                     </span>
                   )}
                   {def.produces && def.produces !== 'energy' && (

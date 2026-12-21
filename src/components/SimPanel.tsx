@@ -45,6 +45,7 @@ export const SimPanel: React.FC = () => {
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
   const enterInterior = useGameStore((s) => s.enterInterior);
   const toggleSimAutonomous = useGameStore((s) => s.toggleSimAutonomous);
+  const openBaskiCreator = useGameStore((s) => s.openBaskiCreator);
 
   if (mode === 'build') return null;
 
@@ -119,8 +120,16 @@ export const SimPanel: React.FC = () => {
 
             <div className="flex items-center gap-1.5">
               <button
+                onClick={() => openBaskiCreator({ mode: 'edit_sim', simId: activeSim.id })}
+                title="Personalizar apariencia, ropa y Txapela de este Baski en 3D"
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-bold transition cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3" />
+                Editar Baski
+              </button>
+              <button
                 onClick={() => setFollowSelectedSim(!followSelectedSim)}
-                title="Seguir cámara a este Sim"
+                title="Seguir cámara a este Baski"
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                   followSelectedSim
                     ? 'bg-sky-500 text-slate-950'
@@ -132,7 +141,7 @@ export const SimPanel: React.FC = () => {
               </button>
               <button
                 onClick={() => toggleSimAutonomous(activeSim.id)}
-                title="Activar o pausar la libre voluntad de este Sim"
+                title="Activar o pausar la libre voluntad de este Baski"
                 className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                   activeSim.autonomous
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { createInitialGameState } from '../src/data/initialWorld';
 import { AuthoritativeWorldSim } from '../src/engine/simulationCore';
-import { FloatingPopup } from '../src/types/game';
+import { BaskiCustomProfile, FloatingPopup } from '../src/types/game';
 import {
   ChatMessage,
   ClientAction,
@@ -181,6 +181,7 @@ export class PersistentWorldManager {
       playerName: string;
       playerColor: string;
       password?: string;
+      baski?: BaskiCustomProfile;
     },
   ): { ok: true; payload: RoomJoinedPayload; sysMsg: ChatMessage } | { ok: false; error: string } {
     const room = this.rooms.get(opts.serverId);
@@ -196,10 +197,10 @@ export class PersistentWorldManager {
     // Leave previous room if connected
     this.leaveRoom(socketId);
 
-    const safeName = opts.playerName.trim().slice(0, 22) || 'Vecino';
+    const safeName = opts.baski?.name?.trim().slice(0, 24) || opts.playerName.trim().slice(0, 22) || 'Baski';
     const safeColor = /^#[0-9a-fA-F]{6}$/.test(opts.playerColor) ? opts.playerColor : '#38bdf8';
 
-    const personalSim = room.engine.ensurePlayerSim(opts.playerId, safeName, safeColor);
+    const personalSim = room.engine.ensurePlayerSim(opts.playerId, safeName, safeColor, opts.baski);
 
     const player: OnlinePlayer = {
       playerId: opts.playerId,

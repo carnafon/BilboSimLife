@@ -35,7 +35,7 @@ export const InspectorPanel: React.FC = () => {
   const setShopPriceMultiplier = useGameStore((s) => s.setShopPriceMultiplier);
   const adjustNpcWorkers = useGameStore((s) => s.adjustNpcWorkers);
   const toggleBuildingOpen = useGameStore((s) => s.toggleBuildingOpen);
-  const spawnNewSim = useGameStore((s) => s.spawnNewSim);
+  const openBaskiCreator = useGameStore((s) => s.openBaskiCreator);
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
   const assignSimHome = useGameStore((s) => s.assignSimHome);
   const assignSimJob = useGameStore((s) => s.assignSimJob);
@@ -162,7 +162,7 @@ export const InspectorPanel: React.FC = () => {
                   onClick={() => assignSimJob(activeSim.id, building.id)}
                   className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 text-[11px] font-semibold text-indigo-200 cursor-pointer"
                 >
-                  Contratar Sim
+                  Contratar Baski
                 </button>
               </>
             )}
@@ -214,12 +214,12 @@ export const InspectorPanel: React.FC = () => {
               Interior 3D
             </button>
             <button
-              onClick={() => spawnNewSim(building.id)}
+              onClick={() => openBaskiCreator({ mode: 'spawn', homeBuildingId: building.id })}
               disabled={residents.length >= maxResidents}
               className="flex items-center justify-center gap-1 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-400/30 text-sky-200 text-xs font-semibold transition cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              Nuevo Sim
+              Crear Baski
             </button>
           </div>
         </div>
@@ -363,7 +363,7 @@ export const InspectorPanel: React.FC = () => {
           </div>
           {workers.length > 0 && (
             <div className="text-[11px] text-slate-400">
-              Sims asignados: <span className="text-slate-200">{workers.map((w) => w.name).join(', ')}</span>
+              Baskis asignados: <span className="text-slate-200">{workers.map((w) => w.name).join(', ')}</span>
             </div>
           )}
         </div>

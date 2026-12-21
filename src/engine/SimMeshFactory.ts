@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Sim } from '../types/game';
+import { Sim, SimAppearance } from '../types/game';
 
 export interface SimVisualRig {
   root: THREE.Group;
@@ -12,40 +12,55 @@ export interface SimVisualRig {
   plumbob: THREE.Mesh;
   selectionRing: THREE.Mesh;
   simId: string;
+  appearanceHash: string;
 }
 
-export function createSimRig(sim: Sim): SimVisualRig {
-  const root = new THREE.Group();
-  root.userData = { entityType: 'sim', simId: sim.id };
+export function hashAppearance(a: SimAppearance): string {
+  return JSON.stringify(a);
+}
 
-  const scale = sim.appearance.heightScale || 1;
+/**
+ * Builds a realistic articulated 3D Baski character from a SimAppearance.
+ * Reused both inside the live 3D Bilbao world and inside the 3D Baski Creator Studio!
+ */
+export function createBaskiModel(appearance: SimAppearance, simId = 'preview'): SimVisualRig {
+  const root = new THREE.Group();
+  root.userData = { entityType: 'sim', simId };
+
+  const heightScale = appearance.heightScale || 1;
+  const buildScale = appearance.buildScale || 1;
   const bodyPivot = new THREE.Group();
-  bodyPivot.scale.setScalar(scale);
+  bodyPivot.scale.set(buildScale, heightScale, buildScale);
   root.add(bodyPivot);
 
   const skinMat = new THREE.MeshStandardMaterial({
-    color: sim.appearance.skinColor,
+    color: appearance.skinColor,
     roughness: 0.62,
     metalness: 0.02,
   });
   const hairMat = new THREE.MeshStandardMaterial({
-    color: sim.appearance.hairColor,
+    color: appearance.hairColor,
     roughness: 0.72,
     metalness: 0.06,
   });
   const shirtMat = new THREE.MeshStandardMaterial({
-    color: sim.appearance.shirtColor,
-    roughness: 0.78,
-    metalness: 0.03,
+    color: appearance.shirtColor,
+    roughness: 0.76,
+    metalness: 0.04,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: appearance.accentColor,
+    roughness: 0.68,
+    metalness: 0.05,
   });
   const pantsMat = new THREE.MeshStandardMaterial({
-    color: sim.appearance.pantsColor,
+    color: appearance.pantsColor,
     roughness: 0.85,
     metalness: 0.02,
   });
   const shoeMat = new THREE.MeshStandardMaterial({
-    color: '#1e1b18',
-    roughness: 0.55,
+    color: appearance.shoeColor || '#1e1b18',
+    roughness: 0.5,
     metalness: 0.08,
   });
 
@@ -54,17 +69,17 @@ export function createSimRig(sim: Sim): SimVisualRig {
     const legGroup = new THREE.Group();
     legGroup.position.set(xOffset, 0.78, 0);
 
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.42, 10), pantsMat);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.42, 12), pantsMat);
     thigh.position.y = -0.21;
     thigh.castShadow = true;
     legGroup.add(thigh);
 
-    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.056, 0.36, 10), pantsMat);
+    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.056, 0.36, 12), pantsMat);
     calf.position.y = -0.57;
     calf.castShadow = true;
     legGroup.add(calf);
 
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.22), shoeMat);
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.085, 0.23), shoeMat);
     shoe.position.set(0, -0.74, 0.04);
     shoe.castShadow = true;
     legGroup.add(shoe);
@@ -76,37 +91,70 @@ export function createSimRig(sim: Sim): SimVisualRig {
   const rightLeg = makeLeg(0.11);
   bodyPivot.add(leftLeg, rightLeg);
 
-  // Pelvis + Torso (natural tapered silhouette)
-  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.16, 0.18, 12), pantsMat);
+  // Pelvis + Belt
+  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.16, 0.18, 14), pantsMat);
   pelvis.position.y = 0.84;
   pelvis.castShadow = true;
   bodyPivot.add(pelvis);
 
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.155, 0.52, 12), shirtMat);
+  const belt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.175, 0.175, 0.045, 14),
+    new THREE.MeshStandardMaterial({ color: '#1c1917', roughness: 0.45, metalness: 0.3 }),
+  );
+  belt.position.y = 0.91;
+  bodyPivot.add(belt);
+
+  // Torso (styled by topStyle)
+  const topStyle = appearance.topStyle || 'tshirt';
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.158, 0.52, 14), shirtMat);
   torso.position.y = 1.16;
-  torso.scale.set(1.08, 1, 0.72);
+  torso.scale.set(1.08, 1, 0.74);
   torso.castShadow = true;
   bodyPivot.add(torso);
 
-  // Collar / scarf accent
-  const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.11, 0.14, 0.08, 10),
-    new THREE.MeshStandardMaterial({ color: sim.appearance.accentColor, roughness: 0.7 }),
-  );
+  if (topStyle === 'jacket') {
+    // Open jacket lapels & inner shirt front
+    const innerShirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.46, 0.08), accentMat);
+    innerShirt.position.set(0, 1.16, 0.125);
+    bodyPivot.add(innerShirt);
+
+    const coatTail = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.2, 12, 1, true), shirtMat);
+    coatTail.position.y = 0.86;
+    coatTail.scale.set(1.06, 1, 0.78);
+    bodyPivot.add(coatTail);
+  } else if (topStyle === 'shirt') {
+    // Crisp collar + tie/placket accent
+    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.42, 0.06), accentMat);
+    placket.position.set(0, 1.16, 0.13);
+    bodyPivot.add(placket);
+  } else if (topStyle === 'sweater') {
+    // Knit turtleneck / scarf collar
+    const knitCollar = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.036, 8, 16), accentMat);
+    knitCollar.rotation.x = Math.PI / 2;
+    knitCollar.position.y = 1.43;
+    bodyPivot.add(knitCollar);
+  }
+
+  // Subtle shoulder collar trim
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 0.075, 12), accentMat);
   collar.position.y = 1.41;
   bodyPivot.add(collar);
 
   // Arms
+  const longSleeve = topStyle === 'jacket' || topStyle === 'sweater' || topStyle === 'shirt';
   const makeArm = (xOffset: number) => {
     const armGroup = new THREE.Group();
     armGroup.position.set(xOffset, 1.37, 0);
 
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.28, 10), shirtMat);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.056, 0.28, 10), shirtMat);
     sleeve.position.y = -0.14;
     sleeve.castShadow = true;
     armGroup.add(sleeve);
 
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.042, 0.26, 10), skinMat);
+    const forearm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.052, 0.044, 0.26, 10),
+      longSleeve ? shirtMat : skinMat,
+    );
     forearm.position.y = -0.39;
     forearm.castShadow = true;
     armGroup.add(forearm);
@@ -118,8 +166,8 @@ export function createSimRig(sim: Sim): SimVisualRig {
     return armGroup;
   };
 
-  const leftArm = makeArm(-0.25);
-  const rightArm = makeArm(0.25);
+  const leftArm = makeArm(-0.255);
+  const rightArm = makeArm(0.255);
   bodyPivot.add(leftArm, rightArm);
 
   // Neck + Head
@@ -131,43 +179,160 @@ export function createSimRig(sim: Sim): SimVisualRig {
   neck.position.y = 0.02;
   head.add(neck);
 
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 14), skinMat);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.148, 18, 16), skinMat);
   skull.position.y = 0.18;
   skull.scale.set(0.92, 1.05, 0.96);
   skull.castShadow = true;
   head.add(skull);
 
-  // Subtle realistic facial features (eyes)
-  const eyeMat = new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.2 });
-  const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), eyeMat);
-  leftEye.position.set(-0.046, 0.195, 0.125);
-  const rightEye = leftEye.clone();
-  rightEye.position.x = 0.046;
-  head.add(leftEye, rightEye);
+  // Eyes (sclera + colored iris)
+  const scleraMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2 });
+  const irisMat = new THREE.MeshStandardMaterial({
+    color: appearance.eyeColor || '#2c1e16',
+    roughness: 0.15,
+  });
+  [-0.047, 0.047].forEach((ex) => {
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 8), scleraMat);
+    sclera.position.set(ex, 0.195, 0.123);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), irisMat);
+    iris.position.set(ex, 0.195, 0.134);
+    head.add(sclera, iris);
+  });
 
-  // Hair styles
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.156, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
-    hairMat,
-  );
-  hairCap.position.set(0, 0.2, -0.01);
-  hairCap.castShadow = true;
-  head.add(hairCap);
+  // Eyebrows
+  [-0.047, 0.047].forEach((ex) => {
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.01, 0.015), hairMat);
+    brow.position.set(ex, 0.226, 0.128);
+    head.add(brow);
+  });
 
-  if (sim.appearance.hairStyle === 'bun') {
-    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), hairMat);
-    bun.position.set(0, 0.26, -0.14);
-    head.add(bun);
-  } else if (sim.appearance.hairStyle === 'wavy' || sim.appearance.hairStyle === 'bob') {
-    const backHair = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.15, sim.appearance.hairStyle === 'wavy' ? 0.24 : 0.16, 12),
+  // Facial hair
+  const facialHair = appearance.facialHair || 'none';
+  if (facialHair === 'beard' || facialHair === 'stubble') {
+    const beard = new THREE.Mesh(
+      new THREE.SphereGeometry(0.142, 14, 10, 0, Math.PI * 2, Math.PI * 0.52, Math.PI * 0.42),
       hairMat,
     );
-    backHair.position.set(0, 0.11, -0.045);
-    head.add(backHair);
+    beard.position.set(0, facialHair === 'beard' ? 0.155 : 0.165, 0.018);
+    beard.scale.set(0.94, facialHair === 'beard' ? 1.06 : 0.85, 0.95);
+    head.add(beard);
+  }
+  if (facialHair === 'mustache' || facialHair === 'beard') {
+    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.022, 0.028), hairMat);
+    stache.position.set(0, 0.132, 0.132);
+    head.add(stache);
   }
 
-  // Sims-style translucent Plumbob diamond above head
+  // Hair styles
+  const hairStyle = appearance.hairStyle || 'short';
+  if (hairStyle !== 'buzz') {
+    const hairCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.158, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      hairMat,
+    );
+    hairCap.position.set(0, 0.2, -0.01);
+    hairCap.castShadow = true;
+    head.add(hairCap);
+  } else {
+    const buzz = new THREE.Mesh(
+      new THREE.SphereGeometry(0.151, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      hairMat,
+    );
+    buzz.position.set(0, 0.195, -0.005);
+    head.add(buzz);
+  }
+
+  if (hairStyle === 'bun') {
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), hairMat);
+    bun.position.set(0, 0.27, -0.14);
+    head.add(bun);
+  } else if (hairStyle === 'ponytail') {
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.28, 10), hairMat);
+    tail.position.set(0, 0.14, -0.17);
+    tail.rotation.x = 0.28;
+    head.add(tail);
+  } else if (hairStyle === 'wavy' || hairStyle === 'bob') {
+    const backHair = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.142, 0.154, hairStyle === 'wavy' ? 0.26 : 0.16, 14),
+      hairMat,
+    );
+    backHair.position.set(0, hairStyle === 'wavy' ? 0.09 : 0.12, -0.045);
+    head.add(backHair);
+  } else if (hairStyle === 'curly') {
+    const curls: Array<[number, number, number, number]> = [
+      [0, 0.31, -0.01, 0.095],
+      [-0.1, 0.27, 0.02, 0.085],
+      [0.1, 0.27, 0.02, 0.085],
+      [-0.11, 0.22, -0.07, 0.08],
+      [0.11, 0.22, -0.07, 0.08],
+      [0, 0.26, -0.11, 0.09],
+    ];
+    for (const [cx, cy, cz, r] of curls) {
+      const c = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), hairMat);
+      c.position.set(cx, cy, cz);
+      head.add(c);
+    }
+  }
+
+  // Glasses / Sunglasses
+  const glasses = appearance.glasses || 'none';
+  if (glasses !== 'none') {
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: '#111827',
+      roughness: 0.3,
+      metalness: 0.7,
+    });
+    const lensMat =
+      glasses === 'sunglasses'
+        ? new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.1, metalness: 0.85 })
+        : new THREE.MeshStandardMaterial({
+            color: '#bae6fd',
+            transparent: true,
+            opacity: 0.35,
+            roughness: 0.1,
+          });
+    [-0.048, 0.048].forEach((gx) => {
+      const frame = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.0055, 6, 14), frameMat);
+      frame.position.set(gx, 0.195, 0.145);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.028, 12), lensMat);
+      lens.position.set(gx, 0.195, 0.144);
+      head.add(frame, lens);
+    });
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.007, 0.008), frameMat);
+    bridge.position.set(0, 0.198, 0.145);
+    head.add(bridge);
+  }
+
+  // Hats — including the iconic Basque Txapela!!
+  const hat = appearance.hat || 'none';
+  const hatMat = new THREE.MeshStandardMaterial({
+    color: appearance.hatColor || '#111827',
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  if (hat === 'txapela') {
+    // Classic flat tilted Basque beret (Txapela) with top txortena stem!
+    const beret = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.165, 0.068, 22), hatMat);
+    beret.position.set(0.018, 0.325, -0.01);
+    beret.rotation.z = -0.14;
+    beret.rotation.x = -0.08;
+    beret.castShadow = true;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.012, 0.042, 6), hatMat);
+    stem.position.set(0.025, 0.37, -0.012);
+    head.add(beret, stem);
+  } else if (hat === 'cap') {
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.162, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      hatMat,
+    );
+    dome.position.set(0, 0.215, 0);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.14), hatMat);
+    visor.position.set(0, 0.255, 0.145);
+    visor.rotation.x = 0.12;
+    head.add(dome, visor);
+  }
+
+  // Translucent Baski Plumbob crystal above head
   const plumbobGeo = new THREE.OctahedronGeometry(0.18, 0);
   plumbobGeo.scale(0.75, 1.45, 0.75);
   const plumbobMat = new THREE.MeshStandardMaterial({
@@ -180,11 +345,10 @@ export function createSimRig(sim: Sim): SimVisualRig {
     opacity: 0.92,
   });
   const plumbob = new THREE.Mesh(plumbobGeo, plumbobMat);
-  plumbob.position.y = 2.35;
+  plumbob.position.y = 2.4;
   plumbob.visible = false;
   root.add(plumbob);
 
-  // Subtle selection ground ring
   const ringGeo = new THREE.RingGeometry(0.45, 0.6, 28);
   ringGeo.rotateX(-Math.PI / 2);
   const ringMat = new THREE.MeshBasicMaterial({
@@ -198,10 +362,9 @@ export function createSimRig(sim: Sim): SimVisualRig {
   selectionRing.visible = false;
   root.add(selectionRing);
 
-  // Make all meshes clickable via raycaster
-  root.traverse((obj) => {
+  root.traverse((obj: THREE.Object3D) => {
     obj.userData.entityType = 'sim';
-    obj.userData.simId = sim.id;
+    obj.userData.simId = simId;
   });
 
   return {
@@ -214,8 +377,13 @@ export function createSimRig(sim: Sim): SimVisualRig {
     head,
     plumbob,
     selectionRing,
-    simId: sim.id,
+    simId,
+    appearanceHash: hashAppearance(appearance),
   };
+}
+
+export function createSimRig(sim: Sim): SimVisualRig {
+  return createBaskiModel(sim.appearance, sim.id);
 }
 
 export function animateSimRig(
@@ -237,7 +405,6 @@ export function animateSimRig(
       rig.root.position.x += (sim.x - rig.root.position.x) * smoothLerpAlpha;
       rig.root.position.z += (sim.z - rig.root.position.z) * smoothLerpAlpha;
     }
-    // Smooth shortest-angle yaw interpolation
     let deltaAngle = sim.facing - rig.root.rotation.y;
     while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
     while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
@@ -247,7 +414,6 @@ export function animateSimRig(
     rig.root.rotation.y = sim.facing;
   }
 
-  // Reset base pose
   rig.bodyPivot.position.set(0, 0, 0);
   rig.bodyPivot.rotation.set(0, 0, 0);
 
@@ -260,7 +426,6 @@ export function animateSimRig(
     rig.rightArm.rotation.x = swing * 0.72;
     rig.bodyPivot.position.y = Math.abs(Math.sin(phase)) * 0.05;
   } else if (sim.activity === 'sleeping') {
-    // Lying down on bed inside interior!
     rig.bodyPivot.position.set(0, 0.68, -0.4);
     rig.bodyPivot.rotation.x = -Math.PI / 2;
     rig.leftLeg.rotation.x = 0;
@@ -268,7 +433,6 @@ export function animateSimRig(
     rig.leftArm.rotation.x = 0.1;
     rig.rightArm.rotation.x = -0.1;
   } else if (sim.activity === 'relaxing' || sim.activity === 'eating') {
-    // Sitting pose
     rig.bodyPivot.position.y = -0.22;
     rig.leftLeg.rotation.x = -1.15;
     rig.rightLeg.rotation.x = -1.15;
@@ -281,7 +445,6 @@ export function animateSimRig(
     rig.rightArm.rotation.x = -0.3 + Math.cos(elapsed * 3.4) * 0.25;
     rig.head.rotation.y = Math.sin(elapsed * 1.8) * 0.22;
   } else {
-    // Idle gentle breathing
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;
     rig.leftArm.rotation.x = Math.sin(elapsed * 1.4) * 0.04;
@@ -289,12 +452,11 @@ export function animateSimRig(
     rig.head.rotation.y = Math.sin(elapsed * 0.9) * 0.14;
   }
 
-  // Plumbob indicator for selected Sim (or subtle for playable)
   rig.plumbob.visible = isSelected;
   rig.selectionRing.visible = isSelected;
   if (isSelected) {
     rig.plumbob.rotation.y = elapsed * 1.8;
-    rig.plumbob.position.y = 2.3 + Math.sin(elapsed * 3.2) * 0.1;
+    rig.plumbob.position.y = 2.4 + Math.sin(elapsed * 3.2) * 0.1;
     const mat = rig.plumbob.material as THREE.MeshStandardMaterial;
     const hex = sim.mood >= 65 ? '#10b981' : sim.mood >= 40 ? '#f59e0b' : '#ef4444';
     mat.color.set(hex);

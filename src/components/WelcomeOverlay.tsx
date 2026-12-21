@@ -1,5 +1,5 @@
 import React from 'react';
-import { Building2, Compass, Globe, Home, MousePointerClick, Play, Sofa } from 'lucide-react';
+import { Building2, Compass, Globe, Home, MousePointerClick, Play, Sofa, Sparkles, User } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 
 export const WelcomeOverlay: React.FC = () => {
@@ -7,6 +7,9 @@ export const WelcomeOverlay: React.FC = () => {
   const dismiss = useGameStore((s) => s.dismissWelcome);
   const setMode = useGameStore((s) => s.setMode);
   const setShowServerModal = useGameStore((s) => s.setShowServerModal);
+  const setShowAuthModal = useGameStore((s) => s.setShowAuthModal);
+  const openBaskiCreator = useGameStore((s) => s.openBaskiCreator);
+  const authUser = useGameStore((s) => s.authUser);
   const mpServerList = useGameStore((s) => s.mpServerList);
 
   if (!show) return null;
@@ -14,26 +17,39 @@ export const WelcomeOverlay: React.FC = () => {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4">
       <div className="glass-panel rounded-3xl max-w-2xl w-full p-6 border border-slate-600/50 shadow-2xl">
-        <div className="flex items-center gap-3 mb-3">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-400 via-sky-500 to-indigo-600 flex items-center justify-center font-display font-extrabold text-lg text-white shadow-lg shadow-sky-500/30">
-            BS
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-400 via-sky-500 to-indigo-600 flex items-center justify-center font-display font-extrabold text-lg text-white shadow-lg shadow-sky-500/30">
+              BS
+            </div>
+            <div>
+              <h1 className="font-display font-extrabold text-2xl text-white">
+                BilboSimLife <span className="text-sky-400">3D</span>
+              </h1>
+              <p className="text-xs text-slate-300">
+                Crea tu Baski 3D · Vida diaria · Poblado, tiendas e industria multijugador
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="font-display font-extrabold text-2xl text-white">
-              BilboSimLife <span className="text-sky-400">3D</span>
-            </h1>
-            <p className="text-xs text-slate-300">
-              Simulador de vida estilo Sims + Poblado europeo, tiendas e industria en 3D realista
-            </p>
-          </div>
+
+          <button
+            onClick={() => {
+              dismiss();
+              setShowAuthModal(true);
+            }}
+            className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer transition"
+          >
+            <User className="w-3.5 h-3.5 text-sky-400" />
+            {authUser ? authUser.displayName : 'Cuenta / Gmail'}
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 my-4">
           <div className="bg-slate-900/75 rounded-2xl p-3 border border-slate-800">
             <Home className="w-4 h-4 text-emerald-400 mb-1.5" />
-            <div className="font-display font-bold text-xs text-white">Modo Vida (Sims)</div>
+            <div className="font-display font-bold text-xs text-white">Vida de Baskis</div>
             <p className="text-[11px] text-slate-400 mt-1">
-              Controla a Ane, Iker, Lucía y Mikel. Haz clic en el suelo para caminar o en edificios para comprar, trabajar y descansar.
+              Diseña tu propio Baski en 3D con peinado, ropa, gafas y Txapela vasca. Haz clic en el suelo o edificios para jugar.
             </p>
           </div>
           <div className="bg-slate-900/75 rounded-2xl p-3 border border-slate-800">
@@ -47,7 +63,7 @@ export const WelcomeOverlay: React.FC = () => {
             <Building2 className="w-4 h-4 text-sky-400 mb-1.5" />
             <div className="font-display font-bold text-xs text-white">Poblado e Industria</div>
             <p className="text-[11px] text-slate-400 mt-1">
-              Construye casas, comercios y fábricas al otro lado de La Ría. Los camiones abastecen tiendas en tiempo real.
+              Construye casas, comercios y fábricas junto a La Ría en servidores persistentes multijugador 24/7.
             </p>
           </div>
         </div>
@@ -63,36 +79,40 @@ export const WelcomeOverlay: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             onClick={() => {
               dismiss();
-              setShowServerModal(true);
+              openBaskiCreator({ mode: 'account' });
             }}
-            className="px-4 py-2.5 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-100 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition"
+            className="px-4 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition"
           >
-            <Globe className="w-3.5 h-3.5 text-emerald-400" />
-            Multijugador · Servidores Persistentes ({mpServerList.length})
+            <Sparkles className="w-3.5 h-3.5" />
+            Creador de Baskis 3D
           </button>
-          <button
-            onClick={() => {
-              setMode('town');
-              dismiss();
-            }}
-            className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer transition"
-          >
-            Solitario · Alcalde
-          </button>
-          <button
-            onClick={() => {
-              setMode('life');
-              dismiss();
-            }}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-emerald-500/25 cursor-pointer transition"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            Solitario · Modo Vida
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => {
+                dismiss();
+                setShowServerModal(true);
+              }}
+              className="px-4 py-2.5 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/50 text-indigo-100 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <Globe className="w-3.5 h-3.5 text-emerald-400" />
+              Servidores ({mpServerList.length})
+            </button>
+            <button
+              onClick={() => {
+                setMode('life');
+                dismiss();
+              }}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-emerald-500/25 cursor-pointer transition"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              Jugar Ahora
+            </button>
+          </div>
         </div>
       </div>
     </div>
