@@ -80,7 +80,11 @@ export const InspectorPanel: React.FC = () => {
     (d) => d.fromBuildingId === building.id || d.toBuildingId === building.id,
   );
   const upgradeCost = Math.round(def.cost * (0.65 * building.level));
-  const maxStaff = def.workerSlots + (building.level - 1);
+  const maxStaff = def.workerSlots > 0 ? def.workerSlots + (building.level - 1) : 0;
+  const totalStaff = workers.length + building.hiredNpcWorkers;
+  const worksHere = Boolean(activeSim && activeSim.workBuildingId === building.id);
+  const baskiSlotsFull = maxStaff > 0 && workers.length >= maxStaff && !worksHere;
+  const npcSlotsFull = maxStaff > 0 && totalStaff >= maxStaff;
   const houseSize = getHouseInteriorSize(building);
   const nextExpansion = getHouseNextExpansion(building);
   const maxResidents = def.residentCapacity + (building.level - 1) + houseSize.extraResidents;
@@ -198,10 +202,20 @@ export const InspectorPanel: React.FC = () => {
                 </button>
                 <button
                   onClick={() => assignSimJob(activeSim.id, building.id)}
-                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-sky-200 cursor-pointer"
+                  disabled={worksHere || baskiSlotsFull || activeSim.age < 18}
+                  title={
+                    worksHere
+                      ? 'Tu Baski ya trabaja aquí'
+                      : baskiSlotsFull
+                        ? `Plantilla llena (${workers.length}/${maxStaff} Baskis). Mejora el local para ampliar puestos.`
+                        : npcSlotsFull
+                          ? 'Sustituirá a 1 operario externo para entrar en plantilla'
+                          : 'Asignar empleo aquí'
+                  }
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 disabled:cursor-not-allowed text-[11px] font-semibold text-sky-200 cursor-pointer"
                 >
                   <Briefcase className="w-3 h-3" />
-                  Asignar Empleo
+                  {worksHere ? 'Tu empleo' : baskiSlotsFull ? 'Plantilla llena' : 'Asignar Empleo'}
                 </button>
                 {def.hasInterior && (
                   <button
@@ -226,9 +240,19 @@ export const InspectorPanel: React.FC = () => {
                 </button>
                 <button
                   onClick={() => assignSimJob(activeSim.id, building.id)}
-                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 text-[11px] font-semibold text-indigo-200 cursor-pointer"
+                  disabled={worksHere || baskiSlotsFull || activeSim.age < 18}
+                  title={
+                    worksHere
+                      ? 'Tu Baski ya trabaja aquí'
+                      : baskiSlotsFull
+                        ? `Plantilla llena (${workers.length}/${maxStaff} Baskis). Mejora la nave para ampliar puestos.`
+                        : npcSlotsFull
+                          ? 'Sustituirá a 1 operario externo para entrar en plantilla'
+                          : 'Asignar empleo industrial aquí'
+                  }
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 disabled:opacity-45 disabled:cursor-not-allowed text-[11px] font-semibold text-indigo-200 cursor-pointer"
                 >
-                  Contratar Baski
+                  {worksHere ? 'Tu empleo' : baskiSlotsFull ? 'Plantilla llena' : 'Contratar Baski'}
                 </button>
                 {def.hasInterior && (
                   <button
@@ -260,9 +284,17 @@ export const InspectorPanel: React.FC = () => {
                 </button>
                 <button
                   onClick={() => assignSimJob(activeSim.id, building.id)}
-                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 text-[11px] font-semibold text-indigo-200 cursor-pointer"
+                  disabled={worksHere || baskiSlotsFull || activeSim.age < 18}
+                  title={
+                    worksHere
+                      ? 'Tu Baski ya da clase aquí'
+                      : baskiSlotsFull
+                        ? `Plantilla docente completa (${workers.length}/${maxStaff}).`
+                        : 'Asignar puesto de docente'
+                  }
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 disabled:opacity-45 disabled:cursor-not-allowed text-[11px] font-semibold text-indigo-200 cursor-pointer"
                 >
-                  Ser Profesor/a
+                  {worksHere ? 'Ya enseñas' : baskiSlotsFull ? 'Plazas llenas' : 'Ser Profesor/a'}
                 </button>
               </>
             )}
@@ -577,7 +609,8 @@ export const InspectorPanel: React.FC = () => {
             <div className="flex items-center gap-1">
               <button
                 onClick={() => adjustNpcWorkers(building.id, -1)}
-                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                disabled={building.hiredNpcWorkers <= 0}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed text-slate-300 cursor-pointer"
                 title="Reducir operarios externos"
               >
                 <Minus className="w-3 h-3" />
@@ -585,8 +618,13 @@ export const InspectorPanel: React.FC = () => {
               <span className="px-1.5 font-mono text-xs text-white">{building.hiredNpcWorkers}</span>
               <button
                 onClick={() => adjustNpcWorkers(building.id, 1)}
-                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                title="Contratar operario local (€38/día)"
+                disabled={npcSlotsFull}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed text-slate-300 cursor-pointer"
+                title={
+                  npcSlotsFull
+                    ? `Plantilla al máximo (${totalStaff}/${maxStaff}). Mejora el edificio para abrir más puestos.`
+                    : 'Contratar operario local (€38/día)'
+                }
               >
                 <Plus className="w-3 h-3" />
               </button>

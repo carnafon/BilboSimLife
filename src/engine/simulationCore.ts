@@ -1140,6 +1140,101 @@ export class AuthoritativeWorldSim {
       this.state.schoolBus.x = curb.x;
       this.state.schoolBus.z = curb.z;
     }
+
+    // Repair any legacy/saved overstaffed buildings so workers + hiredNpcWorkers NEVER exceed maxStaff!
+    this.enforceStaffingCaps();
+  }
+
+  /** Total maximum job slots for a building (base workerSlots + 1 extra slot per level above 1) */
+  private getMaxStaff(b: Building): number {
+    const def = BUILDING_CATALOG[b.typeId];
+    return def.workerSlots > 0 ? def.workerSlots + (b.level - 1) : 0;
+  }
+
+  /**
+   * Reserves 1 job slot for a Baski at building `b` while keeping (assignedBaskis + hiredNpcWorkers <= maxStaff).
+   * If the building is full only because of external NPC workers, automatically releases 1 NPC worker for the Baski.
+   * Returns false if all slots are already occupied by other Baskis.
+   */
+  private allocateWorkplaceSlot(b: Building, simId?: string): boolean {
+    const maxStaff = this.getMaxStaff(b);
+    if (maxStaff <= 0) return false;
+    const assignedOtherBaskis = this.state.sims.filter(
+      (s) => s.workBuildingId === b.id && s.id !== simId,
+    ).length;
+    if (assignedOtherBaskis >= maxStaff) return false;
+    const maxRemainingNpc = Math.max(0, maxStaff - (assignedOtherBaskis + 1));
+    if (b.hiredNpcWorkers > maxRemainingNpc) {
+      b.hiredNpcWorkers = maxRemainingNpc;
+    }
+    return true;
+  }
+
+  /** Finds an open workplace with available capacity and claims a slot cleanly (preferring vacant slots first) */
+  private findAndClaimWorkplace(simId?: string): Building | undefined {
+    // 1) Prefer workplaces that have genuinely empty slots (assigned + NPC < maxStaff)
+    const freeSlot = this.state.buildings.find((b) => {
+      if (!b.isOpen) return false;
+      const maxStaff = this.getMaxStaff(b);
+      if (maxStaff <= 0) return false;
+      const assigned = this.state.sims.filter((s) => s.workBuildingId === b.id && s.id !== simId).length;
+      return assigned + b.hiredNpcWorkers < maxStaff;
+    });
+    if (freeSlot && this.allocateWorkplaceSlot(freeSlot, simId)) return freeSlot;
+
+    // 2) Fallback: replace an external NPC worker in any open workplace that still has room for a Baski
+    const npcSlot = this.state.buildings.find((b) => {
+      if (!b.isOpen) return false;
+      const maxStaff = this.getMaxStaff(b);
+      if (maxStaff <= 0) return false;
+      const assigned = this.state.sims.filter((s) => s.workBuildingId === b.id && s.id !== simId).length;
+      return assigned < maxStaff;
+    });
+    if (npcSlot && this.allocateWorkplaceSlot(npcSlot, simId)) return npcSlot;
+
+    return undefined;
+  }
+
+  /** Guarantees invariant: for every building, assigned Baskis + hiredNpcWorkers <= maxStaff */
+  private enforceStaffingCaps() {
+    const overflowSims: Sim[] = [];
+    for (const b of this.state.buildings) {
+      const maxStaff = this.getMaxStaff(b);
+      const workers = this.state.sims.filter((s) => s.workBuildingId === b.id);
+      if (maxStaff <= 0) {
+        b.hiredNpcWorkers = 0;
+        for (const w of workers) {
+          w.workBuildingId = null;
+        }
+        continue;
+      }
+      if (workers.length > maxStaff) {
+        // Keep player-owned Baskis & higher-rank workers first; relocate excess autonomous Baskis cleanly
+        const sorted = [...workers].sort((a, c) => {
+          const pa = a.ownerPlayerId ? 1 : 0;
+          const pc = c.ownerPlayerId ? 1 : 0;
+          if (pa !== pc) return pc - pa;
+          return (c.careerRank ?? 0) - (a.careerRank ?? 0);
+        });
+        const excess = sorted.slice(maxStaff);
+        for (const ex of excess) {
+          ex.workBuildingId = null;
+          overflowSims.push(ex);
+        }
+      }
+      const finalAssigned = this.state.sims.filter((s) => s.workBuildingId === b.id).length;
+      b.hiredNpcWorkers = clamp(b.hiredNpcWorkers, 0, Math.max(0, maxStaff - finalAssigned));
+    }
+
+    // Reassign relocated excess adult Baskis to other open workplaces that have room
+    for (const sim of overflowSims) {
+      if (sim.age < 18) continue;
+      const nextWork = this.findAndClaimWorkplace(sim.id);
+      if (nextWork) {
+        sim.workBuildingId = nextWork.id;
+        sim.roleTitle = `Empleado/a · ${nextWork.name}`;
+      }
+    }
   }
 
   /** Strict ownership check: human players can ONLY control their own Baski */
@@ -1498,7 +1593,11 @@ export class AuthoritativeWorldSim {
         return count < cap;
       }) ?? this.state.buildings.find((b) => BUILDING_CATALOG[b.typeId].hasInterior);
 
-    const work = this.state.buildings.find((b) => BUILDING_CATALOG[b.typeId].workerSlots > 0);
+    const styles: Sim['appearance']['hairStyle'][] = ['short', 'bob', 'bun', 'wavy'];
+    const initAge = clamp(customBaski?.age ?? 26, 4, 82);
+    const initStage = getLifeStage(initAge);
+    const isMinor = initAge < 18;
+    const work = isMinor ? undefined : this.findAndClaimWorkplace();
     const spawnPt = home
       ? getBuildingEntranceWorld(
           home.gx,
@@ -1508,11 +1607,6 @@ export class AuthoritativeWorldSim {
           home.rotation,
         )
       : { x: 0, z: -4 };
-
-    const styles: Sim['appearance']['hairStyle'][] = ['short', 'bob', 'bun', 'wavy'];
-    const initAge = clamp(customBaski?.age ?? 26, 4, 82);
-    const initStage = getLifeStage(initAge);
-    const isMinor = initAge < 18;
     const appearance = customBaski?.appearance
       ? { ...customBaski.appearance }
       : {
@@ -2022,7 +2116,7 @@ export class AuthoritativeWorldSim {
             existing.workBuildingId = null;
             existing.salaryPerShift = 0;
           } else if (!existing.workBuildingId) {
-            const openWork = this.state.buildings.find((b) => BUILDING_CATALOG[b.typeId].workerSlots > 0 && b.isOpen);
+            const openWork = this.findAndClaimWorkplace(existing.id);
             if (openWork) {
               existing.workBuildingId = openWork.id;
               existing.salaryPerShift = 155;
@@ -2067,16 +2161,12 @@ export class AuthoritativeWorldSim {
         const cur = this.state.sims.filter((s) => s.homeBuildingId === home.id).length;
         if (cur >= cap) return { ok: false, error: 'Vivienda completa. Amplía o mejora la casa.' };
         const ent = getBuildingEntranceWorld(home.gx, home.gz, def.widthCells, def.depthCells, home.rotation);
-        const openWork = this.state.buildings.find((b) => {
-          const bd = BUILDING_CATALOG[b.typeId];
-          if (bd.workerSlots <= 0) return false;
-          return this.state.sims.filter((s) => s.workBuildingId === b.id).length < bd.workerSlots + (b.level - 1);
-        });
         const styles: Sim['appearance']['hairStyle'][] = ['short', 'bob', 'bun', 'wavy'];
         const first = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
         const last = LAST_NAMES[Math.floor(Math.random() * LAST_NAMES.length)];
         const initAge = clamp(action.customBaski?.age ?? 22 + Math.floor(Math.random() * 18), 4, 82);
         const isMinor = initAge < 18;
+        const openWork = isMinor ? undefined : this.findAndClaimWorkplace();
         const appearance = action.customBaski?.appearance
           ? { ...action.customBaski.appearance }
           : {
@@ -2671,7 +2761,20 @@ export class AuthoritativeWorldSim {
         if (!this.canActorControlSim(sim, actor)) {
           return { ok: false, error: 'Solo puedes cambiar el empleo de tu propio Baski.' };
         }
+        if (sim.age < 18) {
+          return { ok: false, error: 'Los menores de 18 años asisten a la escuela y aún no pueden trabajar.' };
+        }
         const def = BUILDING_CATALOG[b.typeId];
+        const maxStaff = this.getMaxStaff(b);
+        if (maxStaff <= 0) {
+          return { ok: false, error: `${b.name} no dispone de puestos de trabajo.` };
+        }
+        if (!this.allocateWorkplaceSlot(b, sim.id)) {
+          return {
+            ok: false,
+            error: `Plantilla completa en ${b.name} (${maxStaff}/${maxStaff} puestos ocupados por Baskis). Mejora el edificio para abrir más plazas.`,
+          };
+        }
         sim.workBuildingId = b.id;
         const jobSkill = getJobSkillForBuilding(b.typeId);
         const skillLvl = Math.floor(getSimSkillValue(sim.skills, jobSkill));
@@ -3435,11 +3538,7 @@ export class AuthoritativeWorldSim {
               sim.mountY = undefined;
             }
             if (!sim.workBuildingId) {
-              const openWork = st.buildings.find((b) => {
-                const bd = BUILDING_CATALOG[b.typeId];
-                if (bd.workerSlots <= 0 || !b.isOpen) return false;
-                return st.sims.filter((s) => s.workBuildingId === b.id).length < bd.workerSlots + (b.level - 1);
-              });
+              const openWork = this.findAndClaimWorkplace(sim.id);
               if (openWork) {
                 sim.workBuildingId = openWork.id;
                 sim.salaryPerShift = BUILDING_CATALOG[openWork.typeId].category === 'industry' ? 155 : 135;
