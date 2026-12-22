@@ -16,7 +16,7 @@ export interface BuildingMeshHandle {
   interiorLight: THREE.PointLight | null;
   alwaysShowInterior: boolean;
   selectionOutline: THREE.Mesh;
-  animatedParts: Array<{ obj: THREE.Object3D; kind: 'smoke' | 'fountain' | 'beacon' | 'flame'; phase: number }>;
+  animatedParts: Array<{ obj: THREE.Object3D; kind: 'smoke' | 'fountain' | 'beacon' | 'flame' | 'rotor'; phase: number }>;
 }
 
 const IRON_MAT = new THREE.MeshStandardMaterial({
@@ -964,6 +964,127 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
       const terraceGlass = new THREE.Mesh(new THREE.BoxGeometry(houseW - 0.3, 0.9, 0.08), tex.mats.shopGlass);
       terraceGlass.position.set(0, 0.22 + totalH + 0.72, houseD / 2 - 0.1);
       exteriorShell.add(terraceGlass);
+    } else if (building.typeId === 'basque_caserio') {
+      // Iconic Basque Baserri: limestone lower story + white plaster upper with dark red timber framing!
+      const groundH = 2.95;
+      const upperH = (1 + extraFloors) * 2.75;
+      const totalH = groundH + upperH;
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(houseW, groundH, houseD), tex.mats.limestone);
+      lower.position.y = 0.22 + groundH / 2;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(houseW, upperH, houseD), tex.mats.plasterCream);
+      upper.position.y = 0.22 + groundH + upperH / 2;
+      addShadow(lower);
+      addShadow(upper);
+      exteriorShell.add(lower, upper);
+
+      // Authentic red-mahogany Basque timber beam framing (entramado de madera)
+      const timberMat = new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.78 });
+      const midBeam = new THREE.Mesh(new THREE.BoxGeometry(houseW + 0.2, 0.24, houseD + 0.2), timberMat);
+      midBeam.position.y = 0.22 + groundH;
+      exteriorShell.add(midBeam);
+      for (let i = -2; i <= 2; i++) {
+        const vx = (i / 2) * (houseW * 0.44);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, upperH, houseD + 0.16), timberMat);
+        post.position.set(vx, 0.22 + groundH + upperH / 2, 0);
+        exteriorShell.add(post);
+      }
+      // Grand arched timber entrance door
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.35, 0.22), timberMat);
+      door.position.set(0, 1.4, houseD / 2 + 0.05);
+      exteriorShell.add(door);
+
+      addFacadeWindows(exteriorShell, tex, {
+        width: houseW,
+        depth: houseD,
+        floors: 1 + extraFloors,
+        startY: 0.22 + groundH,
+        floorHeight: 2.75,
+        colsFront: Math.max(3, frontWinCols),
+        colsSide: sideWinCols,
+        withBalconies: true,
+      });
+      addPitchedRoof(exteriorShell, tex.mats.roofTerracotta, houseW + 0.35, houseD + 0.35, 0.22 + totalH, 2.55);
+    } else if (building.typeId === 'studio_loft') {
+      // Trendy Bilbao Industrial Loft: red brick + dark steel mullions + rooftop glass skylight!
+      const stories = 2 + extraFloors;
+      const storyH = 2.9;
+      const totalH = stories * storyH;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(houseW, totalH, houseD), tex.mats.brick);
+      body.position.y = 0.22 + totalH / 2;
+      addShadow(body);
+      exteriorShell.add(body);
+
+      const steelBand = new THREE.Mesh(new THREE.BoxGeometry(houseW + 0.22, 0.3, houseD + 0.22), IRON_MAT);
+      steelBand.position.y = 0.22 + storyH;
+      const roofRim = new THREE.Mesh(new THREE.BoxGeometry(houseW + 0.28, 0.36, houseD + 0.28), IRON_MAT);
+      roofRim.position.y = 0.22 + totalH + 0.18;
+      // Rooftop glowing loft skylight
+      const skylight = new THREE.Mesh(new THREE.BoxGeometry(houseW * 0.54, 0.55, houseD * 0.48), tex.mats.shopGlass);
+      skylight.position.set(0, 0.22 + totalH + 0.55, 0);
+      const loftGlass = new THREE.Mesh(new THREE.BoxGeometry(houseW - 1.3, 2.3, 0.14), tex.mats.windowGlass);
+      loftGlass.position.set(0, 1.5, houseD / 2 + 0.05);
+      exteriorShell.add(steelBand, roofRim, addShadow(skylight), loftGlass);
+
+      addFacadeWindows(exteriorShell, tex, {
+        width: houseW,
+        depth: houseD,
+        floors: stories - 1,
+        startY: 0.22 + storyH,
+        floorHeight: storyH,
+        colsFront: frontWinCols,
+        colsSide: sideWinCols,
+        withBalconies: false,
+      });
+    } else if (building.typeId === 'luxury_chalet') {
+      // Grand Neguri Estate Mansion: limestone facade + portico pillars + mansard slate roof + garden pool!
+      const stories = 2 + extraFloors;
+      const storyH = 3.1;
+      const totalH = stories * storyH;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(houseW, totalH, houseD), tex.mats.limestone);
+      body.position.y = 0.22 + totalH / 2;
+      addShadow(body);
+      exteriorShell.add(body);
+
+      // Classical entrance portico columns + pediment
+      [-1.45, 1.45].forEach((cx) => {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 3.0, 12), WHITE_TRIM_MAT);
+        col.position.set(cx, 1.72, houseD / 2 + 0.42);
+        exteriorShell!.add(addShadow(col));
+      });
+      const porticoTop = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.32, 1.05), WHITE_TRIM_MAT);
+      porticoTop.position.set(0, 3.25, houseD / 2 + 0.42);
+      const grandDoor = new THREE.Mesh(new THREE.BoxGeometry(1.65, 2.45, 0.18), tex.mats.woodWarm);
+      grandDoor.position.set(0, 1.45, houseD / 2 + 0.05);
+      exteriorShell.add(addShadow(porticoTop), grandDoor);
+
+      addFacadeWindows(exteriorShell, tex, {
+        width: houseW,
+        depth: houseD,
+        floors: stories,
+        startY: 0.22,
+        floorHeight: storyH,
+        colsFront: Math.max(3, frontWinCols),
+        colsSide: Math.max(3, sideWinCols),
+        withBalconies: true,
+      });
+      addPitchedRoof(exteriorShell, tex.mats.roofSlate, houseW + 0.25, houseD + 0.25, 0.22 + totalH, 2.75);
+
+      // Private sparkling turquoise pool in the side garden when room permits!
+      if (gardenMarginX >= 1.5) {
+        const poolRim = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.16, 3.4), WHITE_TRIM_MAT);
+        poolRim.position.set(worldW / 2 - 1.15, 0.16, -0.4);
+        const poolWater = new THREE.Mesh(
+          new THREE.BoxGeometry(1.1, 0.18, 3.15),
+          new THREE.MeshStandardMaterial({
+            color: '#06b6d4',
+            emissive: '#0891b2',
+            emissiveIntensity: 0.28,
+            roughness: 0.1,
+          }),
+        );
+        poolWater.position.set(worldW / 2 - 1.15, 0.18, -0.4);
+        gardenGroup.add(poolRim, poolWater);
+      }
     }
 
     // Visual exterior architectural porch/canopy (bounded strictly inside front garden margin!)
@@ -997,13 +1118,15 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
     const totalH = groundH + upperH;
 
     const wallMat =
-      building.typeId === 'bakery_cafe'
+      building.typeId === 'bakery_cafe' || building.typeId === 'fashion_boutique'
         ? tex.mats.plasterCream
-        : building.typeId === 'pintxos_bar'
+        : building.typeId === 'pintxos_bar' || building.typeId === 'bookstore_cafe'
           ? tex.mats.plasterTerracotta
-          : building.typeId === 'supermarket'
+          : building.typeId === 'supermarket' || building.typeId === 'pharmacy_wellness'
             ? tex.mats.limestone
-            : tex.mats.concrete;
+            : building.typeId === 'cinema_arcade'
+              ? tex.mats.darkConcrete
+              : tex.mats.concrete;
 
     // 1) ALWAYS-VISIBLE GROUND FLOOR 3D SHOP INTERIOR (visible through front glass & open cutaway!)
     interiorGroup = new THREE.Group();
@@ -1073,6 +1196,65 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
         stool.position.set(sx, 0.6, bd * 0.08);
         interiorGroup!.add(stool);
       });
+    } else if (building.typeId === 'fashion_boutique') {
+      // Stylish clothing racks + boutique podiums
+      const rackMat = new THREE.MeshStandardMaterial({ color: '#f472b6', roughness: 0.55 });
+      [-1.55, 1.55].forEach((rx) => {
+        const rack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.45, 2.6), rackMat);
+        rack.position.set(rx, 0.98, -0.35);
+        interiorGroup!.add(addShadow(rack));
+      });
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.92, 0.72), WHITE_TRIM_MAT);
+      counter.position.set(0, 0.72, -bd * 0.24);
+      interiorGroup.add(addShadow(counter));
+    } else if (building.typeId === 'bookstore_cafe') {
+      // Warm tall bookcases + reading coffee bar
+      const bookMat = new THREE.MeshStandardMaterial({ color: '#047857', roughness: 0.75 });
+      [-1.8, 0, 1.8].forEach((bx) => {
+        const caseMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.05, 0.45), tex.mats.woodWarm);
+        caseMesh.position.set(bx, 1.28, -bd * 0.34);
+        const books = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.55, 0.5), bookMat);
+        books.position.set(bx, 1.28, -bd * 0.34);
+        interiorGroup!.add(addShadow(caseMesh), books);
+      });
+      const cafeDesk = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.88, 0.7), tex.mats.woodWarm);
+      cafeDesk.position.set(0, 0.7, bd * 0.14);
+      interiorGroup.add(addShadow(cafeDesk));
+    } else if (building.typeId === 'pharmacy_wellness') {
+      // Clean white pharmacy apothecary shelves & wellness counter
+      const pharmaGreen = new THREE.MeshStandardMaterial({
+        color: '#10b981',
+        emissive: '#10b981',
+        emissiveIntensity: 0.45,
+        roughness: 0.4,
+      });
+      const shelves = new THREE.Mesh(new THREE.BoxGeometry(bw - 1.6, 2.0, 0.45), WHITE_TRIM_MAT);
+      shelves.position.set(0, 1.25, -bd * 0.35);
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.95, 0.75), WHITE_TRIM_MAT);
+      desk.position.set(0, 0.74, -bd * 0.08);
+      const greenStrip = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.18, 0.78), pharmaGreen);
+      greenStrip.position.set(0, 1.18, -bd * 0.08);
+      interiorGroup.add(addShadow(shelves), addShadow(desk), greenStrip);
+    } else if (building.typeId === 'cinema_arcade') {
+      // Glowing wide cinema screen + neon arcade cabinets + plush red seats!
+      const screen = new THREE.Mesh(
+        new THREE.BoxGeometry(bw - 2.4, 1.9, 0.14),
+        new THREE.MeshStandardMaterial({ color: '#0f172a', emissive: '#a855f7', emissiveIntensity: 0.85 }),
+      );
+      screen.position.set(0, 1.65, -bd * 0.38);
+      const seatMat = new THREE.MeshStandardMaterial({ color: '#be123c', roughness: 0.82 });
+      for (const sx of [-2.4, -0.8, 0.8, 2.4]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.65), seatMat);
+        seat.position.set(sx, 0.62, 0.45);
+        interiorGroup.add(addShadow(seat));
+      }
+      const arcMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', emissive: '#38bdf8', emissiveIntensity: 0.65 });
+      [-1.0, 0.6].forEach((az) => {
+        const cab = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.55, 0.65), arcMat);
+        cab.position.set(-bw * 0.38, 1.04, az);
+        interiorGroup!.add(addShadow(cab));
+      });
+      interiorGroup.add(screen);
     } else {
       // Tech & Home showroom displays
       [-1.5, 0, 1.5].forEach((dx) => {
@@ -1124,6 +1306,30 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
         sign: '#0f172a',
         roof: tex.mats.roofSlate,
       },
+      fashion_boutique: {
+        sub: 'Moda · Diseño Bilbo',
+        awning: '#be185d',
+        sign: '#831843',
+        roof: tex.mats.roofSlate,
+      },
+      bookstore_cafe: {
+        sub: 'Libros · Café Cultural',
+        awning: '#047857',
+        sign: '#064e3b',
+        roof: tex.mats.roofTerracotta,
+      },
+      pharmacy_wellness: {
+        sub: 'Farmacia 24h · Spa',
+        awning: '#059669',
+        sign: '#065f46',
+        roof: tex.mats.roofSlate,
+      },
+      cinema_arcade: {
+        sub: 'Cine · Salón Arcade',
+        awning: '#6d28d9',
+        sign: '#3b0764',
+        roof: tex.mats.roofSlate,
+      },
     };
     const meta = shopMeta[building.typeId] ?? shopMeta.bakery_cafe;
 
@@ -1135,6 +1341,20 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
       awningHex: meta.awning,
       signHex: meta.sign,
     });
+
+    // Glowing emerald green 3D Pharmacy Cross on facade!
+    if (building.typeId === 'pharmacy_wellness') {
+      const crossMat = new THREE.MeshStandardMaterial({
+        color: '#22c55e',
+        emissive: '#10b981',
+        emissiveIntensity: 1.5,
+      });
+      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.96, 0.14), crossMat);
+      vBar.position.set(bw * 0.34, groundH + 1.45, bd / 2 + 0.14);
+      const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.28, 0.14), crossMat);
+      hBar.position.set(bw * 0.34, groundH + 1.45, bd / 2 + 0.14);
+      exteriorShell.add(vBar, hBar);
+    }
 
     addFacadeWindows(exteriorShell, tex, {
       width: bw,
@@ -1169,7 +1389,10 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
     building.typeId === 'agro_mill' ||
     building.typeId === 'craft_workshop' ||
     building.typeId === 'tech_factory' ||
-    building.typeId === 'logistics_hub'
+    building.typeId === 'logistics_hub' ||
+    building.typeId === 'txakoli_winery' ||
+    building.typeId === 'shipyard_metal' ||
+    building.typeId === 'recycling_ecopark'
   ) {
     alwaysShowInterior = true;
     interiorGroup = new THREE.Group();
@@ -1321,9 +1544,111 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
       );
       cont2.position.set(1.8, 0.82, bd * 0.54);
       root.add(addShadow(cont1), addShadow(cont2));
+    } else if (building.typeId === 'txakoli_winery') {
+      // Basque Txakoli Winery: stone upper hall + pitched terracotta roof + oak barrels & vine trellis!
+      const hallH = 4.4 + (building.level - 1) * 0.8;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(bw, hallH - 2.6, bd), tex.mats.limestone);
+      upper.position.set(0, 0.22 + 2.6 + (hallH - 2.6) / 2, 0);
+      addShadow(upper);
+      exteriorShell.add(upper);
+      addPitchedRoof(exteriorShell, tex.mats.roofTerracotta, bw, bd, 0.22 + hallH, 2.0);
+
+      // Oak barrels visibly lined up inside the cellar!
+      const barrelMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.78 });
+      [-2.2, -0.7, 0.8, 2.3].forEach((bx) => {
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.05, 12), barrelMat);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(bx, 0.72, -bd * 0.15);
+        interiorGroup!.add(addShadow(barrel));
+      });
+      // Green vineyard trellis out front
+      const vine = new THREE.Mesh(
+        new THREE.BoxGeometry(bw * 0.72, 0.55, 0.45),
+        new THREE.MeshStandardMaterial({ color: '#4d7c0f', roughness: 0.85 }),
+      );
+      vine.position.set(0, 0.52, bd / 2 + 0.35);
+      root.add(addShadow(vine));
+    } else if (building.typeId === 'shipyard_metal') {
+      // Heavy Ría Shipyard & Metallurgy with tall iconic yellow gantry crane spanning above!
+      const hallH = 5.2 + (building.level - 1) * 0.9;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(bw, hallH - 2.6, bd), tex.mats.darkSteel);
+      upper.position.set(0, 0.22 + 2.6 + (hallH - 2.6) / 2, 0);
+      addShadow(upper);
+      exteriorShell.add(upper);
+
+      const craneMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.42, metalness: 0.55 });
+      [-bw * 0.46, bw * 0.46].forEach((cx) => {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.42, hallH + 3.4, 0.42), craneMat);
+        leg.position.set(cx, 0.22 + (hallH + 3.4) / 2, bd * 0.35);
+        exteriorShell!.add(addShadow(leg));
+      });
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.98, 0.55, 0.65), craneMat);
+      beam.position.set(0, 0.22 + hallH + 3.2, bd * 0.35);
+      exteriorShell.add(addShadow(beam));
+    } else if (building.typeId === 'recycling_ecopark') {
+      // Eco-Circular Recycling Center: teal corrugated upper + color-coded recycling silos!
+      const hallH = 4.2 + (building.level - 1) * 0.7;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(bw, hallH - 2.6, bd), tex.mats.whiteSteel);
+      upper.position.set(0, 0.22 + 2.6 + (hallH - 2.6) / 2, 0);
+      const ecoBand = new THREE.Mesh(
+        new THREE.BoxGeometry(bw + 0.14, 0.45, bd + 0.14),
+        new THREE.MeshStandardMaterial({ color: '#14b8a6', roughness: 0.45 }),
+      );
+      ecoBand.position.set(0, 0.22 + hallH - 0.35, 0);
+      exteriorShell.add(addShadow(upper), ecoBand);
+
+      const binColors = ['#2563eb', '#eab308', '#16a34a', '#92400e'];
+      binColors.forEach((hex, idx) => {
+        const bin = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.45, 0.48, 1.35, 12),
+          new THREE.MeshStandardMaterial({ color: hex, roughness: 0.55 }),
+        );
+        bin.position.set(-2.4 + idx * 1.6, 0.92, bd / 2 + 0.32);
+        root.add(addShadow(bin));
+      });
     }
 
     root.add(exteriorShell);
+  } else if (building.typeId === 'wind_turbine_park') {
+    // 2 Tall Animated 3D Wind Turbines generating +235 kW of clean renewable energy!
+    const turbineSpots: Array<[number, number, number, number]> = [
+      [-bw * 0.22, -bd * 0.2, 8.6, 0],
+      [bw * 0.24, bd * 0.22, 10.2, 1.8],
+    ];
+    for (const [tx, tz, height, phase] of turbineSpots) {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.32, height, 12), tex.mats.whiteSteel);
+      mast.position.set(tx, 0.22 + height / 2, tz);
+      addShadow(mast);
+      const nacelle = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.52, 1.15), tex.mats.whiteSteel);
+      nacelle.position.set(tx, 0.22 + height, tz);
+      root.add(mast, addShadow(nacelle));
+
+      const rotorHub = new THREE.Group();
+      rotorHub.position.set(tx, 0.22 + height, tz + 0.62);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.45, 10), tex.mats.whiteSteel);
+      nose.rotation.x = Math.PI / 2;
+      rotorHub.add(nose);
+      for (let b = 0; b < 3; b++) {
+        const bladeGroup = new THREE.Group();
+        bladeGroup.rotation.z = (b * Math.PI * 2) / 3;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.85, 0.06), tex.mats.whiteSteel);
+        blade.position.y = 1.48;
+        blade.castShadow = true;
+        bladeGroup.add(blade);
+        rotorHub.add(bladeGroup);
+      }
+      animatedParts.push({ obj: rotorHub, kind: 'rotor', phase });
+      root.add(rotorHub);
+    }
+    const sub = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.35, 1.15), tex.mats.whiteSteel);
+    sub.position.set(-bw * 0.28, 0.9, bd * 0.28);
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 10, 10),
+      new THREE.MeshStandardMaterial({ color: '#06b6d4', emissive: '#06b6d4', emissiveIntensity: 1.4 }),
+    );
+    beacon.position.set(-bw * 0.28, 1.72, bd * 0.28);
+    animatedParts.push({ obj: beacon, kind: 'beacon', phase: 0 });
+    root.add(addShadow(sub), beacon);
   } else if (building.typeId === 'solar_plant') {
     // Rows of realistic angled solar photovoltaic arrays
     const rows = 3;

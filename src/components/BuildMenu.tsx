@@ -11,6 +11,8 @@ import {
   Factory,
   GraduationCap,
   Home,
+  Key,
+  Lock,
   Move,
   Play,
   RotateCw,
@@ -30,8 +32,11 @@ import {
   FURNITURE_LIST,
   GOOD_META,
   SKILL_META,
+  createDefaultTownEconomy,
+  getHouseDailyRent,
   getHouseInteriorSize,
   getHouseNextExpansion,
+  getHousePurchasePrice,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { BuildingCategory, FurnitureCategory } from '../types/game';
@@ -46,6 +51,7 @@ const TABS: Array<{ id: BuildingCategory; label: string; shortLabel: string; ico
 export const BuildMenu: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const treasury = useGameStore((s) => s.treasury);
+  const economy = useGameStore((s) => s.economy) ?? createDefaultTownEconomy();
   const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
   const buildToolType = useGameStore((s) => s.buildToolType);
   const buildRotation = useGameStore((s) => s.buildRotation);
@@ -78,6 +84,7 @@ export const BuildMenu: React.FC = () => {
   const buyFurniture = useGameStore((s) => s.buyFurniture);
   const removeFurniture = useGameStore((s) => s.removeFurniture);
   const expandHouse = useGameStore((s) => s.expandHouse);
+  const buyHouse = useGameStore((s) => s.buyHouse);
   const useFurniture = useGameStore((s) => s.useFurniture);
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
 
@@ -167,7 +174,14 @@ export const BuildMenu: React.FC = () => {
       payerPool.length > 0
         ? payerPool.reduce((sum, s) => sum + Math.max(0, s.wallet), 0)
         : treasury;
+    const buyerLiquidFunds =
+      payerPool.length > 0
+        ? payerPool.reduce((sum, s) => sum + Math.max(0, s.wallet) + Math.max(0, s.bankSavings ?? 0), 0)
+        : 0;
     const payerName = payerPool.length > 0 ? payerPool[0].name.split(' ')[0] : 'Tesorería';
+    const isRentedMunicipal = !b.ownerSimId;
+    const houseDailyRent = getHouseDailyRent(b, economy.costOfLivingMult);
+    const houseBuyPrice = getHousePurchasePrice(b, economy.costOfLivingMult);
     const visibleFurniture =
       furnTab === 'all' ? FURNITURE_LIST : FURNITURE_LIST.filter((f) => f.category === furnTab);
     const pendingFurnMeta = pendingFurniturePlacement
@@ -289,17 +303,58 @@ export const BuildMenu: React.FC = () => {
                 {payerName}: €{Math.round(householdBudget).toLocaleString('es-ES')}
               </span>
 
-              {nextExpansion ? (
-                <button
-                  type="button"
-                  onClick={() => expandHouse(b.id)}
-                  disabled={householdBudget < nextExpansion.cost}
-                  title={`${nextExpansion.label}: amplía a ${nextExpansion.newAreaSqm} m² y +1 residente (paga ${payerName})`}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-45 border border-emerald-400/50 text-emerald-200 text-[11px] font-extrabold transition cursor-pointer shrink-0"
+              {isRentedMunicipal ? (
+                <>
+                  <span
+                    title="Vivienda propiedad de la Alcaldía. Pagas alquiler diario proporcional a los m² hasta comprarla."
+                    className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-amber-500/15 text-amber-200 border border-amber-400/35 shrink-0"
+                  >
+                    Alquiler €{houseDailyRent}/d
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => buyHouse(b.id)}
+                    disabled={!activeSim || activeSim.age < 18 || buyerLiquidFunds < houseBuyPrice}
+                    title={`Compra esta vivienda a la Alcaldía (usa cartera + ahorros: €${Math.round(buyerLiquidFunds).toLocaleString('es-ES')} disp.)`}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 text-[11px] font-extrabold transition cursor-pointer shrink-0"
+                  >
+                    <Key className="w-3.5 h-3.5" />
+                    Comprar (€{houseBuyPrice.toLocaleString('es-ES')})
+                  </button>
+                </>
+              ) : (
+                <span
+                  title={`Propiedad de ${b.ownerName ?? 'Residente'} (€0 alquiler diario)`}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 shrink-0"
                 >
-                  <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-300" />
-                  Ampliar (€{nextExpansion.cost.toLocaleString('es-ES')})
-                </button>
+                  <Key className="w-3 h-3" />
+                  Propia (€0 alq.)
+                </span>
+              )}
+
+              {nextExpansion ? (
+                isRentedMunicipal && residents.length > 0 ? (
+                  <button
+                    type="button"
+                    disabled
+                    title={`Compra primero esta vivienda a la Alcaldía (€${houseBuyPrice.toLocaleString('es-ES')}) para poder ampliarla.`}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-800/80 border border-slate-700 text-slate-400 text-[11px] font-bold cursor-not-allowed shrink-0"
+                  >
+                    <Lock className="w-3 h-3 text-amber-400" />
+                    Compra para ampliar
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => expandHouse(b.id)}
+                    disabled={householdBudget < nextExpansion.cost}
+                    title={`${nextExpansion.label}: amplía a ${nextExpansion.newAreaSqm} m² y +1 residente (paga ${payerName})`}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-45 border border-emerald-400/50 text-emerald-200 text-[11px] font-extrabold transition cursor-pointer shrink-0"
+                  >
+                    <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-300" />
+                    Ampliar (€{nextExpansion.cost.toLocaleString('es-ES')})
+                  </button>
+                )
               ) : (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30 shrink-0">
                   Palacio Máx.

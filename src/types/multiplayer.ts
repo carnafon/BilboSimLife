@@ -67,6 +67,7 @@ export type ClientAction =
   | { type: 'placeBuilding'; typeId: BuildingTypeId; gx: number; gz: number; rotation: 0 | 1 | 2 | 3 }
   | { type: 'upgradeBuilding'; buildingId: string }
   | { type: 'expandHouse'; buildingId: string; payerSimId?: string }
+  | { type: 'buyHouse'; buildingId: string; simId?: string }
   | { type: 'demolishBuilding'; buildingId: string }
   | { type: 'setShopPriceMultiplier'; buildingId: string; mult: number }
   | { type: 'adjustNpcWorkers'; buildingId: string; delta: number }

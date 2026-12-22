@@ -222,12 +222,21 @@ export class WorldEngine {
   }
 
   private spawnAmbientTraffic() {
-    const northLoop = [
-      { x: -46, z: -4 },
-      { x: 46, z: -4 },
-      { x: 46, z: -28 },
-      { x: -46, z: -28 },
-      { x: -46, z: -4 },
+    // Strictly aligned to real paved avenues: Z = -4 (gz=-1), Z = -28 (gz=-7), Z = 20 (gz=5), Z = 40 (gz=10)
+    // and real vertical streets / bridges: X = -24 (gx=-6), X = 0 (gx=0), X = 28 (gx=7). ZERO grass shortcuts!
+    const northWestLoop = [
+      { x: -24, z: -4 },
+      { x: 0, z: -4 },
+      { x: 0, z: -28 },
+      { x: -24, z: -28 },
+      { x: -24, z: -4 },
+    ];
+    const northEastLoop = [
+      { x: 0, z: -4 },
+      { x: 28, z: -4 },
+      { x: 28, z: -28 },
+      { x: 0, z: -28 },
+      { x: 0, z: -4 },
     ];
     const bridgeLoop = [
       { x: 0, z: -4 },
@@ -245,8 +254,8 @@ export class WorldEngine {
     ];
 
     const specs: Array<{ color: string; loop: Array<{ x: number; z: number }>; t: number; speed: number }> = [
-      { color: '#cbd5e1', loop: northLoop, t: 0.1, speed: 0.032 },
-      { color: '#1d4ed8', loop: northLoop, t: 0.58, speed: 0.028 },
+      { color: '#cbd5e1', loop: northWestLoop, t: 0.12, speed: 0.048 },
+      { color: '#1d4ed8', loop: northEastLoop, t: 0.56, speed: 0.044 },
       { color: '#b91c1c', loop: bridgeLoop, t: 0.25, speed: 0.044 },
       { color: '#f8fafc', loop: bridgeLoop, t: 0.72, speed: 0.038 },
       { color: '#334155', loop: southLoop, t: 0.4, speed: 0.035 },
@@ -1528,6 +1537,8 @@ export class WorldEngine {
             0.85 + Math.cos(this.elapsed * 15 + part.phase) * 0.22,
             0.9 + Math.sin(this.elapsed * 9 + part.phase) * 0.14,
           );
+        } else if (part.kind === 'rotor') {
+          part.obj.rotation.z = -(this.elapsed * 1.9 + part.phase);
         }
       }
     }

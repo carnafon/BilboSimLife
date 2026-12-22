@@ -6,6 +6,8 @@ import {
   Crown,
   Factory,
   Heart,
+  Home,
+  Key,
   Landmark,
   Map,
   MapPin,
@@ -28,6 +30,9 @@ import {
   createDefaultTownEconomy,
   getBuildingWorldCenter,
   getExtraSectorsDailyTax,
+  getHouseDailyRent,
+  getHouseInteriorSize,
+  getHousePurchasePrice,
   normalizeUnlockedSectors,
 } from '../data/catalog';
 import { computePowerSummary, useGameStore } from '../store/useGameStore';
@@ -57,6 +62,7 @@ export const EconomyModal: React.FC = () => {
   const togglePolicy = useGameStore((s) => s.togglePolicy);
   const municipalLoan = useGameStore((s) => s.municipalLoan);
   const baskiFinance = useGameStore((s) => s.baskiFinance);
+  const buyHouse = useGameStore((s) => s.buyHouse);
 
   const [tab, setTab] = useState<'macro' | 'supply' | 'personal'>('macro');
 
@@ -78,7 +84,10 @@ export const EconomyModal: React.FC = () => {
   );
   const shops = buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'shop');
   const factories = buildings.filter(
-    (b) => BUILDING_CATALOG[b.typeId].category === 'industry' && b.typeId !== 'solar_plant',
+    (b) =>
+      BUILDING_CATALOG[b.typeId].category === 'industry' &&
+      b.typeId !== 'solar_plant' &&
+      b.typeId !== 'wind_turbine_park',
   );
   const avgMood =
     sims.length > 0 ? Math.round(sims.reduce((sum, s) => sum + s.mood, 0) / sims.length) : 80;
@@ -164,7 +173,11 @@ export const EconomyModal: React.FC = () => {
                 €{Math.round(treasury).toLocaleString('es-ES')}
               </div>
               <div className="text-[10px] text-slate-500">
-                {economy.loanBalance > 0 ? `Deuda: €${economy.loanBalance.toLocaleString('es-ES')}` : 'Sin deuda municipal'}
+                {economy.loanBalance > 0
+                  ? `Deuda: €${economy.loanBalance.toLocaleString('es-ES')}`
+                  : (dailyStats.rentIncome ?? 0) > 0
+                    ? `Alquileres hoy: +€${Math.round(dailyStats.rentIncome ?? 0)}`
+                    : 'Sin deuda municipal'}
               </div>
             </div>
 
@@ -664,6 +677,53 @@ export const EconomyModal: React.FC = () => {
                       </div>
                     </div>
                   </div>
+
+                  {/* Personal Housing Tenure Banner */}
+                  {(() => {
+                    const myHome = mySim.homeBuildingId
+                      ? buildings.find((b) => b.id === mySim.homeBuildingId)
+                      : null;
+                    if (!myHome) return null;
+                    const homeSize = getHouseInteriorSize(myHome);
+                    const rent = getHouseDailyRent(myHome, economy.costOfLivingMult);
+                    const buyPrice = getHousePurchasePrice(myHome, economy.costOfLivingMult);
+                    const adultResidents = sims.filter(
+                      (s) => s.homeBuildingId === myHome.id && s.age >= 18,
+                    );
+                    const liquid = adultResidents.reduce(
+                      (sum, s) => sum + Math.max(0, s.wallet) + Math.max(0, s.bankSavings ?? 0),
+                      0,
+                    );
+                    return myHome.ownerSimId ? (
+                      <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-400/35 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs text-emerald-100">
+                          <Key className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span>
+                            Vivienda en propiedad: <b className="text-white">{myHome.name}</b> ({homeSize.areaSqm} m²) · Propietario: <b>{myHome.ownerName ?? mySim.name}</b> · <b className="text-emerald-300">€0/día alquiler</b> (ampliaciones desbloqueadas).
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/35 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-xs text-amber-100 min-w-0">
+                          <Home className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>
+                            Vivienda en alquiler municipal: <b className="text-white">{myHome.name}</b> ({homeSize.areaSqm} m²) · Alquiler: <b className="text-amber-300">€{rent}/día</b>. Cómprala a la Alcaldía para dejar de pagar alquiler y poder ampliarla.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => buyHouse(myHome.id)}
+                          disabled={mySim.age < 18 || liquid < buyPrice}
+                          title={`Fondos disponibles (cartera + ahorros): €${Math.round(liquid).toLocaleString('es-ES')}`}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0 transition"
+                        >
+                          <Key className="w-3.5 h-3.5" />
+                          Comprar Casa (€{buyPrice.toLocaleString('es-ES')})
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {/* Interactive Bank & Stock Actions */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

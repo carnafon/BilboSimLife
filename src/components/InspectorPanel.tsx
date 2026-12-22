@@ -8,6 +8,8 @@ import {
   DoorOpen,
   GraduationCap,
   Home,
+  Key,
+  Lock,
   Minus,
   Package,
   Plus,
@@ -25,8 +27,11 @@ import {
   BUILDING_CATALOG,
   FURNITURE_CATALOG,
   GOOD_META,
+  createDefaultTownEconomy,
+  getHouseDailyRent,
   getHouseInteriorSize,
   getHouseNextExpansion,
+  getHousePurchasePrice,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { GoodType } from '../types/game';
@@ -40,6 +45,7 @@ export const InspectorPanel: React.FC = () => {
   const deliveries = useGameStore((s) => s.deliveries);
   const schoolBus = useGameStore((s) => s.schoolBus);
   const treasury = useGameStore((s) => s.treasury);
+  const economy = useGameStore((s) => s.economy) ?? createDefaultTownEconomy();
   const mode = useGameStore((s) => s.mode);
   const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
   const setTownControlMode = useGameStore((s) => s.setTownControlMode);
@@ -49,6 +55,7 @@ export const InspectorPanel: React.FC = () => {
   const enterInterior = useGameStore((s) => s.enterInterior);
   const upgradeBuilding = useGameStore((s) => s.upgradeBuilding);
   const expandHouse = useGameStore((s) => s.expandHouse);
+  const buyHouse = useGameStore((s) => s.buyHouse);
   const demolishBuilding = useGameStore((s) => s.demolishBuilding);
   const setShopPriceMultiplier = useGameStore((s) => s.setShopPriceMultiplier);
   const adjustNpcWorkers = useGameStore((s) => s.adjustNpcWorkers);
@@ -84,7 +91,16 @@ export const InspectorPanel: React.FC = () => {
   }
   const householdBudget =
     payerPool.length > 0 ? payerPool.reduce((sum, s) => sum + Math.max(0, s.wallet), 0) : treasury;
+  const buyerLiquidFunds =
+    payerPool.length > 0
+      ? payerPool.reduce((sum, s) => sum + Math.max(0, s.wallet) + Math.max(0, s.bankSavings ?? 0), 0)
+      : 0;
   const payerName = payerPool.length > 0 ? payerPool[0].name.split(' ')[0] : 'Tesorería';
+  const houseDailyRent =
+    def.category === 'residential' ? getHouseDailyRent(building, economy.costOfLivingMult) : 0;
+  const houseBuyPrice =
+    def.category === 'residential' ? getHousePurchasePrice(building, economy.costOfLivingMult) : 0;
+  const isRentedMunicipal = def.category === 'residential' && !building.ownerSimId;
   const isTownMode = mode === 'town' || mode === 'build';
 
   const comfortScore = building.furniture.reduce(
@@ -93,7 +109,7 @@ export const InspectorPanel: React.FC = () => {
   );
 
   return (
-    <aside className="pointer-events-auto fixed inset-x-2 bottom-2 md:inset-x-auto md:top-20 md:right-3 md:bottom-auto z-30 md:z-20 md:w-80 max-h-[62dvh] md:max-h-[calc(100dvh-14.5rem)] overflow-y-auto glass-panel rounded-2xl p-3.5 safe-bottom md:pb-3.5 flex flex-col gap-3 shadow-2xl">
+    <aside className="pointer-events-auto fixed inset-x-2 bottom-2 md:inset-x-auto md:top-20 md:right-3 md:bottom-auto z-30 md:z-20 md:w-80 max-h-[62dvh] md:max-h-[calc(100dvh-16.5rem)] overflow-y-auto glass-panel rounded-2xl p-3.5 safe-bottom md:pb-3.5 flex flex-col gap-3 shadow-2xl">
       {/* Mobile Bottom-Sheet Visual Drag Handle */}
       <div className="md:hidden w-10 h-1 rounded-full bg-slate-600/70 mx-auto -mt-1 mb-0.5 shrink-0" />
 
@@ -291,6 +307,39 @@ export const InspectorPanel: React.FC = () => {
             )}
           </div>
 
+          {/* Tenure & Municipal Rent / Ownership Banner */}
+          {isRentedMunicipal ? (
+            <div className="rounded-lg bg-amber-500/10 border border-amber-400/30 p-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-amber-200">🏛️ Alquiler Alcaldía</span>
+                <span className="font-mono font-bold text-amber-300">€{houseDailyRent}/día</span>
+              </div>
+              <div className="text-[10px] text-slate-300 leading-snug">
+                Alquiler según tamaño ({houseSize.areaSqm} m²). Cómprala para dejar de pagar alquiler y desbloquear ampliaciones.
+              </div>
+              {activeSim && (isOwnHome || residents.length === 0) && (
+                <button
+                  type="button"
+                  onClick={() => buyHouse(building.id)}
+                  disabled={activeSim.age < 18 || buyerLiquidFunds < houseBuyPrice}
+                  title={`Usa cartera + ahorros (€${Math.round(buyerLiquidFunds).toLocaleString('es-ES')} disponibles)`}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 text-[11px] font-extrabold transition cursor-pointer"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  Comprar Casa (€{houseBuyPrice.toLocaleString('es-ES')})
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-lg bg-emerald-500/10 border border-emerald-400/30 px-2.5 py-1.5 flex items-center justify-between text-[11px]">
+              <span className="font-bold text-emerald-200 flex items-center gap-1 truncate">
+                <Key className="w-3 h-3 text-emerald-400 shrink-0" />
+                <span className="truncate">Propiedad de {building.ownerName ?? 'Residente'}</span>
+              </span>
+              <span className="font-bold text-emerald-300 shrink-0">€0 alq.</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-1.5 pt-1">
             {(isOwnHome || (isTownMode && residents.length === 0)) && (
               <button
@@ -312,15 +361,27 @@ export const InspectorPanel: React.FC = () => {
               </button>
             )}
             {nextExpansion && (isOwnHome || (isTownMode && residents.length === 0)) && (
-              <button
-                onClick={() => expandHouse(building.id)}
-                disabled={householdBudget < nextExpansion.cost}
-                title={`Paga desde la cartera personal de ${payerName} (€${Math.round(householdBudget).toLocaleString('es-ES')})`}
-                className="col-span-2 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-45 border border-emerald-400/40 text-emerald-200 text-xs font-bold transition cursor-pointer"
-              >
-                <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-400" />
-                Ampliar a {nextExpansion.newAreaSqm} m² ({payerName}: €{nextExpansion.cost.toLocaleString('es-ES')})
-              </button>
+              isRentedMunicipal && residents.length > 0 ? (
+                <button
+                  type="button"
+                  disabled
+                  title={`Esta casa pertenece a la Alcaldía. Cómprala por €${houseBuyPrice.toLocaleString('es-ES')} para poder ampliarla.`}
+                  className="col-span-2 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-slate-800/85 border border-slate-700 text-slate-400 text-[11px] font-bold cursor-not-allowed"
+                >
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                  Compra la casa para ampliar a {nextExpansion.newAreaSqm} m²
+                </button>
+              ) : (
+                <button
+                  onClick={() => expandHouse(building.id)}
+                  disabled={householdBudget < nextExpansion.cost}
+                  title={`Paga desde la cartera personal de ${payerName} (€${Math.round(householdBudget).toLocaleString('es-ES')})`}
+                  className="col-span-2 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-45 border border-emerald-400/40 text-emerald-200 text-xs font-bold transition cursor-pointer"
+                >
+                  <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-400" />
+                  Ampliar a {nextExpansion.newAreaSqm} m² ({payerName}: €{nextExpansion.cost.toLocaleString('es-ES')})
+                </button>
+              )
             )}
           </div>
         </div>

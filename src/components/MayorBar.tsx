@@ -15,6 +15,7 @@ import {
 import {
   BUILDING_CATALOG,
   MAP_SECTORS,
+  createDefaultTownEconomy,
   getExtraSectorsDailyTax,
   normalizeUnlockedSectors,
 } from '../data/catalog';
@@ -26,6 +27,7 @@ export const MayorBar: React.FC = () => {
   const taxRate = useGameStore((s) => s.taxRate);
   const buildings = useGameStore((s) => s.buildings);
   const sims = useGameStore((s) => s.sims);
+  const economy = useGameStore((s) => s.economy) ?? createDefaultTownEconomy();
   const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
   const townAdminName = useGameStore((s) => s.townAdminName);
   const unlockedSectors = useGameStore((s) => s.unlockedSectors);
@@ -42,12 +44,15 @@ export const MayorBar: React.FC = () => {
   const sectors = normalizeUnlockedSectors(unlockedSectors);
   const extraSectors = Math.max(0, sectors.length - 1);
   const sectorDailyTax = getExtraSectorsDailyTax(extraSectors);
-  const power = computePowerSummary(buildings);
+  const power = computePowerSummary(buildings, economy.policies.greenEnergyBonus);
 
   const houseCount = buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'residential').length;
   const shopCount = buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'shop').length;
   const factoryCount = buildings.filter(
-    (b) => BUILDING_CATALOG[b.typeId].category === 'industry' && b.typeId !== 'solar_plant',
+    (b) =>
+      BUILDING_CATALOG[b.typeId].category === 'industry' &&
+      b.typeId !== 'solar_plant' &&
+      b.typeId !== 'wind_turbine_park',
   ).length;
 
   const handleOpenBuild = () => {

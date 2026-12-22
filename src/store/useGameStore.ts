@@ -284,6 +284,7 @@ export interface GameStore extends GameStateData {
   placeBuilding: (typeId: BuildingTypeId, gx: number, gz: number, rotation?: 0 | 1 | 2 | 3) => boolean;
   upgradeBuilding: (buildingId: string) => boolean;
   expandHouse: (buildingId: string) => boolean;
+  buyHouse: (buildingId: string) => boolean;
   demolishBuilding: (buildingId: string) => void;
   setShopPriceMultiplier: (buildingId: string, mult: number) => void;
   adjustNpcWorkers: (buildingId: string, delta: number) => void;
@@ -1093,6 +1094,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     upgradeBuilding: (buildingId) => runAction({ type: 'upgradeBuilding', buildingId }, 'build'),
+
+    buyHouse: (buildingId) => {
+      const simId = get().selectedSimId ?? undefined;
+      return runAction({ type: 'buyHouse', buildingId, simId }, 'build');
+    },
 
     expandHouse: (buildingId) => {
       const payerSimId = get().selectedSimId ?? undefined;

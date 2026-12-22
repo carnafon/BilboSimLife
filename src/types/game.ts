@@ -215,14 +215,25 @@ export type BuildingTypeId =
   | 'basque_townhouse'
   | 'apartment_block'
   | 'modern_villa'
+  | 'basque_caserio'
+  | 'studio_loft'
+  | 'luxury_chalet'
   | 'bakery_cafe'
   | 'supermarket'
   | 'pintxos_bar'
   | 'tech_home_shop'
+  | 'fashion_boutique'
+  | 'bookstore_cafe'
+  | 'pharmacy_wellness'
+  | 'cinema_arcade'
   | 'agro_mill'
   | 'craft_workshop'
   | 'tech_factory'
+  | 'txakoli_winery'
+  | 'shipyard_metal'
+  | 'recycling_ecopark'
   | 'solar_plant'
+  | 'wind_turbine_park'
   | 'logistics_hub'
   | 'plaza_park'
   | 'school'
@@ -272,6 +283,9 @@ export interface Building {
   furniture: FurnitureItem[];
   isOpen: boolean;
   builtBy?: string;
+  /** Private homeowner Baski ID; null/undefined means owned by Alcaldía (tenants pay daily rent & cannot expand yet) */
+  ownerSimId?: string | null;
+  ownerName?: string | null;
 }
 
 export interface DeliveryJob {
@@ -433,6 +447,7 @@ export interface GameStateData {
     industryExportRevenue: number;
     taxIncome: number;
     baskiTaxIncome?: number;
+    rentIncome?: number;
     sectorTaxPaid?: number;
     policyCostPaid?: number;
     loanInterestPaid?: number;

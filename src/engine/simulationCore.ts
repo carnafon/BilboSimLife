@@ -44,8 +44,10 @@ import {
   getFurnitureHalfExtents,
   getFurnitureInteractionSpot,
   getFurnitureMountPose,
+  getHouseDailyRent,
   getHouseInteriorSize,
   getHouseNextExpansion,
+  getHousePurchasePrice,
   getRotatedFootprint,
   getSectorGridBounds,
   getSectorKey,
@@ -200,10 +202,12 @@ function getBuildingCurbPoint(
   );
 
   let best: { x: number; z: number; dist: number } | null = null;
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
+  for (let dz = -7; dz <= 7; dz++) {
+    for (let dx = -7; dx <= 7; dx++) {
       const gx = baseGx + dx;
       const gz = baseGz + dz;
+      // Never pick a mid-river bridge cell as a building stop
+      if (gz >= 1 && gz <= 3) continue;
       if (!isBuiltInRoadCell(gx, gz, unlockedSectors) && !roadTiles.has(`${gx},${gz}`)) continue;
       const wx = gx * CELL_SIZE;
       const wz = gz * CELL_SIZE;
@@ -256,7 +260,7 @@ function buildRoadWaypoints(
     const isRoad = isBuiltInRoadCell(gx, gz, unlockedSectors) || roadTiles.has(`${gx},${gz}`);
     if (isRoad) return 1;
     if (isRiverOrQuayCell(gx, gz)) return 1e6; // never drive into river water!
-    return 18;
+    return 250; // strictly prefer paved roads; never cut across grass!
   };
 
   const gScore = new Map<number, number>();
@@ -268,7 +272,7 @@ function buildRoadWaypoints(
 
   let found = false;
   let expansions = 0;
-  while (open.length > 0 && expansions < 1600) {
+  while (open.length > 0 && expansions < 4500) {
     expansions++;
     let bestI = 0;
     let bestF = 1e9;
@@ -984,6 +988,7 @@ export class AuthoritativeWorldSim {
     }
     if (!Array.isArray(this.state.hazardEffects)) this.state.hazardEffects = [];
     if (this.state.dailyStats.baskiTaxIncome === undefined) this.state.dailyStats.baskiTaxIncome = 0;
+    if (this.state.dailyStats.rentIncome === undefined) this.state.dailyStats.rentIncome = 0;
     if (this.state.dailyStats.sectorTaxPaid === undefined) this.state.dailyStats.sectorTaxPaid = 0;
     if (this.state.dailyStats.policyCostPaid === undefined) this.state.dailyStats.policyCostPaid = 0;
     if (this.state.dailyStats.loanInterestPaid === undefined) this.state.dailyStats.loanInterestPaid = 0;
@@ -1533,6 +1538,8 @@ export class AuthoritativeWorldSim {
           furniture: starterFurn,
           isOpen: true,
           builtBy: actorName,
+          ownerSimId: null,
+          ownerName: null,
         };
         this.state.treasury -= def.cost;
         this.state.buildings.push(b);
@@ -1595,6 +1602,15 @@ export class AuthoritativeWorldSim {
             return { ok: false, error: 'Solo puedes ampliar la vivienda donde vive tu propio Baski.' };
           }
         }
+        // Rented municipal houses CANNOT be expanded until bought by the resident Baski!
+        if ((!actor || actor.playerId !== 'ai_mayor') && !b.ownerSimId && hasResidents) {
+          const eco = this.state.economy ?? createDefaultTownEconomy();
+          const buyPrice = getHousePurchasePrice(b, eco.costOfLivingMult);
+          return {
+            ok: false,
+            error: `Esta casa es de alquiler municipal. Cómprala primero a la Alcaldía (€${buyPrice.toLocaleString('es-ES')}) para poder ampliarla.`,
+          };
+        }
         const next = getHouseNextExpansion(b);
         if (!next) return { ok: false, error: 'Esta casa ya alcanzó su ampliación máxima.' };
         const charge = this.chargeHouseholdOrSim(b, next.cost, actorSim?.id ?? action.payerSimId);
@@ -1602,7 +1618,7 @@ export class AuthoritativeWorldSim {
         b.expansionLevel = next.nextLevel;
         b.condition = 100;
         this.worldRevision += 1;
-        const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+        const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
         return {
           ok: true,
           meshChanged: true,
@@ -1614,6 +1630,82 @@ export class AuthoritativeWorldSim {
               y: 4.5,
               z: center.z,
               text: `🏠 ${charge.payerLabel}: +${next.newAreaSqm} m² (-€${next.cost})`,
+              color: '#34d399',
+              createdAt: Date.now(),
+            },
+          ],
+        };
+      }
+
+      case 'buyHouse': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b) return { ok: false, error: 'Vivienda no encontrada.' };
+        const def = BUILDING_CATALOG[b.typeId];
+        if (def.category !== 'residential') {
+          return { ok: false, error: 'Solo se pueden comprar viviendas.' };
+        }
+        if (b.ownerSimId) {
+          return { ok: false, error: `Esta casa ya es propiedad de ${b.ownerName ?? 'otro vecino'}.` };
+        }
+        const buyer = actor
+          ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId)
+          : action.simId
+            ? this.state.sims.find((s) => s.id === action.simId)
+            : this.state.sims.find((s) => s.homeBuildingId === b.id && s.age >= 18);
+        if (!buyer) return { ok: false, error: 'No tienes un Baski activo para comprar esta casa.' };
+        if (buyer.age < 18) return { ok: false, error: 'Tu Baski debe ser mayor de 18 años para comprar una vivienda.' };
+
+        const eco = this.state.economy ?? createDefaultTownEconomy();
+        const price = getHousePurchasePrice(b, eco.costOfLivingMult);
+
+        // Pool buyer's wallet + bank savings (plus adult co-residents if living together in this house)
+        const payers: Sim[] = [buyer];
+        if (buyer.homeBuildingId === b.id) {
+          for (const r of this.state.sims) {
+            if (r.id !== buyer.id && r.homeBuildingId === b.id && r.age >= 18) {
+              payers.push(r);
+            }
+          }
+        }
+        const totalLiquid = payers.reduce((sum, p) => sum + Math.max(0, p.wallet) + Math.max(0, p.bankSavings ?? 0), 0);
+        if (totalLiquid < price) {
+          return {
+            ok: false,
+            error: `Fondos insuficientes para comprar ${b.name}: necesitas €${price.toLocaleString('es-ES')} (dispones de €${Math.round(totalLiquid).toLocaleString('es-ES')} entre cartera y ahorros).`,
+          };
+        }
+
+        let remaining = price;
+        for (const p of payers) {
+          if (remaining <= 0) break;
+          const fromWallet = Math.min(Math.max(0, p.wallet), remaining);
+          p.wallet = Math.round((p.wallet - fromWallet) * 100) / 100;
+          remaining -= fromWallet;
+          if (remaining > 0 && (p.bankSavings ?? 0) > 0) {
+            const fromSavings = Math.min(Math.max(0, p.bankSavings ?? 0), remaining);
+            p.bankSavings = Math.round(((p.bankSavings ?? 0) - fromSavings) * 100) / 100;
+            remaining -= fromSavings;
+          }
+        }
+
+        b.ownerSimId = buyer.id;
+        b.ownerName = buyer.name;
+        buyer.homeBuildingId = b.id;
+        this.state.treasury = Math.round(this.state.treasury + price);
+        this.worldRevision += 1;
+
+        const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
+        return {
+          ok: true,
+          meshChanged: false,
+          announcement: `🔑 ¡${buyer.name} compró ${b.name} a la Alcaldía por €${price.toLocaleString('es-ES')}! Ya no pagará alquiler y puede ampliarla.`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: center.x,
+              y: 4.6,
+              z: center.z,
+              text: `🔑 ¡Casa comprada por ${buyer.name.split(' ')[0]}!`,
               color: '#34d399',
               createdAt: Date.now(),
             },
@@ -2775,17 +2867,62 @@ export class AuthoritativeWorldSim {
         }
       }
 
+      // Municipal Housing Rent collected daily from tenants living in Alcaldía-owned homes (scales with m²!)
+      let rentIncome = 0;
+      for (const b of st.buildings) {
+        const def = BUILDING_CATALOG[b.typeId];
+        if (def.category !== 'residential' || b.ownerSimId) continue;
+        const adultTenants = st.sims.filter((s) => s.homeBuildingId === b.id && s.age >= 18);
+        if (adultTenants.length === 0) continue;
+
+        const houseRent = getHouseDailyRent(b, eco.costOfLivingMult);
+        const perTenant = Math.round(houseRent / adultTenants.length);
+        for (const t of adultTenants) {
+          let due = perTenant;
+          const fromW = Math.min(Math.max(0, t.wallet), due);
+          t.wallet = Math.round((t.wallet - fromW) * 100) / 100;
+          due -= fromW;
+          if (due > 0 && (t.bankSavings ?? 0) > 0) {
+            const fromS = Math.min(Math.max(0, t.bankSavings ?? 0), due);
+            t.bankSavings = Math.round(((t.bankSavings ?? 0) - fromS) * 100) / 100;
+            due -= fromS;
+          }
+          rentIncome += perTenant - due;
+        }
+
+        // Autonomous AI tenants buy their rented home from the Alcaldía once they save enough funds!
+        const aiBuyer = adultTenants.find((t) => !t.ownerPlayerId);
+        if (aiBuyer) {
+          const buyPrice = getHousePurchasePrice(b, eco.costOfLivingMult);
+          const aiFunds = adultTenants
+            .filter((t) => !t.ownerPlayerId)
+            .reduce((sum, p) => sum + Math.max(0, p.wallet) + Math.max(0, p.bankSavings ?? 0), 0);
+          if (aiFunds >= buyPrice + 450) {
+            const buyRes = this.applyAction({ type: 'buyHouse', buildingId: b.id, simId: aiBuyer.id });
+            if (buyRes.ok && buyRes.announcement) {
+              if (buyRes.popups) popups.push(...buyRes.popups);
+              announcements.push({
+                title: '🔑 Vecino compró su casa',
+                message: buyRes.announcement,
+                tone: 'economy',
+              });
+            }
+          }
+        }
+      }
+
       const avgMood =
         st.sims.length > 0 ? Math.round(st.sims.reduce((s, x) => s + x.mood, 0) / st.sims.length) : 75;
       const businessTaxBase =
         st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'shop').length * 140 +
         st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'industry').length * 180;
       const businessTax = Math.round(businessTaxBase * st.taxRate * (0.7 + (avgMood / 100) * 0.5));
-      const taxIncome = baskiTaxIncome + businessTax;
+      const taxIncome = baskiTaxIncome + businessTax + Math.round(rentIncome);
       const totalUpkeep = Math.round(upkeep) + sectorTax + policyCost + loanInterest;
 
       st.dailyStats.taxIncome += taxIncome;
       st.dailyStats.baskiTaxIncome = (st.dailyStats.baskiTaxIncome ?? 0) + baskiTaxIncome;
+      st.dailyStats.rentIncome = (st.dailyStats.rentIncome ?? 0) + Math.round(rentIncome);
       st.dailyStats.sectorTaxPaid = (st.dailyStats.sectorTaxPaid ?? 0) + sectorTax;
       st.dailyStats.policyCostPaid = (st.dailyStats.policyCostPaid ?? 0) + policyCost;
       st.dailyStats.loanInterestPaid = (st.dailyStats.loanInterestPaid ?? 0) + loanInterest;
@@ -2878,12 +3015,13 @@ export class AuthoritativeWorldSim {
         b.revenueToday = 0;
         b.salesToday = 0;
       }
+      const rentNote = rentIncome > 0 ? ` · Alq. +€${Math.round(rentIncome)}` : '';
       const sectorNote = sectorTax > 0 ? ` · Mapa -€${sectorTax}` : '';
       const policyNote = policyCost > 0 ? ` · Polít. -€${policyCost}` : '';
       const loanNote = loanInterest > 0 ? ` · Interés -€${loanInterest}` : '';
       announcements.push({
         title: `Día ${st.day} en ${st.townName} · ${ECONOMIC_CYCLE_META[eco.cycle].emoji} ${ECONOMIC_CYCLE_META[eco.cycle].label}`,
-        message: `Imp. +€${taxIncome} · Mto. -€${Math.round(upkeep)}${sectorNote}${policyNote}${loanNote} · Bolsa €${eco.bilboIndexPrice} (${eco.bilboIndexChangePct >= 0 ? '+' : ''}${eco.bilboIndexChangePct}%)`,
+        message: `Imp. +€${baskiTaxIncome + businessTax}${rentNote} · Mto. -€${Math.round(upkeep)}${sectorNote}${policyNote}${loanNote} · Bolsa €${eco.bilboIndexPrice} (${eco.bilboIndexChangePct >= 0 ? '+' : ''}${eco.bilboIndexChangePct}%)`,
         tone: 'economy',
       });
       st.dailyStats = {
@@ -2891,6 +3029,7 @@ export class AuthoritativeWorldSim {
         industryExportRevenue: 0,
         taxIncome: 0,
         baskiTaxIncome: 0,
+        rentIncome: Math.round(rentIncome),
         sectorTaxPaid: 0,
         policyCostPaid: 0,
         loanInterestPaid: 0,
@@ -3013,9 +3152,8 @@ export class AuthoritativeWorldSim {
         if (!supplier) continue;
         const qty = Math.min(12, Math.floor(supplier.stock[neededGood]));
         supplier.stock[neededGood] -= qty;
-        const supDef = BUILDING_CATALOG[supplier.typeId];
-        const fromPt = getBuildingEntranceWorld(supplier.gx, supplier.gz, supDef.widthCells, supDef.depthCells, supplier.rotation);
-        const toPt = getBuildingEntranceWorld(shop.gx, shop.gz, sDef.widthCells, sDef.depthCells, shop.rotation);
+        const fromCurb = getBuildingCurbPoint(supplier, st.buildings, st.unlockedSectors);
+        const toCurb = getBuildingCurbPoint(shop, st.buildings, st.unlockedSectors);
         st.deliveries.push({
           id: uid('del'),
           fromBuildingId: supplier.id,
@@ -3023,7 +3161,7 @@ export class AuthoritativeWorldSim {
           good: neededGood,
           amount: qty,
           progress: 0,
-          waypoints: buildBridgeAwareWaypoints(fromPt.x, fromPt.z, toPt.x, toPt.z, st.unlockedSectors),
+          waypoints: buildRoadWaypoints(fromCurb.x, fromCurb.z, toCurb.x, toCurb.z, st.buildings, st.unlockedSectors),
           color: GOOD_META[neededGood].color,
         });
       }
@@ -3846,7 +3984,11 @@ export class AuthoritativeWorldSim {
       sim.wallet = 750;
     }
 
-    const houseType: BuildingTypeId = sim.wallet >= 2200 ? 'modern_villa' : 'basque_townhouse';
+    const houseChoices: BuildingTypeId[] =
+      sim.wallet >= 2200
+        ? ['modern_villa', 'basque_caserio', 'basque_townhouse']
+        : ['studio_loft', 'basque_townhouse', 'basque_caserio'];
+    const houseType: BuildingTypeId = houseChoices[Math.floor(Math.random() * houseChoices.length)];
     let plot =
       this.findBestBuildingPlot(houseType, 'north', true) ??
       this.findBestBuildingPlot('basque_townhouse', 'north', true) ??
@@ -3919,7 +4061,9 @@ export class AuthoritativeWorldSim {
         { id: uid('f'), type: 'sofa', localX: 1.6, localZ: 2.15, rotation: Math.PI },
       ],
       isOpen: true,
-      builtBy: sim.name,
+      builtBy: 'Alcaldía · Vivienda Joven',
+      ownerSimId: null,
+      ownerName: null,
     };
 
     st.buildings.push(newHouse);
@@ -3936,21 +4080,22 @@ export class AuthoritativeWorldSim {
     });
     sim.activity = 'walking';
     sim.activityLabel = `Mudándose a ${newHouse.name}`;
-    sim.thought = `¡Por fin tengo 18 años y mi propia casa (${newHouse.name})!`;
+    sim.thought = `¡Cumplo 18 años! La Alcaldía me construyó "${newHouse.name}" en alquiler hasta que ahorre para comprarla.`;
 
     const center = getBuildingWorldCenter(newHouse.gx, newHouse.gz, def.widthCells, def.depthCells, newHouse.rotation);
+    const rent = getHouseDailyRent(newHouse, st.economy?.costOfLivingMult ?? 1);
     popups.push({
       id: uid('pop'),
       x: center.x,
       y: 4.8,
       z: center.z,
-      text: `🏡 ¡${newHouse.name}! (18a)`,
+      text: `🏡 ¡${newHouse.name}! (€${rent}/d)`,
       color: '#34d399',
       createdAt: Date.now(),
     });
     announcements.push({
       title: `🏡 ¡${sim.name} cumple 18 años y se independiza!`,
-      message: `Ha construido su propia casa "${newHouse.name}" y comienza su vida adulta independiente.`,
+      message: `La Alcaldía construyó "${newHouse.name}" (alquiler €${rent}/día). Cuando ahorre lo suficiente podrá comprarla y ampliarla.`,
       tone: 'success',
     });
     return newHouse;
@@ -4235,7 +4380,7 @@ export class AuthoritativeWorldSim {
     const houses = st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'residential');
     const shops = st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'shop');
     const factories = st.buildings.filter(
-      (b) => BUILDING_CATALOG[b.typeId].category === 'industry' && b.typeId !== 'solar_plant',
+      (b) => BUILDING_CATALOG[b.typeId].category === 'industry' && b.typeId !== 'solar_plant' && b.typeId !== 'wind_turbine_park',
     );
     const plazas = st.buildings.filter((b) => b.typeId === 'plaza_park');
     const totalResCap = houses.reduce(
@@ -4243,9 +4388,10 @@ export class AuthoritativeWorldSim {
       0,
     );
 
-    // 1. Power stability first
-    if (power.net < 20) {
-      if (tryBuild('solar_plant', 'south', 1000)) return;
+    // 1. Power stability first (mixes Solar Plants & animated 3D Wind Turbine Parks!)
+    if (power.net < 25) {
+      const powerType: BuildingTypeId = st.treasury > 5200 && Math.random() < 0.55 ? 'wind_turbine_park' : 'solar_plant';
+      if (tryBuild(powerType, 'south', 1000)) return;
     }
 
     // 1b. Guarantee the town always has an open School if none exists
@@ -4253,27 +4399,49 @@ export class AuthoritativeWorldSim {
       if (tryBuild('school', 'north', 1200)) return;
     }
 
-    // 2. Housing when population nears capacity (or urban growth)
-    if (st.sims.length >= totalResCap - 1 || (houses.length < 6 && st.treasury > 6500 && Math.random() < 0.45)) {
+    // 2. Municipal Housing built by the Alcaldía (full variety of 6 residential types, rented initially!)
+    if (st.sims.length >= totalResCap - 1 || (houses.length < 7 && st.treasury > 6500 && Math.random() < 0.45)) {
       const houseOrder: BuildingTypeId[] =
-        st.treasury > 9000 ? ['modern_villa', 'apartment_block', 'basque_townhouse'] : ['basque_townhouse', 'apartment_block'];
+        st.treasury > 11000
+          ? ['luxury_chalet', 'basque_caserio', 'modern_villa', 'studio_loft', 'apartment_block', 'basque_townhouse']
+          : ['studio_loft', 'basque_caserio', 'basque_townhouse', 'apartment_block', 'modern_villa'];
+      houseOrder.sort(
+        (a, b) => houses.filter((x) => x.typeId === a).length - houses.filter((x) => x.typeId === b).length,
+      );
       for (const hType of houseOrder) {
         if (tryBuild(hType, 'north', 1600)) return;
       }
     }
 
-    // 3. Commercial diversity
-    if (shops.length < Math.max(5, Math.ceil(st.sims.length / 2.2))) {
-      const shopTypes: BuildingTypeId[] = ['bakery_cafe', 'pintxos_bar', 'supermarket', 'tech_home_shop'];
+    // 3. Commercial diversity across all 8 shop types!
+    if (shops.length < Math.max(6, Math.ceil(st.sims.length / 2.0))) {
+      const shopTypes: BuildingTypeId[] = [
+        'bakery_cafe',
+        'pintxos_bar',
+        'supermarket',
+        'tech_home_shop',
+        'fashion_boutique',
+        'bookstore_cafe',
+        'pharmacy_wellness',
+        'cinema_arcade',
+      ];
       shopTypes.sort(
         (a, b) => shops.filter((x) => x.typeId === a).length - shops.filter((x) => x.typeId === b).length,
       );
       if (tryBuild(shopTypes[0], 'north', 1600)) return;
     }
 
-    // 4. Industrial supply & export capacity
-    if (factories.length < Math.max(5, shops.length)) {
-      const indTypes: BuildingTypeId[] = ['agro_mill', 'craft_workshop', 'tech_factory', 'logistics_hub'];
+    // 4. Industrial supply & export diversity across all 7 production plants!
+    if (factories.length < Math.max(6, shops.length)) {
+      const indTypes: BuildingTypeId[] = [
+        'agro_mill',
+        'craft_workshop',
+        'tech_factory',
+        'logistics_hub',
+        'txakoli_winery',
+        'shipyard_metal',
+        'recycling_ecopark',
+      ];
       indTypes.sort(
         (a, b) => factories.filter((x) => x.typeId === a).length - factories.filter((x) => x.typeId === b).length,
       );
@@ -5049,6 +5217,20 @@ export class AuthoritativeWorldSim {
       .sort((a, b) => b.age - a.age);
     const heirs = [...livingChildren];
     if (spouse) heirs.push(spouse);
+
+    // Transfer private house ownership to heir if deceased owned a home (or return to Alcaldía for rent!)
+    const propertyHeir = livingChildren[0] ?? spouse ?? null;
+    for (const b of st.buildings) {
+      if (b.ownerSimId === sim.id) {
+        if (propertyHeir) {
+          b.ownerSimId = propertyHeir.id;
+          b.ownerName = propertyHeir.name;
+        } else {
+          b.ownerSimId = null;
+          b.ownerName = null;
+        }
+      }
+    }
 
     const stockVal = Math.round((sim.stockShares ?? 0) * (st.economy?.bilboIndexPrice ?? 100));
     const savings = Math.max(0, Math.round(sim.wallet + (sim.bankSavings ?? 0) + stockVal));
