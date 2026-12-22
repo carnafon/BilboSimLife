@@ -19,6 +19,7 @@ import {
   Smile,
   Sofa,
   Sparkles,
+  Trophy,
   UserPlus,
   Users,
   Utensils,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { BUILDING_CATALOG, SKILL_KEYS, SKILL_META, getSimSkillValue } from '../data/catalog';
+import { countClaimableMilestones } from '../data/aspirations';
 import { BuildingVisionMode, DeathCause, LifeStage, SimNeeds } from '../types/game';
 
 const DEATH_CAUSE_PHRASE: Record<DeathCause, string> = {
@@ -89,6 +91,7 @@ export const SimPanel: React.FC = () => {
   const openBaskiCreator = useGameStore((s) => s.openBaskiCreator);
   const setShowSocialModal = useGameStore((s) => s.setShowSocialModal);
   const setShowSkillsModal = useGameStore((s) => s.setShowSkillsModal);
+  const setShowAspirationsModal = useGameStore((s) => s.setShowAspirationsModal);
 
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [statTab, setStatTab] = useState<'needs' | 'skills'>('needs');
@@ -155,6 +158,7 @@ export const SimPanel: React.FC = () => {
   const activeMoodDot =
     activeSim.mood >= 65 ? 'bg-emerald-400' : activeSim.mood >= 38 ? 'bg-amber-400' : 'bg-rose-500';
   const birthdayPct = Math.min(100, Math.round((activeSim.ageProgress ?? 0) * 100));
+  const claimableCount = countClaimableMilestones(activeSim, { buildings, sims });
 
   const cycleVision = () => {
     const order: BuildingVisionMode[] = ['auto', 'cutaway', 'exterior'];
@@ -228,6 +232,23 @@ export const SimPanel: React.FC = () => {
               className="p-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 cursor-pointer"
             >
               <Eye className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAspirationsModal(true)}
+              title="Metas de vida y recompensas (€)"
+              className={`relative p-2 rounded-xl border cursor-pointer ${
+                claimableCount > 0
+                  ? 'bg-amber-400/25 border-amber-400 text-amber-200 animate-pulse'
+                  : 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+              }`}
+            >
+              <Trophy className="w-4 h-4" />
+              {claimableCount > 0 && (
+                <span className="absolute -top-1 -right-1 px-1 min-w-[16px] h-4 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
+                  {claimableCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -362,29 +383,29 @@ export const SimPanel: React.FC = () => {
         </div>
 
         {/* TIER 2: Active Baski Stats/Needs/Skills + Quick Life Commands */}
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3 min-w-0">
-          <div className="flex-1 min-w-0 flex flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0 flex-1">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5 min-w-0">
+          <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+              <div className="min-w-[230px] flex-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <h3 className="font-display font-extrabold text-sm text-white truncate">
+                  <h3 className="font-display font-extrabold text-sm text-white whitespace-nowrap">
                     {activeSim.name}
                   </h3>
                   <span
                     title={`Etapa: ${STAGE_BADGE[activeStage]} · Progreso al próximo cumpleaños: ${birthdayPct}%`}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-sky-300 border border-slate-700/70"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-sky-300 border border-slate-700/70 whitespace-nowrap"
                   >
                     <Cake className="w-2.5 h-2.5 text-amber-300" />
                     {activeSim.age}a ({STAGE_BADGE[activeStage]}{activeSim.age < 18 ? ' · x3' : ''}){activeSim.spouseId ? ' · 💍' : ''}
                   </span>
-                  <span className="hidden sm:inline text-[11px] text-slate-400 truncate max-w-[160px]">
+                  <span className="hidden 2xl:inline text-[11px] text-slate-400 truncate max-w-[150px]">
                     {activeSim.roleTitle}
                   </span>
                   <span
                     title="Economía personal de tu Baski (paga muebles, ampliaciones e impuestos)"
-                    className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 border border-emerald-400/35 text-emerald-300"
+                    className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 whitespace-nowrap"
                   >
-                    Cartera €{Math.round(activeSim.wallet).toLocaleString('es-ES')}
+                    €{Math.round(activeSim.wallet).toLocaleString('es-ES')}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-300 truncate mt-0.5">
@@ -395,11 +416,11 @@ export const SimPanel: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-1 flex-wrap shrink-0">
-                <div className="flex items-center bg-slate-900/80 p-0.5 rounded-lg border border-slate-700/60 mr-0.5">
+                <div className="flex items-center bg-slate-900/80 p-0.5 rounded-lg border border-slate-700/60">
                   <button
                     type="button"
                     onClick={() => setStatTab('needs')}
-                    className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition ${
                       statTab === 'needs' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -408,7 +429,7 @@ export const SimPanel: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setStatTab('skills')}
-                    className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition ${
                       statTab === 'skills' ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -418,58 +439,76 @@ export const SimPanel: React.FC = () => {
 
                 <button
                   type="button"
+                  onClick={() => setShowAspirationsModal(true)}
+                  title="Metas de vida, ascensos profesionales y recompensas en €"
+                  className={`relative flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[10px] font-bold transition cursor-pointer whitespace-nowrap ${
+                    claimableCount > 0
+                      ? 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-slate-950 shadow-md shadow-amber-500/25'
+                      : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/40 text-amber-200'
+                  }`}
+                >
+                  <Trophy className="w-3 h-3" />
+                  <span>Metas</span>
+                  {claimableCount > 0 && (
+                    <span className="px-1 rounded-full bg-slate-950 text-amber-300 text-[9px] font-extrabold">
+                      +{claimableCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowSkillsModal(true)}
                   title="Ver detalles y bonificaciones de tus 6 habilidades"
-                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold transition cursor-pointer"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap"
                 >
                   <Award className="w-3 h-3" />
-                  <span className="hidden xl:inline">Progreso</span>
+                  <span className="hidden 2xl:inline">Progreso</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSocialModal(true)}
                   title="Amistades, amores, bodas, hijos y Memorial"
-                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[11px] font-bold transition cursor-pointer"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap"
                 >
                   <Heart className="w-3 h-3" />
-                  Relaciones
+                  <span>Social</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => openBaskiCreator({ mode: 'edit_sim', simId: activeSim.id })}
                   title="Personalizar apariencia, ropa y Txapela de tu Baski en 3D"
-                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-bold transition cursor-pointer"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap"
                 >
                   <Sparkles className="w-3 h-3" />
-                  Editar
+                  <span>Editar</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFollowSelectedSim(!followSelectedSim)}
                   title="Seguir cámara a tu Baski"
-                  className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                  className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
                     followSelectedSim
                       ? 'bg-sky-500 text-slate-950'
                       : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
                   <Crosshair className="w-3 h-3" />
-                  Seguir
+                  <span className="hidden xl:inline">Seguir</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => toggleSimAutonomous(activeSim.id)}
                   title="Activar o pausar la libre voluntad de tu Baski"
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                  className={`px-1.5 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
                     activeSim.autonomous
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                       : 'bg-slate-800 text-slate-400 border border-slate-700'
                   }`}
                 >
-                  IA: {activeSim.autonomous ? 'ON' : 'Manual'}
+                  IA:{activeSim.autonomous ? 'ON' : 'Man'}
                 </button>
-                <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900/70 border border-slate-700/50 text-[11px] font-bold text-white">
-                  <Smile className="w-3.5 h-3.5 text-emerald-400" />
+                <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900/70 border border-slate-700/50 text-[10px] font-bold text-white whitespace-nowrap">
+                  <Smile className="w-3 h-3 text-emerald-400" />
                   {activeSim.mood}%
                 </div>
               </div>

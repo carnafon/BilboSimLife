@@ -2,6 +2,7 @@ import {
   BaskiCustomProfile,
   Building,
   BuildingTypeId,
+  ChronicleEvent,
   DeathCause,
   EconomicCycle,
   FloatingPopup,
@@ -19,6 +20,12 @@ import {
   WorldHazardEffect,
 } from '../types/game';
 import { ClientAction } from '../types/multiplayer';
+import {
+  CAREER_RANKS,
+  MILESTONE_BY_ID,
+  evaluateMilestone,
+  getJobSkillForBuilding,
+} from '../data/aspirations';
 import {
   BUILDING_CATALOG,
   CELL_SIZE,
@@ -987,6 +994,7 @@ export class AuthoritativeWorldSim {
       };
     }
     if (!Array.isArray(this.state.hazardEffects)) this.state.hazardEffects = [];
+    if (!Array.isArray(this.state.chronicle)) this.state.chronicle = [];
     if (this.state.dailyStats.baskiTaxIncome === undefined) this.state.dailyStats.baskiTaxIncome = 0;
     if (this.state.dailyStats.rentIncome === undefined) this.state.dailyStats.rentIncome = 0;
     if (this.state.dailyStats.sectorTaxPaid === undefined) this.state.dailyStats.sectorTaxPaid = 0;
@@ -1015,6 +1023,8 @@ export class AuthoritativeWorldSim {
       sim.ridingSchoolBus = Boolean(sim.ridingSchoolBus);
       sim.bankSavings = sim.bankSavings ?? 0;
       sim.stockShares = sim.stockShares ?? 0;
+      sim.careerRank = sim.careerRank ?? 0;
+      sim.claimedMilestones = Array.isArray(sim.claimedMilestones) ? sim.claimedMilestones : [];
       applyAgeHairGreying(sim);
       // Enforce single-Baski ownership: only player-owned Baskis are controllable; unowned residents are autonomous NPCs
       if (!sim.ownerPlayerId) {
@@ -1154,6 +1164,73 @@ export class AuthoritativeWorldSim {
     sim.mountedFurnitureType = null;
   }
 
+  private pushChronicle(
+    icon: string,
+    title: string,
+    message: string,
+    tone: ChronicleEvent['tone'],
+  ) {
+    if (!Array.isArray(this.state.chronicle)) this.state.chronicle = [];
+    this.state.chronicle.unshift({
+      id: uid('chr'),
+      day: this.state.day,
+      timeOfDay: this.state.timeOfDay,
+      icon,
+      title,
+      message,
+      tone,
+    });
+    if (this.state.chronicle.length > 45) {
+      this.state.chronicle.length = 45;
+    }
+  }
+
+  /** Evaluates whether a working adult Baski qualifies for an automatic career promotion & salary raise */
+  private checkCareerPromotion(sim: Sim, popups: FloatingPopup[]) {
+    if (!sim.workBuildingId || sim.age < 18) return;
+    const workB = this.state.buildings.find((b) => b.id === sim.workBuildingId);
+    if (!workB) return;
+    const def = BUILDING_CATALOG[workB.typeId];
+    const jobSkill = getJobSkillForBuilding(workB.typeId);
+    const skillLvl = Math.floor(getSimSkillValue(sim.skills, jobSkill));
+
+    let bestRank: (typeof CAREER_RANKS)[number] = CAREER_RANKS[0];
+    for (const r of CAREER_RANKS) {
+      if (skillLvl >= r.minSkill) bestRank = r;
+    }
+    const prevRank = sim.careerRank ?? 0;
+    if (bestRank.rank <= prevRank) return;
+
+    const baseSalary =
+      workB.typeId === 'school'
+        ? 150 + workB.level * 15
+        : def.category === 'industry'
+          ? 165 + workB.level * 15
+          : 135 + workB.level * 15;
+    sim.careerRank = bestRank.rank;
+    sim.roleTitle = `${bestRank.title} · ${workB.name}`;
+    sim.salaryPerShift = Math.round(baseSalary * bestRank.salaryMult);
+    const bonus = 100 * bestRank.rank;
+    sim.wallet = Math.round((sim.wallet + bonus) * 100) / 100;
+    sim.thought = `¡Me han ascendido a ${bestRank.title}! Ahora cobro €${sim.salaryPerShift}/turno.`;
+
+    popups.push({
+      id: uid('pop'),
+      x: sim.x,
+      y: 3.35,
+      z: sim.z,
+      text: `💼 ¡Ascenso: ${bestRank.title}! +€${bonus}`,
+      color: '#fbbf24',
+      createdAt: Date.now(),
+    });
+    this.pushChronicle(
+      '💼',
+      `Ascenso a ${bestRank.title}`,
+      `${sim.name} ascendió en ${workB.name} (€${sim.salaryPerShift}/turno · bono +€${bonus}).`,
+      'career',
+    );
+  }
+
   /** Trains one of the 6 Baski skills (0..10), syncing legacy engineering with mechanics and popping level-ups */
   private trainSkill(sim: Sim, key: SkillKey, rawDelta: number, popups: FloatingPopup[]) {
     if (rawDelta <= 0) return;
@@ -1180,6 +1257,7 @@ export class AuthoritativeWorldSim {
         color: meta.color,
         createdAt: Date.now(),
       });
+      this.checkCareerPromotion(sim, popups);
     }
   }
 
@@ -1618,6 +1696,12 @@ export class AuthoritativeWorldSim {
         b.expansionLevel = next.nextLevel;
         b.condition = 100;
         this.worldRevision += 1;
+        this.pushChronicle(
+          '🏗️',
+          'Ampliación de vivienda',
+          `${charge.payerLabel} amplió ${b.name} hasta ${next.newAreaSqm} m² (${next.label}).`,
+          'town',
+        );
         const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
         return {
           ok: true,
@@ -1693,6 +1777,12 @@ export class AuthoritativeWorldSim {
         buyer.homeBuildingId = b.id;
         this.state.treasury = Math.round(this.state.treasury + price);
         this.worldRevision += 1;
+        this.pushChronicle(
+          '🔑',
+          'Nueva vivienda en propiedad',
+          `${buyer.name} compró ${b.name} a la Alcaldía por €${price.toLocaleString('es-ES')}.`,
+          'economy',
+        );
 
         const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
         return {
@@ -2519,6 +2609,12 @@ export class AuthoritativeWorldSim {
           b.needs.social = 100;
           a.thought = `¡Me acabo de casar con ${b.name}! 💍`;
           b.thought = `¡El día más feliz de nuestra vida en BilboSim! 💍`;
+          this.pushChronicle(
+            '💍',
+            '¡Boda en el poblado!',
+            `${a.name} y ${b.name} se casaron y celebraron su enlace en ${this.state.townName}.`,
+            'life',
+          );
           return {
             ok: true,
             announcement: `💍 ¡Boda en ${this.state.townName}! ${a.name} y ${b.name} se han casado`,
@@ -2536,6 +2632,12 @@ export class AuthoritativeWorldSim {
           }
           const homeId = a.homeBuildingId ?? b.homeBuildingId ?? this.state.buildings.find((x) => BUILDING_CATALOG[x.typeId].category === 'residential')?.id ?? null;
           const baby = this.spawnChildBaski(a, b, homeId);
+          this.pushChronicle(
+            '👶',
+            '¡Nacimiento Baski!',
+            `Nació ${baby.name}, hijo/a de ${a.name.split(' ')[0]} y ${b.name.split(' ')[0]}.`,
+            'life',
+          );
           return {
             ok: true,
             meshChanged: true,
@@ -2567,19 +2669,65 @@ export class AuthoritativeWorldSim {
         }
         const def = BUILDING_CATALOG[b.typeId];
         sim.workBuildingId = b.id;
-        sim.roleTitle =
-          b.typeId === 'school'
-            ? `Profesor/a en ${b.name}`
-            : def.category === 'industry'
-              ? `Especialista en ${b.name}`
-              : `Comerciante en ${b.name}`;
-        sim.salaryPerShift =
+        const jobSkill = getJobSkillForBuilding(b.typeId);
+        const skillLvl = Math.floor(getSimSkillValue(sim.skills, jobSkill));
+        let rankEntry: (typeof CAREER_RANKS)[number] = CAREER_RANKS[0];
+        for (const r of CAREER_RANKS) {
+          if (skillLvl >= r.minSkill) rankEntry = r;
+        }
+        sim.careerRank = rankEntry.rank;
+        const baseSalary =
           b.typeId === 'school'
             ? 150 + b.level * 15
             : def.category === 'industry'
               ? 165 + b.level * 15
               : 135 + b.level * 15;
+        sim.roleTitle = `${rankEntry.title} · ${b.name}`;
+        sim.salaryPerShift = Math.round(baseSalary * rankEntry.salaryMult);
         return { ok: true };
+      }
+
+      case 'claimMilestone': {
+        const sim = this.state.sims.find((s) => s.id === action.simId);
+        if (!sim) return { ok: false, error: 'Baski no encontrado.' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes reclamar metas para tu propio Baski.' };
+        }
+        const def = MILESTONE_BY_ID[action.milestoneId];
+        if (!def) return { ok: false, error: 'Meta desconocida.' };
+        const claimed = Array.isArray(sim.claimedMilestones) ? sim.claimedMilestones : [];
+        if (claimed.includes(def.id)) {
+          return { ok: false, error: 'Esta meta ya fue cobrada.' };
+        }
+        const ev = evaluateMilestone(def.id, sim, this.state);
+        if (!ev.completed) {
+          return { ok: false, error: `Aún no completaste "${def.title}" (${ev.progressLabel}).` };
+        }
+        sim.claimedMilestones = [...claimed, def.id];
+        sim.wallet = Math.round((sim.wallet + def.reward) * 100) / 100;
+        sim.needs.fun = clamp(sim.needs.fun + 16, 0, 100);
+        sim.thought = `¡Cumplí mi meta "${def.title}" y gané +€${def.reward}! 🏆`;
+        this.pushChronicle(
+          def.icon,
+          `Meta lograda: ${def.title}`,
+          `${sim.name} completó "${def.title}" y recibió una recompensa de +€${def.reward}.`,
+          'career',
+        );
+        return {
+          ok: true,
+          announcement: `🏆 ${sim.name} completó "${def.title}" (+€${def.reward} a su cartera)`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: sim.x,
+              y: 3.3,
+              z: sim.z,
+              text: `${def.icon} ¡Meta! +€${def.reward}`,
+              color: '#fbbf24',
+              createdAt: Date.now(),
+            },
+          ],
+        };
       }
 
       case 'toggleSimAutonomous': {
@@ -2979,6 +3127,12 @@ export class AuthoritativeWorldSim {
         eco.costOfLivingMult =
           nextCycle === 'inflacion' ? 1.2 : nextCycle === 'auge' ? 1.06 : nextCycle === 'recesion' ? 0.88 : 1.0;
         const cMeta = ECONOMIC_CYCLE_META[nextCycle];
+        this.pushChronicle(
+          cMeta.emoji,
+          `Ciclo económico: ${cMeta.label}`,
+          `${cMeta.desc} (Bolsa €${eco.bilboIndexPrice}/acc.).`,
+          'economy',
+        );
         announcements.push({
           title: `${cMeta.emoji} Ciclo económico: ${cMeta.label}`,
           message: `${cMeta.desc} · Índice BilboSim: €${eco.bilboIndexPrice}/acc.`,
@@ -3685,14 +3839,17 @@ export class AuthoritativeWorldSim {
         } else if (sim.activity === 'working') {
           const workDef = b ? BUILDING_CATALOG[b.typeId] : null;
           let skillMult = 1;
+          if (b) {
+            const jobSkill = getJobSkillForBuilding(b.typeId);
+            this.trainSkill(sim, jobSkill, 0.28 * gameHours, popups);
+            skillMult = 1 + getSimSkillValue(sim.skills, jobSkill) * 0.07;
+          }
           if (workDef?.category === 'industry') {
-            this.trainSkill(sim, 'mechanics', 0.24 * gameHours, popups);
             this.trainSkill(sim, 'logic', 0.1 * gameHours, popups);
-            skillMult = 1 + getSimSkillValue(sim.skills, 'mechanics') * 0.065 + getSimSkillValue(sim.skills, 'logic') * 0.035;
+            skillMult += getSimSkillValue(sim.skills, 'logic') * 0.035;
           } else {
-            this.trainSkill(sim, 'commerce', 0.26 * gameHours, popups);
             this.trainSkill(sim, 'charisma', 0.1 * gameHours, popups);
-            skillMult = 1 + getSimSkillValue(sim.skills, 'commerce') * 0.065 + getSimSkillValue(sim.skills, 'charisma') * 0.035;
+            skillMult += getSimSkillValue(sim.skills, 'charisma') * 0.035;
           }
           sim.wallet += (sim.salaryPerShift / 4) * skillMult * gameHours;
         } else if (sim.activity === 'at_school') {
@@ -5263,6 +5420,12 @@ export class AuthoritativeWorldSim {
                     : cause === 'accidente'
                       ? 'en un accidente laboral por agotamiento'
                       : 'de vejez';
+    this.pushChronicle(
+      cause === 'vejez' ? '🕊️' : '⚡',
+      `Fallecimiento de ${sim.name}`,
+      `${sim.name} (${sim.age} años) falleció ${causeDesc}.`,
+      cause === 'vejez' ? 'life' : 'hazard',
+    );
     const icon =
       cause === 'vejez'
         ? '🕊️'

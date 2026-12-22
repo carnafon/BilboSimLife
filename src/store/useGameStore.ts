@@ -136,12 +136,14 @@ function cloneState(s: GameStateData): GameStateData {
         }
       : undefined,
     hazardEffects: [...(s.hazardEffects ?? [])],
+    chronicle: [...(s.chronicle ?? [])],
     buildings: s.buildings.map((b) => ({ ...b, stock: { ...b.stock }, furniture: [...b.furniture] })),
     sims: s.sims.map((sim) => ({
       ...sim,
       needs: { ...sim.needs },
       skills: { ...sim.skills },
       relationships: { ...sim.relationships },
+      claimedMilestones: [...(sim.claimedMilestones ?? [])],
     })),
     deliveries: s.deliveries.map((d) => ({ ...d })),
     townStorage: { ...s.townStorage },
@@ -205,6 +207,10 @@ export interface GameStore extends GameStateData {
   showSocialModal: boolean;
   showSkillsModal: boolean;
   showMapModal: boolean;
+  showAspirationsModal: boolean;
+  showChronicleModal: boolean;
+  showMiniMap: boolean;
+  photoMode: boolean;
   showBaskiCreator: boolean;
   baskiCreatorMode: 'account' | 'edit_sim' | 'spawn';
   baskiCreatorTargetSimId: string | null;
@@ -266,6 +272,10 @@ export interface GameStore extends GameStateData {
   setShowSocialModal: (open: boolean) => void;
   setShowSkillsModal: (open: boolean) => void;
   setShowMapModal: (open: boolean) => void;
+  setShowAspirationsModal: (open: boolean) => void;
+  setShowChronicleModal: (open: boolean) => void;
+  setShowMiniMap: (open: boolean) => void;
+  setPhotoMode: (active: boolean) => void;
   openBaskiCreator: (opts?: { mode?: 'account' | 'edit_sim' | 'spawn'; simId?: string; homeBuildingId?: string }) => void;
   closeBaskiCreator: () => void;
   dismissWelcome: () => void;
@@ -318,6 +328,7 @@ export interface GameStore extends GameStateData {
     operation: 'deposit_savings' | 'withdraw_savings' | 'buy_stock' | 'sell_stock',
     amount: number,
   ) => boolean;
+  claimMilestone: (simId: string, milestoneId: string) => boolean;
 
   // Simulation Loop
   tickSimulation: (realDtSeconds: number) => void;
@@ -473,6 +484,10 @@ export const useGameStore = create<GameStore>((set, get) => {
     showSocialModal: false,
     showSkillsModal: false,
     showMapModal: false,
+    showAspirationsModal: false,
+    showChronicleModal: false,
+    showMiniMap: false,
+    photoMode: false,
     showBaskiCreator: false,
     baskiCreatorMode: 'account',
     baskiCreatorTargetSimId: null,
@@ -873,6 +888,26 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({ showMapModal });
     },
 
+    setShowAspirationsModal: (showAspirationsModal) => {
+      soundManager.playClick();
+      set({ showAspirationsModal });
+    },
+
+    setShowChronicleModal: (showChronicleModal) => {
+      soundManager.playClick();
+      set({ showChronicleModal });
+    },
+
+    setShowMiniMap: (showMiniMap) => {
+      soundManager.playClick();
+      set({ showMiniMap });
+    },
+
+    setPhotoMode: (photoMode) => {
+      soundManager.playClick();
+      set({ photoMode });
+    },
+
     openBaskiCreator: (opts) => {
       soundManager.playClick();
       set({
@@ -1205,6 +1240,9 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     baskiFinance: (simId, operation, amount) =>
       runAction({ type: 'baskiFinance', simId, operation, amount }, 'click'),
+
+    claimMilestone: (simId, milestoneId) =>
+      runAction({ type: 'claimMilestone', simId, milestoneId }, 'build'),
 
     tickSimulation: (realDtSeconds) => {
       const state = get();

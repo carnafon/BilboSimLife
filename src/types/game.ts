@@ -156,6 +156,10 @@ export interface Sim {
   bankSavings?: number;
   /** Shares owned in the local Índice BilboSim stock market */
   stockShares?: number;
+  /** Career promotion tier earned via skill training (0..4) */
+  careerRank?: number;
+  /** IDs of claimed life aspirations/milestones */
+  claimedMilestones?: string[];
   ownerPlayerId?: string;
   ownerPlayerName?: string;
   ownerColor?: string;
@@ -416,6 +420,16 @@ export interface SchoolBusState {
   lastAfternoonDay: number;
 }
 
+export interface ChronicleEvent {
+  id: string;
+  day: number;
+  timeOfDay: number;
+  icon: string;
+  title: string;
+  message: string;
+  tone: 'life' | 'economy' | 'hazard' | 'career' | 'town';
+}
+
 export interface GameStateData {
   version: number;
   townName: string;
@@ -442,6 +456,8 @@ export interface GameStateData {
   economy?: TownEconomyState;
   /** Ephemeral 3D visual effects for lethal/dramatic random events (lightning, meteor, fire, shock) */
   hazardEffects?: WorldHazardEffect[];
+  /** Persistent town history log (births, weddings, promotions, house purchases, cycles, hazards) */
+  chronicle?: ChronicleEvent[];
   dailyStats: {
     shopRevenue: number;
     industryExportRevenue: number;

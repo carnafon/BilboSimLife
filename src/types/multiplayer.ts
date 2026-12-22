@@ -115,6 +115,7 @@ export type ClientAction =
     }
   | { type: 'assignSimHome'; simId: string; buildingId: string }
   | { type: 'assignSimJob'; simId: string; buildingId: string }
+  | { type: 'claimMilestone'; simId: string; milestoneId: string }
   | { type: 'toggleSimAutonomous'; simId: string }
   | { type: 'setWeather'; weather: WeatherType }
   | { type: 'setTimeOfDay'; hour: number }

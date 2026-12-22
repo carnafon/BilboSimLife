@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bus, Factory, GraduationCap, Home, Waves } from 'lucide-react';
+import { Bus, Camera, Compass, Factory, GraduationCap, Home, Newspaper, Waves } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { BUILDING_CATALOG, getBuildingWorldCenter } from '../data/catalog';
 
@@ -7,7 +7,12 @@ export const ZoneShortcuts: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const buildings = useGameStore((s) => s.buildings);
   const schoolBus = useGameStore((s) => s.schoolBus);
+  const showMiniMap = useGameStore((s) => s.showMiniMap);
+  const chronicleCount = useGameStore((s) => (s.chronicle ?? []).length);
   const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
+  const setShowMiniMap = useGameStore((s) => s.setShowMiniMap);
+  const setShowChronicleModal = useGameStore((s) => s.setShowChronicleModal);
+  const setPhotoMode = useGameStore((s) => s.setPhotoMode);
 
   if (mode === 'interior') return null;
 
@@ -74,6 +79,39 @@ export const ZoneShortcuts: React.FC = () => {
       >
         <Factory className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-indigo-400" />
         <span className="hidden md:inline">Polígono Sur</span>
+      </button>
+
+      <div className="my-0.5 h-px bg-slate-700/60" />
+
+      <button
+        onClick={() => setShowMiniMap(!showMiniMap)}
+        title="Abrir/cerrar Mapa Radar Interactivo (tecla M)"
+        className={`flex items-center justify-center sm:justify-start gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+          showMiniMap
+            ? 'bg-sky-500/25 border border-sky-400/50 text-sky-200'
+            : 'hover:bg-slate-800/80 active:bg-slate-700 text-slate-200'
+        }`}
+      >
+        <Compass className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-sky-400" />
+        <span className="hidden md:inline">Radar (M)</span>
+      </button>
+      <button
+        onClick={() => setShowChronicleModal(true)}
+        title="Leer la Crónica histórica del poblado"
+        className="flex items-center justify-center sm:justify-start gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-xl hover:bg-slate-800/80 active:bg-slate-700 text-[11px] font-semibold text-slate-200 transition cursor-pointer"
+      >
+        <Newspaper className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-300" />
+        <span className="hidden md:inline">
+          Crónica{chronicleCount > 0 ? ` (${chronicleCount})` : ''}
+        </span>
+      </button>
+      <button
+        onClick={() => setPhotoMode(true)}
+        title="Ocultar interfaz para admirar o fotografiar tu poblado 3D (tecla H)"
+        className="flex items-center justify-center sm:justify-start gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-xl hover:bg-slate-800/80 active:bg-slate-700 text-[11px] font-semibold text-slate-200 transition cursor-pointer"
+      >
+        <Camera className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-emerald-300" />
+        <span className="hidden md:inline">Modo Foto</span>
       </button>
     </div>
   );

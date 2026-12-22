@@ -673,6 +673,171 @@ export function buildBilbaoEnvironment(
   group.add(rainLines);
 
   // =========================================================================
+  // 8. LIVING LA RÍA & SKY: RIVER BOATS, CANTABRIAN SEAGULLS & NIGHT STARS
+  // =========================================================================
+  const riverLifeGroup = new THREE.Group();
+  const boatCabinMats: THREE.MeshStandardMaterial[] = [];
+
+  const createRiverBoat = (
+    hullColor: string,
+    stripeColor: string,
+    isCargo: boolean,
+  ): THREE.Group => {
+    const boat = new THREE.Group();
+    const hullMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.45, metalness: 0.25 });
+    const deckMat = new THREE.MeshStandardMaterial({ color: '#d6c5a9', roughness: 0.78 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: stripeColor, roughness: 0.4 });
+    const cabinGlassMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#fbbf24',
+      emissiveIntensity: 0.15,
+      roughness: 0.2,
+      metalness: 0.45,
+    });
+    boatCabinMats.push(cabinGlassMat);
+
+    // Main hull + tapered bow
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.52, 1.55), hullMat);
+    hull.position.set(0, 0.16, 0);
+    hull.castShadow = true;
+    const bow = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.45, 4), hullMat);
+    bow.rotation.z = -Math.PI / 2;
+    bow.rotation.x = Math.PI / 4;
+    bow.scale.set(0.55, 1, 1.15);
+    bow.position.set(2.75, 0.18, 0);
+    bow.castShadow = true;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(4.26, 0.11, 1.58), stripeMat);
+    stripe.position.set(0, 0.34, 0);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.08, 1.38), deckMat);
+    deck.position.set(-0.05, 0.44, 0);
+    boat.add(hull, bow, stripe, deck);
+
+    if (isCargo) {
+      // Wheelhouse aft + two colorful port cargo containers
+      const bridgeHouse = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 0.95, 1.1),
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 }),
+      );
+      bridgeHouse.position.set(-1.25, 0.94, 0);
+      bridgeHouse.castShadow = true;
+      const winBand = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.32, 1.13), cabinGlassMat);
+      winBand.position.set(-1.25, 1.1, 0);
+      const box1 = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 0.62, 0.95),
+        new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.5 }),
+      );
+      box1.position.set(0.25, 0.78, 0);
+      box1.castShadow = true;
+      const box2 = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.56, 0.92),
+        new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.5 }),
+      );
+      box2.position.set(1.42, 0.75, 0);
+      box2.castShadow = true;
+      boat.add(bridgeHouse, winBand, box1, box2);
+    } else {
+      // Bilboats panoramic sightseeing riverboat
+      const cabin = new THREE.Mesh(
+        new THREE.BoxGeometry(2.55, 0.72, 1.18),
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 }),
+      );
+      cabin.position.set(-0.1, 0.82, 0);
+      cabin.castShadow = true;
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.36, 1.22), cabinGlassMat);
+      glass.position.set(-0.1, 0.88, 0);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.08, 1.26), stripeMat);
+      roof.position.set(-0.1, 1.22, 0);
+      boat.add(cabin, glass, roof);
+    }
+
+    // Soft white wake foam behind stern
+    const wake = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.8, 1.1),
+      new THREE.MeshBasicMaterial({
+        color: '#e0f2fe',
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+      }),
+    );
+    wake.rotation.x = -Math.PI / 2;
+    wake.position.set(-3.2, 0.03, 0);
+    boat.add(wake);
+    return boat;
+  };
+
+  // Boat 1: Sightseeing riverboat gracefully looping west of Puente Zubi-Artxanda (x in [-44, -8], zero bridge clipping!)
+  const tourBoat = createRiverBoat('#0f2c59', '#0284c7', false);
+  // Boat 2: Bilbao port barge looping in the central basin between the two bridges (x in [7, 21], zero bridge clipping!)
+  const cargoBoat = createRiverBoat('#7f1d1d', '#f59e0b', true);
+  riverLifeGroup.add(tourBoat, cargoBoat);
+
+  // Cantabrian seagulls gliding high above La Ría during daytime
+  interface GullActor {
+    root: THREE.Group;
+    leftWing: THREE.Mesh;
+    rightWing: THREE.Mesh;
+    cx: number;
+    cz: number;
+    rx: number;
+    rz: number;
+    baseY: number;
+    speed: number;
+    phase: number;
+  }
+  const gulls: GullActor[] = [];
+  const gullMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65, side: THREE.DoubleSide });
+  const gullConfigs = [
+    { cx: -12, cz: 8, rx: 14, rz: 6.5, baseY: 13.5, speed: 0.38, phase: 0.2 },
+    { cx: -6, cz: 7, rx: 12, rz: 5.5, baseY: 15.2, speed: 0.33, phase: 2.1 },
+    { cx: 12, cz: 8, rx: 15, rz: 7.0, baseY: 14.0, speed: 0.36, phase: 4.0 },
+    { cx: 18, cz: 9, rx: 11, rz: 5.0, baseY: 16.5, speed: 0.3, phase: 1.1 },
+    { cx: 2, cz: 5, rx: 18, rz: 8.2, baseY: 17.8, speed: 0.28, phase: 5.1 },
+    { cx: -24, cz: 9, rx: 10, rz: 4.8, baseY: 14.6, speed: 0.41, phase: 3.3 },
+  ];
+  for (const gc of gullConfigs) {
+    const root = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.46, 5), gullMat);
+    body.rotation.x = Math.PI / 2;
+    const wingGeo = new THREE.BoxGeometry(0.52, 0.025, 0.16);
+    wingGeo.translate(0.24, 0, 0);
+    const leftWing = new THREE.Mesh(wingGeo, gullMat);
+    const rightWingGeo = new THREE.BoxGeometry(0.52, 0.025, 0.16);
+    rightWingGeo.translate(-0.24, 0, 0);
+    const rightWing = new THREE.Mesh(rightWingGeo, gullMat);
+    root.add(body, leftWing, rightWing);
+    riverLifeGroup.add(root);
+    gulls.push({ ...gc, root, leftWing, rightWing });
+  }
+  group.add(riverLifeGroup);
+
+  // Twinkling night starfield dome above Bilbao valley
+  const starCount = 420;
+  const starPositions = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.random() * (Math.PI * 0.42); // upper sky hemisphere
+    const radius = 215 + Math.random() * 35;
+    starPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+    starPositions[i * 3 + 1] = 28 + radius * Math.cos(phi);
+    starPositions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: '#e2e8f0',
+    size: 1.55,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const starField = new THREE.Points(starGeo, starMat);
+  group.add(starField);
+  let riverClock = 0;
+
+  // =========================================================================
   // DYNAMIC UPDATE LOOP (DAY/NIGHT SKY, LIGHTING, WATER, RAIN)
   // =========================================================================
   const sunVec = new THREE.Vector3();
@@ -786,6 +951,56 @@ export function buildBilbaoEnvironment(
       }
       pos.needsUpdate = true;
     }
+
+    // Animate La Ría boats, Cantabrian seagulls & starry night sky
+    riverClock += dt;
+    // Boat 1: elliptical cruise west of Zubi-Artxanda bridge (x in [-43, -9], z in [5.5, 10.5])
+    const a1 = riverClock * 0.14;
+    const bx1 = -26 + Math.cos(a1) * 16.5;
+    const bz1 = 8.0 + Math.sin(a1) * 2.35;
+    const vx1 = -Math.sin(a1) * 16.5;
+    const vz1 = Math.cos(a1) * 2.35;
+    tourBoat.position.set(bx1, -0.34 + Math.sin(riverClock * 2.1) * 0.03, bz1);
+    tourBoat.rotation.y = Math.atan2(-vz1, vx1);
+    tourBoat.rotation.z = Math.sin(riverClock * 1.7) * 0.03;
+
+    // Boat 2: elliptical cruise inside central basin between bridges x=0 and x=28 (x in [7.2, 20.8], z in [5.8, 10.2])
+    const a2 = -riverClock * 0.18 + 1.8;
+    const bx2 = 14.0 + Math.cos(a2) * 6.6;
+    const bz2 = 8.0 + Math.sin(a2) * 2.15;
+    const vx2 = Math.sin(a2) * 6.6;
+    const vz2 = -Math.cos(a2) * 2.15;
+    cargoBoat.position.set(bx2, -0.34 + Math.cos(riverClock * 1.9) * 0.028, bz2);
+    cargoBoat.rotation.y = Math.atan2(-vz2, vx2);
+    cargoBoat.rotation.z = Math.cos(riverClock * 1.5) * 0.025;
+
+    for (const cm of boatCabinMats) {
+      cm.emissiveIntensity = 0.12 + lampStrength * 1.85;
+    }
+
+    // Seagulls glide gracefully during dry daytime
+    const showGulls = dayFactor > 0.35 && !isRain;
+    for (const g of gulls) {
+      g.root.visible = showGulls;
+      if (!showGulls) continue;
+      const ang = riverClock * g.speed + g.phase;
+      const gx = g.cx + Math.cos(ang) * g.rx;
+      const gz = g.cz + Math.sin(ang) * g.rz;
+      const gy = g.baseY + Math.sin(riverClock * 1.1 + g.phase) * 0.8;
+      const dx = -Math.sin(ang) * g.rx;
+      const dz = Math.cos(ang) * g.rz;
+      g.root.position.set(gx, gy, gz);
+      g.root.rotation.y = Math.atan2(dx, dz);
+      const flap = Math.sin(riverClock * 6.2 + g.phase * 3) * 0.42;
+      g.leftWing.rotation.z = flap;
+      g.rightWing.rotation.z = -flap;
+    }
+
+    // Starfield fades in smoothly on clear nights
+    const starAlpha = Math.max(0, (nightFactor - 0.32) * 1.35) * (isRain ? 0.08 : isCloudy ? 0.35 : 0.9);
+    starMat.opacity = starAlpha;
+    starField.visible = starAlpha > 0.02;
+    starField.rotation.y = riverClock * 0.004;
   };
 
   const setQuality = (q: GraphicsQuality, ren: THREE.WebGLRenderer) => {

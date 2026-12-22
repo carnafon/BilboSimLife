@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bot,
   Building2,
+  Camera,
   Cloud,
   CloudRain,
   Coins,
@@ -17,6 +18,7 @@ import {
   Map,
   Menu,
   Moon,
+  Newspaper,
   Pause,
   Play,
   Save,
@@ -34,7 +36,7 @@ import {
 } from 'lucide-react';
 import { useGameStore, computePowerSummary } from '../store/useGameStore';
 import { BuildingVisionMode, GraphicsQuality, WeatherType } from '../types/game';
-import { MAP_SECTORS, normalizeUnlockedSectors } from '../data/catalog';
+import { MAP_SECTORS, createDefaultTownEconomy, normalizeUnlockedSectors } from '../data/catalog';
 
 function formatClock(hours: number): string {
   const h = Math.floor(hours) % 24;
@@ -51,6 +53,7 @@ export const TopBar: React.FC = () => {
   const treasury = useGameStore((s) => s.treasury);
   const weather = useGameStore((s) => s.weather);
   const buildings = useGameStore((s) => s.buildings);
+  const economy = useGameStore((s) => s.economy) ?? createDefaultTownEconomy();
   const sims = useGameStore((s) => s.sims);
   const selectedSimId = useGameStore((s) => s.selectedSimId);
   const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
@@ -73,6 +76,8 @@ export const TopBar: React.FC = () => {
   const setShowSaveModal = useGameStore((s) => s.setShowSaveModal);
   const setShowServerModal = useGameStore((s) => s.setShowServerModal);
   const setShowAuthModal = useGameStore((s) => s.setShowAuthModal);
+  const setShowChronicleModal = useGameStore((s) => s.setShowChronicleModal);
+  const setPhotoMode = useGameStore((s) => s.setPhotoMode);
   const authUser = useGameStore((s) => s.authUser);
   const mpConnectedServer = useGameStore((s) => s.mpConnectedServer);
   const mpPlayers = useGameStore((s) => s.mpPlayers);
@@ -80,7 +85,7 @@ export const TopBar: React.FC = () => {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const power = computePowerSummary(buildings);
+  const power = computePowerSummary(buildings, economy.policies.greenEnergyBonus);
   const myPlayerId = authUser?.id ?? useGameStore.getState().mpProfile.playerId;
   const activeSim =
     sims.find((s) => s.id === selectedSimId && s.ownerPlayerId === myPlayerId) ??
@@ -366,7 +371,7 @@ export const TopBar: React.FC = () => {
 
           <div
             title={`Energía generada: ${power.generated} kW / Consumo: ${power.consumed} kW`}
-            className={`hidden xl:flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-semibold border whitespace-nowrap ${
+            className={`hidden 2xl:flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-semibold border whitespace-nowrap ${
               power.net >= 0
                 ? 'bg-slate-800/60 border-slate-700/50 text-emerald-300'
                 : 'bg-rose-500/20 border-rose-400/40 text-rose-300 animate-pulse'
@@ -399,7 +404,7 @@ export const TopBar: React.FC = () => {
           <button
             onClick={() => setShowSaveModal(true)}
             title="Guardar / Cargar / Exportar JSON"
-            className="hidden xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+            className="hidden 2xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
           </button>
@@ -416,7 +421,7 @@ export const TopBar: React.FC = () => {
           <button
             onClick={() => setTouchControlsVisible(!touchControlsVisible)}
             title={touchControlsVisible ? 'Ocultar controles táctiles' : 'Mostrar controles táctiles'}
-            className={`hidden xl:flex p-1.5 rounded-xl transition cursor-pointer border ${
+            className={`hidden 2xl:flex p-1.5 rounded-xl transition cursor-pointer border ${
               touchControlsVisible
                 ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
                 : 'bg-slate-800/70 border-transparent hover:bg-slate-700 text-slate-400'
@@ -428,17 +433,17 @@ export const TopBar: React.FC = () => {
           <button
             onClick={toggleSound}
             title={soundEnabled ? 'Silenciar efectos' : 'Activar efectos'}
-            className="hidden xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+            className="hidden 2xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
           >
             {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5 text-slate-500" />}
           </button>
 
-          {/* Compact Overflow Menu Toggle (< xl) so TopBar NEVER clips horizontally */}
+          {/* Compact Overflow Menu Toggle (< 2xl) so TopBar NEVER clips horizontally at 1280–1440px! */}
           <button
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label="Más opciones"
-            title="Más opciones (Guardar, Calidad, Sonido, Táctil)"
-            className={`xl:hidden p-1.5 rounded-xl transition cursor-pointer border ${
+            title="Más opciones (Energía, Crónica, Guardar, Calidad, Sonido, Foto)"
+            className={`2xl:hidden p-1.5 rounded-xl transition cursor-pointer border ${
               mobileMenuOpen
                 ? 'bg-sky-500 text-slate-950 border-sky-400'
                 : 'bg-slate-800/80 border-slate-700/50 text-slate-200'
@@ -525,9 +530,9 @@ export const TopBar: React.FC = () => {
         </div>
       </div>
 
-      {/* Compact Overflow Dropdown Drawer (< xl) */}
+      {/* Compact Overflow Dropdown Drawer (< 2xl) */}
       {mobileMenuOpen && (
-        <div className="pointer-events-auto xl:hidden self-end glass-panel rounded-2xl p-2.5 w-64 border border-slate-700/70 flex flex-col gap-2 shadow-2xl">
+        <div className="pointer-events-auto 2xl:hidden self-end glass-panel rounded-2xl p-2.5 w-64 border border-slate-700/70 flex flex-col gap-2 shadow-2xl">
           <div className="flex items-center justify-between px-1 pb-1.5 border-b border-slate-800 text-[11px] text-slate-300">
             <span className="flex items-center gap-1">
               <Users className="w-3.5 h-3.5 text-sky-400" /> {sims.length} Baskis
@@ -588,6 +593,36 @@ export const TopBar: React.FC = () => {
             >
               {weatherIcon}
               {weatherLabel}
+            </button>
+
+            <button
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setShowChronicleModal(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-100 font-semibold cursor-pointer"
+            >
+              <Newspaper className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              Crónica
+            </button>
+
+            <button
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setPhotoMode(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-100 font-semibold cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              Modo Foto
+            </button>
+
+            <button
+              onClick={toggleSound}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-100 font-semibold cursor-pointer"
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <VolumeX className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+              Sonido: {soundEnabled ? 'ON' : 'OFF'}
             </button>
 
             <button
