@@ -44,6 +44,7 @@ export interface EnvironmentRig {
     camDistance?: number,
     season?: SeasonType,
     asteNagusia?: boolean,
+    skipWaterReflection?: boolean,
   ) => EnvironmentMoodMetrics;
   setQuality: (q: GraphicsQuality, renderer: THREE.WebGLRenderer) => void;
   dispose: () => void;
@@ -303,6 +304,8 @@ export function buildBilbaoEnvironment(
   // =========================================================================
   const waterGeo = new THREE.PlaneGeometry(500, 14.2);
   let water: Water | THREE.Mesh;
+  let waterReflectFrame = 0;
+  let waterReflectPaused = false;
   if (quality === 'low') {
     water = new THREE.Mesh(
       waterGeo,
@@ -314,8 +317,8 @@ export function buildBilbaoEnvironment(
       }),
     );
   } else {
-    const rtSize = quality === 'high' ? 512 : 256;
-    water = new Water(waterGeo, {
+    const rtSize = quality === 'high' ? 384 : 256;
+    const reflectiveWater = new Water(waterGeo, {
       textureWidth: rtSize,
       textureHeight: rtSize,
       waterNormals: tex.mats.waterNormals,
@@ -325,6 +328,17 @@ export function buildBilbaoEnvironment(
       distortionScale: 1.9,
       fog: true,
     });
+    // Throttle planar mirror re-rendering of the full city (cuts GPU render passes by ~67–100%!)
+    const origBeforeRender = reflectiveWater.onBeforeRender;
+    reflectiveWater.onBeforeRender = function (ren, sc, cam, geo, mat, grp) {
+      if (waterReflectPaused) return;
+      waterReflectFrame++;
+      const stride = currentQuality === 'high' ? 3 : 5;
+      if (waterReflectFrame === 1 || waterReflectFrame % stride === 0) {
+        origBeforeRender.call(this, ren, sc, cam, geo, mat, grp);
+      }
+    };
+    water = reflectiveWater;
   }
   water.rotation.x = -Math.PI / 2;
   water.position.set(0, -0.34, 8);
@@ -1291,7 +1305,9 @@ export function buildBilbaoEnvironment(
     camDistance?: number,
     season: SeasonType = 'spring',
     asteNagusia = false,
+    skipWaterReflection = false,
   ): EnvironmentMoodMetrics => {
+    waterReflectPaused = skipWaterReflection;
     // Solar arc: 6:00 sunrise (0 rad) -> 12:00 zenith (PI/2) -> 18:00 sunset (PI) -> midnight (-PI/2)
     const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
     const elevation = Math.sin(sunAngle); // -1..+1
@@ -1602,13 +1618,13 @@ export function buildBilbaoEnvironment(
 
   const setQuality = (q: GraphicsQuality, ren: THREE.WebGLRenderer) => {
     currentQuality = q;
-    const shadowRes = q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
+    const shadowRes = q === 'high' ? 1536 : q === 'medium' ? 1024 : 512;
     sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     if (sunLight.shadow.map) {
       sunLight.shadow.map.dispose();
       sunLight.shadow.map = null;
     }
-    ren.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'high' ? 2 : q === 'medium' ? 1.5 : 1));
+    ren.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'high' ? 1.5 : q === 'medium' ? 1.15 : 1));
   };
 
   const dispose = () => {

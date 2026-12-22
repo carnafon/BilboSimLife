@@ -1,41 +1,5 @@
-import { ArchElementItem, Building, FurnitureItem, GameStateData, Sim } from '../types/game';
+import { Building, GameStateData, Sim } from '../types/game';
 import { getBuildingEntranceWorld, BUILDING_CATALOG } from './catalog';
-
-function starterHomeArch(prefix: string, wideApartment = false): ArchElementItem[] {
-  // Tasteful starter bedroom/bath partition with doorway & interior window so players immediately see customizable rooms!
-  if (wideApartment) {
-    return [
-      { id: `${prefix}_w1`, kind: 'wall', localX: -2.0, localZ: -1.5, rotation: 0 },
-      { id: `${prefix}_d1`, kind: 'door', localX: -2.0, localZ: 0.5, rotation: Math.PI / 2 },
-      { id: `${prefix}_win1`, kind: 'window', localX: 2.5, localZ: -1.5, rotation: 0 },
-      { id: `${prefix}_a1`, kind: 'arch', localX: 0.5, localZ: -1.5, rotation: 0 },
-    ];
-  }
-  return [
-    { id: `${prefix}_w1`, kind: 'wall', localX: -1.5, localZ: -1.0, rotation: 0 },
-    { id: `${prefix}_d1`, kind: 'door', localX: -0.5, localZ: 0.5, rotation: Math.PI / 2 },
-  ];
-}
-
-function starterHomeFurniture(prefix: string, wideApartment = false): FurnitureItem[] {
-  const items: FurnitureItem[] = [
-    { id: `${prefix}_bed`, type: 'bed', localX: -3.4, localZ: -3.2, rotation: 0 },
-    { id: `${prefix}_kitchen`, type: 'kitchen', localX: 2.8, localZ: -3.8, rotation: 0 },
-    { id: `${prefix}_shower`, type: 'shower', localX: -3.8, localZ: 3.4, rotation: Math.PI / 2 },
-    { id: `${prefix}_sofa`, type: 'sofa', localX: 2.6, localZ: 3.1, rotation: Math.PI },
-    { id: `${prefix}_table`, type: 'dining_table', localX: 2.8, localZ: -0.6, rotation: 0 },
-    { id: `${prefix}_lamp`, type: 'floor_lamp', localX: 0.7, localZ: 3.6, rotation: 0 },
-    { id: `${prefix}_plant`, type: 'plant', localX: -3.9, localZ: 0.5, rotation: 0 },
-  ];
-  if (wideApartment) {
-    items.push(
-      { id: `${prefix}_tv`, type: 'tv_desk', localX: 5.4, localZ: 3.2, rotation: Math.PI },
-      { id: `${prefix}_book`, type: 'bookshelf', localX: -5.8, localZ: -0.2, rotation: 0 },
-      { id: `${prefix}_coffee`, type: 'coffee_bar', localX: 5.5, localZ: -3.6, rotation: 0 },
-    );
-  }
-  return items;
-}
 
 export function createInitialGameState(): GameStateData {
   const buildings: Building[] = [
@@ -56,8 +20,8 @@ export function createInitialGameState(): GameStateData {
       revenueTotal: 0,
       salesToday: 0,
       condition: 96,
-      furniture: starterHomeFurniture('abando', false),
-      archElements: starterHomeArch('abando', false),
+      furniture: [],
+      archElements: [],
       isOpen: true,
     },
     {
@@ -94,8 +58,8 @@ export function createInitialGameState(): GameStateData {
       revenueTotal: 0,
       salesToday: 0,
       condition: 92,
-      furniture: starterHomeFurniture('casco', true),
-      archElements: starterHomeArch('casco', true),
+      furniture: [],
+      archElements: [],
       floorMaterial: 'hidraulica',
       wallPaint: 'crema',
       isOpen: true,
@@ -170,8 +134,8 @@ export function createInitialGameState(): GameStateData {
       revenueTotal: 0,
       salesToday: 0,
       condition: 100,
-      furniture: starterHomeFurniture('villa', true),
-      archElements: starterHomeArch('villa', true),
+      furniture: [],
+      archElements: [],
       floorMaterial: 'marmol',
       wallPaint: 'blanco',
       isOpen: true,

@@ -548,10 +548,12 @@ export const BuildMenu: React.FC = () => {
                 </div>
                 <span className="text-[10px] sm:text-[11px] text-sky-300/90 hidden md:inline">
                   {furnTab === 'arch'
-                    ? 'Diseña habitaciones con tabiques, puertas, ventanas y arcos · Clic en el suelo (R girar 90°).'
+                    ? 'Se enganchan automáticamente a muros exteriores o a otras paredes existentes · R girar 90°.'
                     : furnTab === 'finish'
                       ? 'Personaliza el suelo (parquet, baldosa hidráulica, mármol) y pintura de paredes al instante.'
-                      : 'Sin solapamientos · Toca un objeto 3D para usarlo o el suelo para caminar sin atravesar muebles.'}
+                      : b.furniture.length === 0
+                        ? 'Casa vacía lista para amueblar: compra muebles, lámparas o levanta tus propias paredes.'
+                        : 'Sin solapamientos · Toca un objeto 3D para usarlo o el suelo para caminar sin atravesar muebles.'}
                 </span>
               </div>
 

@@ -82,6 +82,7 @@ import {
   isSectorAdjacentToUnlocked,
   normalizeUnlockedSectors,
   parseSectorKey,
+  snapArchElementPlacement,
 } from '../data/catalog';
 
 let uidSeq = 1;
@@ -1003,6 +1004,7 @@ export class AuthoritativeWorldSim {
   private dispatchCooldown = 2.5;
   private ambientShopCooldown = 3.5;
   private aiMayorCooldown = 14.0;
+  private aiFurnishCooldown = 3.5;
   private aiSocialCooldown = 6.0;
   private randomEventCooldown = 24.0;
 
@@ -1720,14 +1722,6 @@ export class AuthoritativeWorldSim {
         if (!check.ok) return { ok: false, error: check.reason };
         const def = BUILDING_CATALOG[action.typeId];
         const countSame = this.state.buildings.filter((b) => b.typeId === action.typeId).length + 1;
-        const starterFurn = def.category === 'residential'
-          ? [
-              { id: uid('f'), type: 'bed' as FurnitureType, localX: -2.2, localZ: -2.0, rotation: 0 },
-              { id: uid('f'), type: 'kitchen' as FurnitureType, localX: 1.55, localZ: -2.65, rotation: 0 },
-              { id: uid('f'), type: 'shower' as FurnitureType, localX: -2.45, localZ: 2.4, rotation: Math.PI / 2 },
-              { id: uid('f'), type: 'sofa' as FurnitureType, localX: 1.6, localZ: 2.15, rotation: Math.PI },
-            ]
-          : [];
         const stock: Record<GoodType, number> = { food: 0, goods: 0, tech: 0, energy: 0 };
         if (def.sells) def.sells.forEach((g) => (stock[g] = 10));
 
@@ -1747,7 +1741,8 @@ export class AuthoritativeWorldSim {
           revenueTotal: 0,
           salesToday: 0,
           condition: 100,
-          furniture: starterFurn,
+          furniture: [],
+          archElements: [],
           isOpen: true,
           builtBy: actorName,
           ownerSimId: null,
@@ -2112,10 +2107,9 @@ export class AuthoritativeWorldSim {
         }
         const item = ARCH_CATALOG[action.kind];
         if (!item) return { ok: false, error: 'Elemento arquitectónico desconocido.' };
-        const snapX = Math.round(action.localX * 2) / 2;
-        const snapZ = Math.round(action.localZ * 2) / 2;
         const targetFloor: 0 | 1 = action.floor === 1 && b.hasSecondFloor ? 1 : 0;
-        const check = canPlaceArchElementAt(b, action.kind, snapX, snapZ, action.rotation, targetFloor);
+        const snapped = snapArchElementPlacement(b, action.kind, action.localX, action.localZ, action.rotation, targetFloor);
+        const check = canPlaceArchElementAt(b, action.kind, snapped.localX, snapped.localZ, action.rotation, targetFloor);
         if (!check.ok) return { ok: false, error: check.reason };
 
         const charge = this.chargeHouseholdOrSim(b, item.cost, actorSim?.id ?? action.payerSimId);
@@ -2124,8 +2118,8 @@ export class AuthoritativeWorldSim {
         b.archElements.push({
           id: uid('arch'),
           kind: action.kind,
-          localX: snapX,
-          localZ: snapZ,
+          localX: snapped.localX,
+          localZ: snapped.localZ,
           rotation: action.rotation,
           floor: targetFloor,
         });
@@ -4763,12 +4757,13 @@ export class AuthoritativeWorldSim {
           const bath = home.furniture.find((f) => f.type === 'jacuzzi' || f.type === 'shower');
           go(home, 'showering', bath?.type === 'jacuzzi' ? 'En el Jacuzzi' : `Duchándose en ${home.name}`, 0.65, bath?.id);
         } else if (sim.needs.hunger < 48) {
+          const hasHomeKitchen = Boolean(home && home.furniture.some((f) => f.type === 'kitchen'));
           const foodShop = stage !== 'child' ? shops.find((s) => (s.stock.food ?? 0) >= 1 && sim.wallet >= 25) : undefined;
-          if (foodShop && Math.random() < 0.65) {
+          if (foodShop && Math.random() < (hasHomeKitchen ? 0.65 : 0.92)) {
             go(foodShop, 'shopping', `Comprando en ${foodShop.name}`, 0.8);
           } else if (home) {
             const k = home.furniture.find((f) => f.type === 'kitchen');
-            go(home, 'eating', `Cocinando en ${home.name}`, 0.85, k?.id);
+            go(home, 'eating', k ? `Cocinando en ${home.name}` : `Picando algo en ${home.name}`, 0.85, k?.id);
           }
         } else if (work && st.timeOfDay >= 8.5 && st.timeOfDay <= 16.5 && sim.needs.energy > 38) {
           go(work, 'working', `Trabajando en ${work.name}`, 3.5);
@@ -4815,6 +4810,9 @@ export class AuthoritativeWorldSim {
     if ((st.townControlMode ?? 'ai') === 'ai') {
       this.tickAiMayor(dt, power, popups, announcements);
     }
+
+    // Autonomous AI Baskis furnish & partition their own unfurnished homes as they earn money!
+    this.tickAiHomeFurnishing(dt, popups);
 
     // Tick living Pets, active House Parties, Fire Truck / Police Patrol dispatches & seasonal illnesses!
     this.tickPetsPartiesAndServices(dt, gameHours, popups, announcements);
@@ -4978,12 +4976,8 @@ export class AuthoritativeWorldSim {
       revenueTotal: 0,
       salesToday: 0,
       condition: 100,
-      furniture: [
-        { id: uid('f'), type: 'bed', localX: -2.15, localZ: -1.95, rotation: 0 },
-        { id: uid('f'), type: 'kitchen', localX: 1.55, localZ: -2.6, rotation: 0 },
-        { id: uid('f'), type: 'shower', localX: -2.4, localZ: 2.35, rotation: Math.PI / 2 },
-        { id: uid('f'), type: 'sofa', localX: 1.6, localZ: 2.15, rotation: Math.PI },
-      ],
+      furniture: [],
+      archElements: [],
       isOpen: true,
       builtBy: 'Alcaldía · Vivienda Joven',
       ownerSimId: null,
@@ -6552,6 +6546,126 @@ export class AuthoritativeWorldSim {
       if (s.autonomous && !s.isPlayable && hospital && Math.random() < gameHours * 0.35) {
         s.illness = null;
         s.needs.energy = clamp(s.needs.energy + 35, 0, 100);
+      }
+    }
+  }
+
+  /**
+   * Autonomous AI Home Furnishing: since every home starts empty & unfurnished, AI Baskis save up
+   * from their jobs and progressively furnish their own houses (and even build a connected interior
+   * bedroom wall + door!). Never modifies a human player's home.
+   */
+  private tickAiHomeFurnishing(dt: number, popups: FloatingPopup[]) {
+    this.aiFurnishCooldown -= dt;
+    if (this.aiFurnishCooldown > 0) return;
+    this.aiFurnishCooldown = 5.5;
+
+    const st = this.state;
+    const priorityWishlist: FurnitureType[] = [
+      'bed',
+      'kitchen',
+      'shower',
+      'dining_table',
+      'sofa',
+      'floor_lamp',
+      'bookshelf',
+      'tv_desk',
+      'plant',
+      'coffee_bar',
+      'easel',
+      'guitar',
+      'workbench',
+      'treadmill',
+      'ceiling_lamp',
+      'fireplace',
+      'gaming_pc',
+    ];
+
+    for (const home of st.buildings) {
+      if (BUILDING_CATALOG[home.typeId].category !== 'residential') continue;
+      const residents = st.sims.filter((s) => s.homeBuildingId === home.id);
+      if (residents.length === 0) continue;
+      // Never auto-decorate a house inhabited by a human player — let players design their own home!
+      if (residents.some((r) => Boolean(r.ownerPlayerId))) continue;
+
+      const maxItems = 8 + (home.expansionLevel ?? 0) * 3;
+      const adultBuyers = residents
+        .filter((r) => r.autonomous && r.age >= 18)
+        .sort((a, b) => b.wallet - a.wallet);
+      if (adultBuyers.length === 0) continue;
+      const buyer = adultBuyers[0];
+
+      // 1) Buy next missing essential / lifestyle furniture item out of the AI Baski's personal wallet
+      if (home.furniture.length < maxItems) {
+        const isMarried = residents.some((r) => Boolean(r.spouseId));
+        const wishlist: FurnitureType[] = isMarried ? [...priorityWishlist.slice(0, 4), 'crib', ...priorityWishlist.slice(4)] : priorityWishlist;
+        const missing = wishlist.find((t) => !home.furniture.some((f) => f.type === t));
+        if (missing) {
+          const cat = FURNITURE_CATALOG[missing];
+          if (buyer.wallet >= cat.cost + 90) {
+            const spot = findFreeFurnitureSpot(home, missing, 0, 0);
+            if (spot) {
+              buyer.wallet = Math.round((buyer.wallet - cat.cost) * 100) / 100;
+              home.furniture.push({
+                id: uid('f'),
+                type: missing,
+                localX: spot.localX,
+                localZ: spot.localZ,
+                rotation: spot.rotation,
+                floor: 0,
+              });
+              this.worldRevision += 1;
+              const def = BUILDING_CATALOG[home.typeId];
+              const c = getBuildingWorldCenter(home.gx, home.gz, def.widthCells, def.depthCells, home.rotation);
+              popups.push({
+                id: uid('pop'),
+                x: c.x,
+                y: 3.5,
+                z: c.z,
+                text: `🛋️ ${buyer.name.split(' ')[0]} compró ${cat.name.split(' ')[0]}`,
+                color: '#fbbf24',
+                createdAt: Date.now(),
+              });
+              return; // 1 AI purchase per tick cycle for crisp pacing & performance
+            }
+          }
+        }
+      }
+
+      // 2) Once the AI home has >= 4 furniture pieces and no interior partitions yet, build a connected bedroom wall + door!
+      if (home.furniture.length >= 4 && (home.archElements?.length ?? 0) === 0 && buyer.wallet >= 260) {
+        const { innerD } = getHouseInteriorSize(home);
+        const backSnap = snapArchElementPlacement(home, 'wall', -1.5, -(innerD / 2 - 1.2), Math.PI / 2, 0);
+        if (canPlaceArchElementAt(home, 'wall', backSnap.localX, backSnap.localZ, Math.PI / 2, 0).ok) {
+          if (!Array.isArray(home.archElements)) home.archElements = [];
+          buyer.wallet = Math.round((buyer.wallet - ARCH_CATALOG.wall.cost) * 100) / 100;
+          home.archElements.push({
+            id: uid('arch'),
+            kind: 'wall',
+            localX: backSnap.localX,
+            localZ: backSnap.localZ,
+            rotation: Math.PI / 2,
+            floor: 0,
+          });
+          // Chain a passable door directly onto the new wall's open end!
+          const doorSnap = snapArchElementPlacement(home, 'door', backSnap.localX, backSnap.localZ + 2.0, Math.PI / 2, 0);
+          if (
+            buyer.wallet >= ARCH_CATALOG.door.cost + 80 &&
+            canPlaceArchElementAt(home, 'door', doorSnap.localX, doorSnap.localZ, Math.PI / 2, 0).ok
+          ) {
+            buyer.wallet = Math.round((buyer.wallet - ARCH_CATALOG.door.cost) * 100) / 100;
+            home.archElements.push({
+              id: uid('arch'),
+              kind: 'door',
+              localX: doorSnap.localX,
+              localZ: doorSnap.localZ,
+              rotation: Math.PI / 2,
+              floor: 0,
+            });
+          }
+          this.worldRevision += 1;
+          return;
+        }
       }
     }
   }

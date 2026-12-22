@@ -1413,6 +1413,49 @@ export function getArchHalfExtents(kind: ArchElementKind, rotation = 0): { halfW
   };
 }
 
+function distPointToSegment2D(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const lenSq = vx * vx + vz * vz;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / lenSq));
+  return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+}
+
+function getArchSegmentEndpoints(
+  kind: ArchElementKind,
+  localX: number,
+  localZ: number,
+  rotation: number,
+): { ax: number; az: number; bx: number; bz: number; ux: number; uz: number; halfLen: number } {
+  const item = ARCH_CATALOG[kind];
+  const halfLen = item.width / 2;
+  // In Three.js rotation.y = r rotates local +X to (cos r, -sin r)
+  const ux = Math.cos(rotation);
+  const uz = -Math.sin(rotation);
+  return {
+    ax: localX - ux * halfLen,
+    az: localZ - uz * halfLen,
+    bx: localX + ux * halfLen,
+    bz: localZ + uz * halfLen,
+    ux,
+    uz,
+    halfLen,
+  };
+}
+
+/**
+ * Checks whether an interior architectural module (wall/door/window/arch/pillar) is inside the
+ * house bounds, non-duplicate, AND properly attached to either an outer house wall or an existing
+ * interior wall/column on the same floor (no floating mid-room walls!).
+ */
 export function canPlaceArchElementAt(
   b: { typeId: BuildingTypeId; expansionLevel?: number; archElements?: ArchElementItem[] },
   kind: ArchElementKind,
@@ -1423,25 +1466,153 @@ export function canPlaceArchElementAt(
 ): { ok: boolean; reason?: string } {
   const { innerW, innerD } = getHouseInteriorSize(b);
   const { halfW, halfD } = getArchHalfExtents(kind, rotation);
-  const margin = 0.14;
+  // Outer perimeter wall inner plaster face sits at innerW/2 - 0.22; allow flush contact up to innerW/2 - 0.14
+  const wallLimitX = innerW / 2 - 0.12;
+  const wallLimitZ = innerD / 2 - 0.12;
   if (
-    localX - halfW < -innerW / 2 + margin ||
-    localX + halfW > innerW / 2 - margin ||
-    localZ - halfD < -innerD / 2 + margin ||
-    localZ + halfD > innerD / 2 - margin
+    localX - halfW < -wallLimitX ||
+    localX + halfW > wallLimitX ||
+    localZ - halfD < -wallLimitZ ||
+    localZ + halfD > wallLimitZ
   ) {
     return { ok: false, reason: 'Sobresale fuera de los muros exteriores de la casa.' };
   }
-  const existing = b.archElements ?? [];
-  for (const el of existing) {
-    if ((el.floor ?? 0) !== floor) continue;
+
+  const sameFloor = (b.archElements ?? []).filter((el) => (el.floor ?? 0) === floor);
+  for (const el of sameFloor) {
     const dist = Math.hypot(el.localX - localX, el.localZ - localZ);
     const sameAxis = Math.abs(Math.sin(el.rotation - rotation)) < 0.2;
-    if (dist < 0.35 && sameAxis) {
+    if (dist < 0.45 && sameAxis) {
       return { ok: false, reason: 'Ya hay un elemento arquitectónico exactamente ahí.' };
     }
   }
-  return { ok: true };
+
+  // Mandatory attachment check: MUST connect to an outer house wall OR an existing interior wall/pillar!
+  const innerFaceX = innerW / 2 - 0.22;
+  const innerFaceZ = innerD / 2 - 0.22;
+  const wallTol = 0.24;
+  const touchesOuterWall =
+    Math.abs(localX - halfW - -innerFaceX) <= wallTol ||
+    Math.abs(localX + halfW - innerFaceX) <= wallTol ||
+    Math.abs(localZ - halfD - -innerFaceZ) <= wallTol ||
+    Math.abs(localZ + halfD - innerFaceZ) <= wallTol ||
+    localX - halfW <= -innerFaceX + 0.08 ||
+    localX + halfW >= innerFaceX - 0.08 ||
+    localZ - halfD <= -innerFaceZ + 0.08 ||
+    localZ + halfD >= innerFaceZ - 0.08;
+
+  if (touchesOuterWall) return { ok: true };
+
+  const seg = getArchSegmentEndpoints(kind, localX, localZ, rotation);
+  const testPts: Array<[number, number]> =
+    kind === 'pillar'
+      ? [[localX, localZ]]
+      : [
+          [seg.ax, seg.az],
+          [seg.bx, seg.bz],
+          [localX, localZ],
+        ];
+
+  for (const el of sameFloor) {
+    const oSeg = getArchSegmentEndpoints(el.kind, el.localX, el.localZ, el.rotation);
+    for (const [px, pz] of testPts) {
+      const d =
+        el.kind === 'pillar'
+          ? Math.hypot(px - el.localX, pz - el.localZ)
+          : distPointToSegment2D(px, pz, oSeg.ax, oSeg.az, oSeg.bx, oSeg.bz);
+      if (d <= 0.36) {
+        return { ok: true };
+      }
+    }
+    // Also check if an existing endpoint touches our new segment (T-junction)
+    if (kind !== 'pillar') {
+      const d1 = distPointToSegment2D(oSeg.ax, oSeg.az, seg.ax, seg.az, seg.bx, seg.bz);
+      const d2 = distPointToSegment2D(oSeg.bx, oSeg.bz, seg.ax, seg.az, seg.bx, seg.bz);
+      if (d1 <= 0.36 || d2 <= 0.36) {
+        return { ok: true };
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    reason: 'Debe enganchar con una pared exterior o con otra pared/columna existente.',
+  };
+}
+
+/**
+ * Magnetic snapping helper for interior walls, doors, windows, arches & pillars:
+ * cleanly snaps endpoints flush against outer house walls OR existing interior walls/corners!
+ */
+export function snapArchElementPlacement(
+  b: { typeId: BuildingTypeId; expansionLevel?: number; archElements?: ArchElementItem[] },
+  kind: ArchElementKind,
+  rawX: number,
+  rawZ: number,
+  rotation = 0,
+  floor: 0 | 1 = 0,
+): { localX: number; localZ: number; snapped: boolean } {
+  const { innerW, innerD } = getHouseInteriorSize(b);
+  const { halfW, halfD } = getArchHalfExtents(kind, rotation);
+  const innerFaceX = innerW / 2 - 0.22;
+  const innerFaceZ = innerD / 2 - 0.22;
+  const baseX = Math.round(rawX * 2) / 2;
+  const baseZ = Math.round(rawZ * 2) / 2;
+
+  const ux = Math.cos(rotation);
+  const uz = -Math.sin(rotation);
+  const halfLen = ARCH_CATALOG[kind].width / 2;
+
+  const candidates: Array<{ x: number; z: number; dist: number }> = [];
+  const consider = (cx: number, cz: number, maxSnapDist: number) => {
+    const rx = Number(cx.toFixed(2));
+    const rz = Number(cz.toFixed(2));
+    const d = Math.hypot(rx - rawX, rz - rawZ);
+    if (d <= maxSnapDist && canPlaceArchElementAt(b, kind, rx, rz, rotation, floor).ok) {
+      candidates.push({ x: rx, z: rz, dist: d });
+    }
+  };
+
+  // 1) Snap endpoints/sides flush onto existing interior walls/doors/windows/pillars on this floor
+  const sameFloor = (b.archElements ?? []).filter((el) => (el.floor ?? 0) === floor);
+  for (const el of sameFloor) {
+    const oSeg = getArchSegmentEndpoints(el.kind, el.localX, el.localZ, el.rotation);
+    const anchors: Array<[number, number]> =
+      el.kind === 'pillar'
+        ? [[el.localX, el.localZ]]
+        : [
+            [oSeg.ax, oSeg.az],
+            [oSeg.bx, oSeg.bz],
+            [el.localX, el.localZ],
+          ];
+    for (const [ax, az] of anchors) {
+      if (kind === 'pillar') {
+        consider(ax, az, 0.85);
+      } else {
+        // Endpoint A touches anchor
+        consider(ax + ux * halfLen, az + uz * halfLen, 1.05);
+        // Endpoint B touches anchor
+        consider(ax - ux * halfLen, az - uz * halfLen, 1.05);
+        // Midpoint crosses anchor (T-junction)
+        consider(ax, az, 0.85);
+      }
+    }
+  }
+
+  // 2) Snap flush against any of the 4 outer perimeter walls (0.5m along the wall, flush perpendicular!)
+  const clampZ = Math.max(-(innerFaceZ - halfD), Math.min(innerFaceZ - halfD, baseZ));
+  const clampX = Math.max(-(innerFaceX - halfW), Math.min(innerFaceX - halfW, baseX));
+  consider(-innerFaceX + halfW, clampZ, 1.25);
+  consider(innerFaceX - halfW, clampZ, 1.25);
+  consider(clampX, -innerFaceZ + halfD, 1.25);
+  consider(clampX, innerFaceZ - halfD, 1.25);
+
+  if (candidates.length > 0) {
+    candidates.sort((a, c) => a.dist - c.dist);
+    return { localX: candidates[0].x, localZ: candidates[0].z, snapped: true };
+  }
+
+  return { localX: baseX, localZ: baseZ, snapped: false };
 }
 
 /** Daily municipal rent paid by tenants living in an Alcaldía-owned house (scales with house m² size!) */

@@ -42,6 +42,13 @@ const WARM_GLOW_MAT = new THREE.MeshStandardMaterial({
   emissiveIntensity: 0.8,
   roughness: 0.3,
 });
+// Cached shared materials across furniture, walls & gardens (cuts WebGL shader compiles & GC overhead!)
+const FABRIC_BLUE_MAT = new THREE.MeshStandardMaterial({ color: '#3b82f6', roughness: 0.88 });
+const FABRIC_WARM_MAT = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.88 });
+const CERAMIC_MAT = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.08 });
+const CHROME_MAT = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.2, metalness: 0.85 });
+const BRASS_MAT = new THREE.MeshStandardMaterial({ color: '#d4a038', roughness: 0.25, metalness: 0.85 });
+const HEDGE_MAT = new THREE.MeshStandardMaterial({ color: '#2f6d34', roughness: 0.88 });
 
 function addShadow(mesh: THREE.Object3D, cast = true, receive = true) {
   mesh.castShadow = cast;
@@ -62,10 +69,10 @@ function buildFurnitureMesh(
   g.rotation.y = item.rotation;
 
   const woodMat = tex.mats.woodWarm;
-  const fabricBlue = new THREE.MeshStandardMaterial({ color: '#3b82f6', roughness: 0.88 });
-  const fabricWarm = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.88 });
-  const ceramicMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.08 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.2, metalness: 0.85 });
+  const fabricBlue = FABRIC_BLUE_MAT;
+  const fabricWarm = FABRIC_WARM_MAT;
+  const ceramicMat = CERAMIC_MAT;
+  const chromeMat = CHROME_MAT;
 
   switch (item.type) {
     case 'bed': {
@@ -687,12 +694,12 @@ function buildArchElementMesh(
   g.rotation.y = el.rotation;
 
   const h = 2.55;
-  const w = 2.0;
+  const w = 2.04; // slight 0.04m seam overlap so flush outer-wall & wall-to-wall joints seal with zero cracks!
   const t = 0.22;
   const wallMat = customWallMat ?? tex.mats.plasterCream;
   const woodMat = tex.mats.woodWarm;
   const stoneMat = tex.mats.limestone;
-  const brassMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.25, metalness: 0.85 });
+  const brassMat = BRASS_MAT;
 
   if (el.kind === 'wall') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, t), wallMat);
@@ -1007,7 +1014,7 @@ export function createBuildingMesh(
     gardenGroup.add(frontPath);
 
     // Low charming stone-and-hedge garden perimeter fence with open front gate (never touches road!)
-    const hedgeMat = new THREE.MeshStandardMaterial({ color: '#2f6d34', roughness: 0.88 });
+    const hedgeMat = HEDGE_MAT;
     const postMat = tex.mats.limestone;
     const fHalfW = worldW / 2 - 0.22;
     const fHalfD = worldD / 2 - 0.22;

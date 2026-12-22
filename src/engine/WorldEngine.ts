@@ -20,6 +20,7 @@ import {
   isAsteNagusiaActive,
   isBuiltInRoadCell,
   normalizeUnlockedSectors,
+  snapArchElementPlacement,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { ArchElementKind, Building, BuildingTypeId, FurnitureType, GraphicsQuality, WorldHazardEffect } from '../types/game';
@@ -198,6 +199,7 @@ export class WorldEngine {
   private lastWorldRevision = -1;
   private lastCameraRequestId = -1;
   private lastQuality: GraphicsQuality = 'high';
+  private shadowFrameCounter = 0;
   private lastPopupCount = 0;
   private lastUnlockedSectorsKey = '';
   private openCutawayIds = new Set<string>();
@@ -223,8 +225,12 @@ export class WorldEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(initW, initH);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : 1.5));
+    this.renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, quality === 'high' ? 1.5 : quality === 'medium' ? 1.15 : 1),
+    );
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
@@ -331,18 +337,29 @@ export class WorldEngine {
     const renderPass = new RenderPass(this.scene, this.camera);
     composer.addPass(renderPass);
 
-    // Real Ground-Truth Ambient Occlusion (GTAO) contact shadows in wall corners, under furniture & building bases!
+    // Half-resolution Ground-Truth Ambient Occlusion (GTAO): same soft contact shadows at ~75% lower GPU cost!
     if (quality === 'high' && isWebGL2) {
-      const gtaoPass = new GTAOPass(this.scene, this.camera, Math.max(1, w), Math.max(1, h));
+      const gtaoW = Math.max(1, Math.floor(w * 0.5));
+      const gtaoH = Math.max(1, Math.floor(h * 0.5));
+      const gtaoPass = new GTAOPass(this.scene, this.camera, gtaoW, gtaoH);
       gtaoPass.output = GTAOPass.OUTPUT.Default;
-      gtaoPass.blendIntensity = 0.48;
+      gtaoPass.blendIntensity = 0.46;
       gtaoPass.updateGtaoMaterial({
         radius: 0.72,
         distanceExponent: 1.4,
         thickness: 1.0,
         scale: 1.0,
-        samples: 12,
+        samples: 8,
         distanceFallOff: 0.9,
+      });
+      gtaoPass.updatePdMaterial({
+        lumaPhi: 10,
+        depthPhi: 2,
+        normalPhi: 3,
+        radius: 4,
+        radiusExponent: 1,
+        rings: 2,
+        samples: 8,
       });
       composer.addPass(gtaoPass);
       this.gtaoPass = gtaoPass;
@@ -788,6 +805,9 @@ export class WorldEngine {
       this.composer.setPixelRatio(this.renderer.getPixelRatio());
       this.composer.setSize(w, h);
     }
+    if (this.gtaoPass) {
+      this.gtaoPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    }
     if (this.bloomPass) {
       this.bloomPass.resolution.set(w, h);
     }
@@ -1145,11 +1165,10 @@ export class WorldEngine {
     localRot: number,
   ) {
     const floor = useGameStore.getState().activeInteriorFloor;
-    const snapX = Math.round(localX * 2) / 2;
-    const snapZ = Math.round(localZ * 2) / 2;
+    const snapped = snapArchElementPlacement(b, kind, localX, localZ, localRot, floor);
     const cat = ARCH_CATALOG[kind];
-    const check = canPlaceArchElementAt(b, kind, snapX, snapZ, localRot, floor);
-    const worldPt = this.localToWorld(b, snapX, snapZ);
+    const check = canPlaceArchElementAt(b, kind, snapped.localX, snapped.localZ, localRot, floor);
+    const worldPt = this.localToWorld(b, snapped.localX, snapped.localZ);
     const h = 2.65;
     const floorY = floor === 1 && b.hasSecondFloor ? 2.86 : 0;
 
@@ -1248,16 +1267,22 @@ export class WorldEngine {
         }
       }
 
-      // 2A-bis. Building interior architectural walls, doors, windows, arches & pillars
+      // 2A-bis. Building interior architectural walls, doors, windows, arches & pillars (magnetically snapped!)
       if (store.archToolKind && openBuilding) {
         const hit = this.raycastGround();
         if (hit) {
           const { localX, localZ } = this.worldToLocal(openBuilding, hit.x, hit.z);
-          const snapX = Math.round(localX * 2) / 2;
-          const snapZ = Math.round(localZ * 2) / 2;
           const rotRad = (store.furnitureRotation * Math.PI) / 2;
-          this.updateArchGhost(openBuilding, store.archToolKind, snapX, snapZ, rotRad);
-          store.placeArchElement(openBuilding.id, store.archToolKind, snapX, snapZ, rotRad);
+          const snapped = snapArchElementPlacement(
+            openBuilding,
+            store.archToolKind,
+            localX,
+            localZ,
+            rotRad,
+            store.activeInteriorFloor,
+          );
+          this.updateArchGhost(openBuilding, store.archToolKind, snapped.localX, snapped.localZ, rotRad);
+          store.placeArchElement(openBuilding.id, store.archToolKind, snapped.localX, snapped.localZ, rotRad);
         }
         return;
       }
@@ -1687,8 +1712,16 @@ export class WorldEngine {
       this.camDistance,
       season,
       asteNagusia,
+      freshState.mode === 'interior',
     );
     const nightFactor = mood.nightFactor;
+
+    // Smart shadow-map update throttling (50–75% fewer full-scene shadow passes per second!)
+    this.shadowFrameCounter++;
+    const shadowStride = this.lastQuality === 'high' ? 2 : this.lastQuality === 'medium' ? 3 : 4;
+    if (this.shadowFrameCounter === 1 || this.shadowFrameCounter % shadowStride === 0 || freshState.worldRevision !== this.lastWorldRevision) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     // Update 3D procedural ambient soundscape (rain, La Ría seagulls, city murmur) & relaxing music
     soundManager.updateAmbience({
