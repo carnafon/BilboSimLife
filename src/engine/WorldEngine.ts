@@ -6,11 +6,12 @@ import {
   canPlaceFurnitureAt,
   getBuildingWorldCenter,
   getHouseInteriorSize,
+  getRotatedFootprint,
   getUnlockedWorldBounds,
   normalizeUnlockedSectors,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
-import { Building, BuildingTypeId, FurnitureType, GraphicsQuality } from '../types/game';
+import { Building, BuildingTypeId, FurnitureType, GraphicsQuality, WorldHazardEffect } from '../types/game';
 import { TextureLibrary } from './textures';
 import { BuildingMeshHandle, createBuildingMesh } from './BuildingMeshFactory';
 import { SimVisualRig, animateSimRig, createSimRig, hashAppearance } from './SimMeshFactory';
@@ -68,11 +69,22 @@ export class WorldEngine {
   private simRigs = new Map<string, SimVisualRig>();
   private deliveryMeshes = new Map<string, VehicleVisual>();
   private schoolBusVisual: SchoolBusVisual | null = null;
+  private hazardVisuals = new Map<
+    string,
+    {
+      group: THREE.Group;
+      light: THREE.PointLight;
+      effect: WorldHazardEffect;
+      meteorObj?: THREE.Object3D;
+      blastRing?: THREE.Mesh;
+    }
+  >();
   private ambientCars: AmbientCar[] = [];
 
   private buildingsGroup = new THREE.Group();
   private simsGroup = new THREE.Group();
   private vehiclesGroup = new THREE.Group();
+  private hazardsGroup = new THREE.Group();
 
   // Build ghost preview + ground click marker
   private buildGhost: THREE.Mesh;
@@ -164,7 +176,7 @@ export class WorldEngine {
     this.textures = new TextureLibrary(maxAniso);
     this.env = buildBilbaoEnvironment(this.scene, this.renderer, this.textures, quality);
 
-    this.scene.add(this.buildingsGroup, this.simsGroup, this.vehiclesGroup);
+    this.scene.add(this.buildingsGroup, this.simsGroup, this.vehiclesGroup, this.hazardsGroup);
 
     // Subtle build-mode grid overlay
     this.buildGridHelper = new THREE.GridHelper(112, 28, '#38bdf8', '#475569');
@@ -353,6 +365,159 @@ export class WorldEngine {
     vis.passengerHeads.forEach((head, idx) => {
       head.visible = idx < count;
     });
+  }
+
+  private syncHazardEffects() {
+    const effects = useGameStore.getState().hazardEffects ?? [];
+    const now = Date.now();
+    const activeIds = new Set(effects.filter((e) => now - e.createdAt < e.durationMs).map((e) => e.id));
+
+    for (const [id, item] of this.hazardVisuals.entries()) {
+      if (!activeIds.has(id)) {
+        this.hazardsGroup.remove(item.group);
+        this.hazardVisuals.delete(id);
+      }
+    }
+
+    for (const eff of effects) {
+      if (!activeIds.has(eff.id)) continue;
+      let vis = this.hazardVisuals.get(eff.id);
+      if (!vis) {
+        const g = new THREE.Group();
+        g.position.set(eff.x, 0, eff.z);
+        const light = new THREE.PointLight('#bae6fd', 24, 52, 1.4);
+        light.position.set(0, 6, 0);
+        g.add(light);
+
+        let meteorObj: THREE.Object3D | undefined;
+        let blastRing: THREE.Mesh | undefined;
+
+        if (eff.kind === 'lightning') {
+          const boltMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.96 });
+          const glowMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.55 });
+          let prevX = 0;
+          let prevZ = 0;
+          const segs = 10;
+          for (let i = 0; i < segs; i++) {
+            const y0 = (i / segs) * 34;
+            const y1 = ((i + 1) / segs) * 34;
+            const nextX = i === segs - 1 ? 0 : (Math.random() - 0.5) * 2.4;
+            const nextZ = i === segs - 1 ? 0 : (Math.random() - 0.5) * 2.4;
+            const dx = nextX - prevX;
+            const dy = y1 - y0;
+            const dz = nextZ - prevZ;
+            const len = Math.hypot(dx, dy, dz);
+            const core = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, len, 6), boltMat);
+            const halo = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, len, 6), glowMat);
+            const mid = new THREE.Vector3((prevX + nextX) / 2, (y0 + y1) / 2, (prevZ + nextZ) / 2);
+            const dir = new THREE.Vector3(dx, dy, dz).normalize();
+            const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+            core.position.copy(mid);
+            core.quaternion.copy(quat);
+            halo.position.copy(mid);
+            halo.quaternion.copy(quat);
+            g.add(core, halo);
+            prevX = nextX;
+            prevZ = nextZ;
+          }
+          const ringGeo = new THREE.RingGeometry(0.4, 1.4, 24);
+          ringGeo.rotateX(-Math.PI / 2);
+          blastRing = new THREE.Mesh(
+            ringGeo,
+            new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+          );
+          blastRing.position.y = 0.16;
+          g.add(blastRing);
+          light.color.set('#e0f2fe');
+          light.intensity = 48;
+        } else if (eff.kind === 'meteor') {
+          const mg = new THREE.Group();
+          const rock = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.95, 1),
+            new THREE.MeshStandardMaterial({ color: '#7c2d12', emissive: '#ea580c', emissiveIntensity: 2.0, roughness: 0.6 }),
+          );
+          const tail = new THREE.Mesh(
+            new THREE.ConeGeometry(1.15, 7.5, 10),
+            new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0.72 }),
+          );
+          tail.position.y = 4.0;
+          mg.add(rock, tail);
+          mg.rotation.z = -0.35;
+          mg.position.set(12, 34, -8);
+          g.add(mg);
+          meteorObj = mg;
+
+          const ringGeo = new THREE.RingGeometry(0.5, 2.0, 24);
+          ringGeo.rotateX(-Math.PI / 2);
+          blastRing = new THREE.Mesh(
+            ringGeo,
+            new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+          );
+          blastRing.position.y = 0.18;
+          blastRing.visible = false;
+          g.add(blastRing);
+          light.color.set('#fb923c');
+        } else if (eff.kind === 'fire') {
+          const flameMat = new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.85 });
+          const innerMat = new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.9 });
+          for (let i = 0; i < 5; i++) {
+            const ang = (i / 5) * Math.PI * 2;
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.9, 8), i % 2 === 0 ? flameMat : innerMat);
+            cone.position.set(Math.cos(ang) * 0.45, 0.95, Math.sin(ang) * 0.45);
+            g.add(cone);
+          }
+          light.color.set('#f97316');
+          light.position.y = 2.2;
+        } else {
+          // electric_shock
+          const sparkMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.9 });
+          for (let i = 0; i < 6; i++) {
+            const ang = (i / 6) * Math.PI * 2;
+            const arc = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.3, 0.1), sparkMat);
+            arc.position.set(Math.cos(ang) * 0.55, 1.15, Math.sin(ang) * 0.55);
+            arc.rotation.set(Math.random(), ang, (Math.random() - 0.5) * 1.2);
+            g.add(arc);
+          }
+          light.color.set('#38bdf8');
+          light.position.y = 2.0;
+        }
+
+        this.hazardsGroup.add(g);
+        vis = { group: g, light, effect: eff, meteorObj, blastRing };
+        this.hazardVisuals.set(eff.id, vis);
+      }
+
+      const t = Math.max(0, Math.min(1, (now - eff.createdAt) / Math.max(100, eff.durationMs)));
+      if (eff.kind === 'lightning') {
+        const flicker = t < 0.35 ? (Math.sin(t * 90) > -0.2 ? 1 : 0.2) : Math.max(0, 1 - (t - 0.35) / 0.65);
+        vis.light.intensity = 52 * flicker;
+        if (vis.blastRing) {
+          vis.blastRing.scale.setScalar(1 + t * 3.8);
+          (vis.blastRing.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+        }
+      } else if (eff.kind === 'meteor') {
+        if (t < 0.32 && vis.meteorObj) {
+          const p = t / 0.32;
+          vis.meteorObj.position.set(12 * (1 - p), 34 * (1 - p) + 0.5, -8 * (1 - p));
+          vis.light.intensity = 28;
+        } else {
+          if (vis.meteorObj) vis.meteorObj.visible = false;
+          if (vis.blastRing) {
+            const bt = (t - 0.32) / 0.68;
+            vis.blastRing.visible = true;
+            vis.blastRing.scale.setScalar(1 + bt * 5.2);
+            (vis.blastRing.material as THREE.MeshBasicMaterial).opacity = (1 - bt) * 0.9;
+            vis.light.intensity = 42 * (1 - bt);
+          }
+        }
+      } else if (eff.kind === 'fire') {
+        vis.group.scale.y = 0.85 + Math.sin(this.elapsed * 22) * 0.25;
+        vis.light.intensity = (1 - t * 0.7) * (16 + Math.sin(this.elapsed * 28) * 6);
+      } else {
+        vis.group.rotation.y += 0.25;
+        vis.light.intensity = (1 - t) * (Math.sin(this.elapsed * 45) > 0 ? 28 : 4);
+      }
+    }
   }
 
   private syncDeliveries(nightFactor: number) {
@@ -584,8 +749,9 @@ export class WorldEngine {
         const hit = this.raycastGround();
         if (hit) {
           const def = BUILDING_CATALOG[store.buildToolType];
-          const gx = Math.round(hit.x / CELL_SIZE - (def.widthCells - 1) / 2);
-          const gz = Math.round(hit.z / CELL_SIZE - (def.depthCells - 1) / 2);
+          const fp = getRotatedFootprint(def, store.buildRotation);
+          const gx = Math.round(hit.x / CELL_SIZE - (fp.widthCells - 1) / 2);
+          const gz = Math.round(hit.z / CELL_SIZE - (fp.depthCells - 1) / 2);
           this.hoverCell = { gx, gz };
           this.updateBuildGhost(store.buildToolType, gx, gz);
         }
@@ -675,7 +841,7 @@ export class WorldEngine {
 
   private worldToLocal(b: Building, worldX: number, worldZ: number) {
     const def = BUILDING_CATALOG[b.typeId];
-    const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+    const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
     const dx = worldX - center.x;
     const dz = worldZ - center.z;
     const angle = (b.rotation * Math.PI) / 2;
@@ -689,7 +855,7 @@ export class WorldEngine {
 
   private localToWorld(b: Building, localX: number, localZ: number) {
     const def = BUILDING_CATALOG[b.typeId];
-    const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+    const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
     const angle = (b.rotation * Math.PI) / 2;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
@@ -701,12 +867,12 @@ export class WorldEngine {
 
   private updateBuildGhost(typeId: BuildingTypeId, gx: number, gz: number) {
     const def = BUILDING_CATALOG[typeId];
-    const center = getBuildingWorldCenter(gx, gz, def.widthCells, def.depthCells);
     const store = useGameStore.getState();
-    const check = store.canPlaceBuilding(typeId, gx, gz);
+    const center = getBuildingWorldCenter(gx, gz, def.widthCells, def.depthCells, store.buildRotation);
+    const check = store.canPlaceBuilding(typeId, gx, gz, store.buildRotation);
 
     this.buildGhost.visible = true;
-    const h = typeId === 'road_tile' ? 0.35 : def.category === 'civic' ? 1.0 : 5.0;
+    const h = typeId === 'road_tile' ? 0.35 : def.category === 'civic' && !def.hasInterior ? 1.0 : 5.0;
     this.buildGhost.scale.set(def.widthCells * CELL_SIZE - 0.2, h, def.depthCells * CELL_SIZE - 0.2);
     this.buildGhost.position.set(center.x, h / 2 + 0.1, center.z);
     this.buildGhost.rotation.y = (store.buildRotation * Math.PI) / 2;
@@ -745,8 +911,9 @@ export class WorldEngine {
       const hit = this.raycastGround();
       if (!hit) return;
       const def = BUILDING_CATALOG[store.buildToolType];
-      const gx = Math.round(hit.x / CELL_SIZE - (def.widthCells - 1) / 2);
-      const gz = Math.round(hit.z / CELL_SIZE - (def.depthCells - 1) / 2);
+      const fp = getRotatedFootprint(def, store.buildRotation);
+      const gx = Math.round(hit.x / CELL_SIZE - (fp.widthCells - 1) / 2);
+      const gz = Math.round(hit.z / CELL_SIZE - (fp.depthCells - 1) / 2);
 
       if (isTouch) {
         const pending = store.pendingBuildPlacement;
@@ -1266,7 +1433,7 @@ export class WorldEngine {
       const openB = freshState.buildings.find((x) => x.id === freshState.interiorBuildingId);
       if (openB && (openB.expansionLevel ?? 0) > 0) {
         const def = BUILDING_CATALOG[openB.typeId];
-        const c = getBuildingWorldCenter(openB.gx, openB.gz, def.widthCells, def.depthCells);
+        const c = getBuildingWorldCenter(openB.gx, openB.gz, def.widthCells, def.depthCells, openB.rotation);
         const { innerW, innerD } = getHouseInteriorSize(openB);
         const rotated = openB.rotation % 2 === 1;
         openHouseBounds = {
@@ -1309,9 +1476,10 @@ export class WorldEngine {
         const other = freshState.buildings.find((x) => x.id === id);
         if (other && other.typeId !== 'road_tile') {
           const oDef = BUILDING_CATALOG[other.typeId];
-          const oc = getBuildingWorldCenter(other.gx, other.gz, oDef.widthCells, oDef.depthCells);
-          const ohw = (oDef.widthCells * CELL_SIZE) / 2;
-          const ohd = (oDef.depthCells * CELL_SIZE) / 2;
+          const oFp = getRotatedFootprint(oDef, other.rotation);
+          const oc = getBuildingWorldCenter(other.gx, other.gz, oDef.widthCells, oDef.depthCells, other.rotation);
+          const ohw = (oFp.widthCells * CELL_SIZE) / 2;
+          const ohd = (oFp.depthCells * CELL_SIZE) / 2;
           if (
             Math.abs(oc.x - openHouseBounds.cx) < openHouseBounds.hw + ohw &&
             Math.abs(oc.z - openHouseBounds.cz) < openHouseBounds.hd + ohd
@@ -1387,8 +1555,9 @@ export class WorldEngine {
       );
     }
 
-    // Update school bus, delivery trucks & ambient cars
+    // Update school bus, 3D hazard effects (lightning/meteor/fire/shock), delivery trucks & ambient cars
     this.syncSchoolBus(nightFactor, dt);
+    this.syncHazardEffects();
     this.syncDeliveries(nightFactor);
     const trafficSpeedScale = freshState.simSpeed === 0 ? 0 : 0.7 + freshState.simSpeed * 0.3;
     for (const car of this.ambientCars) {

@@ -152,6 +152,10 @@ export interface Sim {
   vitalDanger?: 'hunger' | 'energy' | 'neglect' | null;
   /** In-game day of last child birth (prevents rapid duplicate births for AI couples) */
   lastBabyDay?: number;
+  /** Personal bank savings earning daily interest */
+  bankSavings?: number;
+  /** Shares owned in the local Índice BilboSim stock market */
+  stockShares?: number;
   ownerPlayerId?: string;
   ownerPlayerName?: string;
   ownerColor?: string;
@@ -310,7 +314,47 @@ export interface FloatingPopup {
   createdAt: number;
 }
 
-export type DeathCause = 'vejez' | 'inanicion' | 'agotamiento' | 'colapso_vital';
+export type DeathCause =
+  | 'vejez'
+  | 'inanicion'
+  | 'agotamiento'
+  | 'colapso_vital'
+  | 'rayo'
+  | 'meteorito'
+  | 'electrocucion'
+  | 'incendio'
+  | 'accidente';
+
+export type EconomicCycle = 'auge' | 'estable' | 'inflacion' | 'recesion';
+
+export interface MunicipalPolicies {
+  educationGrant: boolean;
+  industrySubsidy: boolean;
+  commercePromo: boolean;
+  greenEnergyBonus: boolean;
+}
+
+export interface TownEconomyState {
+  cycle: EconomicCycle;
+  cycleDaysLeft: number;
+  inflationRate: number;
+  costOfLivingMult: number;
+  marketPrices: Record<GoodType, number>;
+  loanBalance: number;
+  loanInterestRate: number;
+  policies: MunicipalPolicies;
+  bilboIndexPrice: number;
+  bilboIndexChangePct: number;
+}
+
+export interface WorldHazardEffect {
+  id: string;
+  kind: 'lightning' | 'meteor' | 'fire' | 'electric_shock';
+  x: number;
+  z: number;
+  createdAt: number;
+  durationMs: number;
+}
 
 export interface MemorialRecord {
   id: string;
@@ -380,12 +424,18 @@ export interface GameStateData {
   memorials?: MemorialRecord[];
   /** Synchronized 3D school bus picking up and dropping off children house-by-house */
   schoolBus?: SchoolBusState;
+  /** Deep town macroeconomic engine (cycles, dynamic prices, policies, loans, stock index) */
+  economy?: TownEconomyState;
+  /** Ephemeral 3D visual effects for lethal/dramatic random events (lightning, meteor, fire, shock) */
+  hazardEffects?: WorldHazardEffect[];
   dailyStats: {
     shopRevenue: number;
     industryExportRevenue: number;
     taxIncome: number;
     baskiTaxIncome?: number;
     sectorTaxPaid?: number;
+    policyCostPaid?: number;
+    loanInterestPaid?: number;
     upkeepPaid: number;
     itemsSold: number;
     goodsProduced: number;

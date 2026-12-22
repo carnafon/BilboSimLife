@@ -18,7 +18,21 @@ const DEATH_CAUSE_LABEL: Record<DeathCause, string> = {
   inanicion: 'Hambre extrema (inanición)',
   agotamiento: 'Agotamiento extremo',
   colapso_vital: 'Colapso por necesidades críticas',
+  rayo: 'Fulminado/a por un rayo',
+  meteorito: 'Impacto de meteorito',
+  electrocucion: 'Descarga eléctrica doméstica',
+  incendio: 'Incendio doméstico',
+  accidente: 'Accidente laboral',
 };
+
+function deathCauseIcon(cause: DeathCause): string {
+  if (cause === 'vejez') return '🕊️';
+  if (cause === 'rayo' || cause === 'electrocucion') return '⚡';
+  if (cause === 'meteorito') return '☄️';
+  if (cause === 'incendio') return '🔥';
+  if (cause === 'accidente') return '🏗️';
+  return '💔';
+}
 
 const STAGE_LABEL: Record<LifeStage, string> = {
   child: 'Niño/a Baski',
@@ -77,7 +91,7 @@ export const SocialFamilyModal: React.FC = () => {
                 >
                   <div>
                     <div className="font-bold text-white">
-                      {m.cause === 'vejez' ? '🕊️' : '💔'} {m.name}
+                      {deathCauseIcon(m.cause)} {m.name}
                     </div>
                     <div className="text-[11px] text-slate-400">
                       {m.roleTitle} · {DEATH_CAUSE_LABEL[m.cause] ?? 'Vejez natural'}
@@ -370,7 +384,7 @@ export const SocialFamilyModal: React.FC = () => {
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-slate-200 truncate">
-                        {m.cause === 'vejez' ? '🕊️' : '💔'} {m.name}
+                        {deathCauseIcon(m.cause)} {m.name}
                       </div>
                       <div className="text-[10px] text-slate-500 truncate">
                         {m.roleTitle} · {DEATH_CAUSE_LABEL[m.cause] ?? 'Vejez natural'}

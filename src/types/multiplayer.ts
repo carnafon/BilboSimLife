@@ -4,6 +4,7 @@ import {
   FloatingPopup,
   FurnitureType,
   GameStateData,
+  MunicipalPolicies,
   TownControlMode,
   WeatherType,
 } from './game';
@@ -119,7 +120,15 @@ export type ClientAction =
   | { type: 'setSimSpeed'; speed: 0 | 1 | 2 | 4 }
   | { type: 'setTaxRate'; rate: number }
   | { type: 'setTownControlMode'; mode: TownControlMode }
-  | { type: 'unlockMapSector'; sx: number; sz: number };
+  | { type: 'unlockMapSector'; sx: number; sz: number }
+  | { type: 'togglePolicy'; policy: keyof MunicipalPolicies }
+  | { type: 'municipalLoan'; mode: 'borrow' | 'repay'; amount: number }
+  | {
+      type: 'baskiFinance';
+      simId: string;
+      operation: 'deposit_savings' | 'withdraw_savings' | 'buy_stock' | 'sell_stock';
+      amount: number;
+    };
 
 export interface RoomJoinedPayload {
   server: PersistentServerMeta;

@@ -15,7 +15,7 @@ export const ZoneShortcuts: React.FC = () => {
   const focusSchool = () => {
     if (!school) return;
     const def = BUILDING_CATALOG[school.typeId];
-    const c = getBuildingWorldCenter(school.gx, school.gz, def.widthCells, def.depthCells);
+    const c = getBuildingWorldCenter(school.gx, school.gz, def.widthCells, def.depthCells, school.rotation);
     requestCameraFocus(c.x, c.z, 30, 0.85);
   };
 

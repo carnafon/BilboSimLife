@@ -634,7 +634,7 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   const def = BUILDING_CATALOG[building.typeId];
   const worldW = def.widthCells * CELL_SIZE;
   const worldD = def.depthCells * CELL_SIZE;
-  const center = getBuildingWorldCenter(building.gx, building.gz, def.widthCells, def.depthCells);
+  const center = getBuildingWorldCenter(building.gx, building.gz, def.widthCells, def.depthCells, building.rotation);
 
   const root = new THREE.Group();
   root.position.set(center.x, 0, center.z);

@@ -33,6 +33,11 @@ const DEATH_CAUSE_PHRASE: Record<DeathCause, string> = {
   inanicion: 'falleció por hambre extrema',
   agotamiento: 'falleció por agotamiento extremo',
   colapso_vital: 'falleció por abandono de necesidades críticas',
+  rayo: 'fue fulminado/a por un rayo en plena tormenta',
+  meteorito: 'falleció por el impacto de un meteorito',
+  electrocucion: 'falleció por una descarga eléctrica doméstica',
+  incendio: 'falleció en un incendio doméstico',
+  accidente: 'falleció en un accidente laboral',
 };
 
 const NEED_CONFIG: Array<{ key: keyof SimNeeds; label: string; icon: React.ReactNode }> = [

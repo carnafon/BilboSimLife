@@ -1,12 +1,15 @@
 import {
   BuildingDefinition,
   BuildingTypeId,
+  EconomicCycle,
   FurnitureCatalogItem,
   FurnitureItem,
   FurnitureType,
   GoodType,
+  MunicipalPolicies,
   SimSkills,
   SkillKey,
+  TownEconomyState,
 } from '../types/game';
 
 export const CELL_SIZE = 4; // 4 meters per grid tile
@@ -132,6 +135,86 @@ export const GOOD_META: Record<
   tech: { label: 'Electrónica y Acero', unit: 'ud', baseValue: 68, color: '#a855f7' },
   energy: { label: 'Energía Limpia', unit: 'kW', baseValue: 10, color: '#22c55e' },
 };
+
+export const ECONOMIC_CYCLE_META: Record<
+  EconomicCycle,
+  { label: string; emoji: string; color: string; desc: string }
+> = {
+  auge: {
+    label: 'Auge Económico',
+    emoji: '📈',
+    color: '#34d399',
+    desc: '+22% demanda comercial, +18% exportaciones y bolsa al alza.',
+  },
+  estable: {
+    label: 'Crecimiento Estable',
+    emoji: '⚖️',
+    color: '#38bdf8',
+    desc: 'Precios equilibrados, inflación baja y empleo estable.',
+  },
+  inflacion: {
+    label: 'Inflación Alta',
+    emoji: '🔥',
+    color: '#fb923c',
+    desc: 'Suben precios y coste de vida (+18%), conviene ahorrar o invertir.',
+  },
+  recesion: {
+    label: 'Recesión Local',
+    emoji: '📉',
+    color: '#fb7185',
+    desc: 'Menor consumo (-16%) y bolsa barata para comprar acciones a descuento.',
+  },
+};
+
+export const MUNICIPAL_POLICY_META: Record<
+  keyof MunicipalPolicies,
+  { label: string; dailyCost: number; desc: string; icon: string }
+> = {
+  educationGrant: {
+    label: 'Becas y Educación Pública',
+    dailyCost: 160,
+    desc: '+45% aprendizaje en la Escuela y +Lógica para todos los Baskis.',
+    icon: '🎓',
+  },
+  industrySubsidy: {
+    label: 'Plan Renove Industrial',
+    dailyCost: 210,
+    desc: '+25% producción en fábricas y +15% ingresos por exportación.',
+    icon: '🏭',
+  },
+  commercePromo: {
+    label: 'Bonos Comercio Local',
+    dailyCost: 140,
+    desc: '+28% clientes en tiendas y mayor actividad en el Casco Urbano.',
+    icon: '🛍️',
+  },
+  greenEnergyBonus: {
+    label: 'Impulso Solar Verde',
+    dailyCost: 110,
+    desc: '+22% generación solar y -20% desgaste de mantenimiento urbano.',
+    icon: '☀️',
+  },
+};
+
+export function createDefaultTownEconomy(): TownEconomyState {
+  return {
+    cycle: 'estable',
+    cycleDaysLeft: 3,
+    inflationRate: 0.025,
+    costOfLivingMult: 1.0,
+    marketPrices: { food: 1.0, goods: 1.0, tech: 1.0, energy: 1.0 },
+    loanBalance: 0,
+    loanInterestRate: 0.04,
+    policies: {
+      educationGrant: false,
+      industrySubsidy: false,
+      commercePromo: false,
+      greenEnergyBonus: false,
+    },
+    bilboIndexPrice: 100,
+    bilboIndexChangePct: 0.8,
+  };
+}
 
 export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   basque_townhouse: {
@@ -1098,16 +1181,29 @@ export function getActiveBridgeXs(unlockedSectors?: string[]): number[] {
   return xs;
 }
 
+/** Returns actual grid footprint (widthCells x depthCells) accounting for 90°/270° building rotation! */
+export function getRotatedFootprint(
+  def: { widthCells: number; depthCells: number },
+  rotation: 0 | 1 | 2 | 3 = 0,
+): { widthCells: number; depthCells: number } {
+  if (rotation === 1 || rotation === 3) {
+    return { widthCells: def.depthCells, depthCells: def.widthCells };
+  }
+  return { widthCells: def.widthCells, depthCells: def.depthCells };
+}
+
 /** Helper: converts a building's grid top-left + footprint to its exact world center */
 export function getBuildingWorldCenter(
   gx: number,
   gz: number,
   widthCells: number,
   depthCells: number,
+  rotation: 0 | 1 | 2 | 3 = 0,
 ): { x: number; z: number } {
+  const fp = getRotatedFootprint({ widthCells, depthCells }, rotation);
   return {
-    x: (gx + (widthCells - 1) / 2) * CELL_SIZE,
-    z: (gz + (depthCells - 1) / 2) * CELL_SIZE,
+    x: (gx + (fp.widthCells - 1) / 2) * CELL_SIZE,
+    z: (gz + (fp.depthCells - 1) / 2) * CELL_SIZE,
   };
 }
 
@@ -1119,9 +1215,10 @@ export function getBuildingEntranceWorld(
   depthCells: number,
   rotation: 0 | 1 | 2 | 3,
 ): { x: number; z: number } {
-  const center = getBuildingWorldCenter(gx, gz, widthCells, depthCells);
-  const halfW = (widthCells * CELL_SIZE) / 2;
-  const halfD = (depthCells * CELL_SIZE) / 2;
+  const fp = getRotatedFootprint({ widthCells, depthCells }, rotation);
+  const center = getBuildingWorldCenter(gx, gz, widthCells, depthCells, rotation);
+  const halfW = (fp.widthCells * CELL_SIZE) / 2;
+  const halfD = (fp.depthCells * CELL_SIZE) / 2;
   switch (rotation) {
     case 0:
       return { x: center.x, z: center.z + halfD + 1.2 };

@@ -93,9 +93,10 @@ const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 /** Dedicated interactive 3D Three.js stage for previewing the custom Baski live */
 const BaskiPreview3D: React.FC<{
   appearance: SimAppearance;
+  age: number;
   closeup: boolean;
   autoSpin: boolean;
-}> = ({ appearance, closeup, autoSpin }) => {
+}> = ({ appearance, age, closeup, autoSpin }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const rigGroupRef = useRef<THREE.Group | null>(null);
   const rigRef = useRef<ReturnType<typeof createBaskiModel> | null>(null);
@@ -258,15 +259,29 @@ const BaskiPreview3D: React.FC<{
     };
   }, []);
 
-  // Rebuild 3D Baski preview cleanly on any appearance edit
+  // Rebuild 3D Baski preview cleanly on any appearance or age edit (scales live for child/teen/adult/elder!)
   useEffect(() => {
     const holder = rigGroupRef.current;
     if (!holder) return;
     while (holder.children.length > 0) holder.remove(holder.children[0]);
-    const rig = createBaskiModel(appearance, 'creator_preview');
+    const previewApp: SimAppearance =
+      age >= 75
+        ? { ...appearance, hairColor: '#e2e8f0' }
+        : age >= 64
+          ? { ...appearance, hairColor: '#94a3b8' }
+          : appearance;
+    const rig = createBaskiModel(previewApp, 'creator_preview');
+    const stageH = age < 12 ? 0.62 : age < 18 ? 0.86 : age >= 75 ? 0.9 : age >= 63 ? 0.94 : 1.0;
+    const stageB = age < 12 ? 0.78 : age >= 75 ? 0.95 : 1.0;
+    rig.bodyPivot.scale.set(
+      (appearance.buildScale || 1) * stageB,
+      (appearance.heightScale || 1) * stageH,
+      (appearance.buildScale || 1) * stageB,
+    );
+    if (age >= 72) rig.bodyPivot.rotation.x = 0.08;
     rigRef.current = rig;
     holder.add(rig.root);
-  }, [appearance]);
+  }, [appearance, age]);
 
   return (
     <div
@@ -287,7 +302,7 @@ export const BaskiCreatorModal: React.FC = () => {
   const closeBaskiCreator = useGameStore((s) => s.closeBaskiCreator);
   const saveCustomBaski = useGameStore((s) => s.saveCustomBaski);
 
-  const [tab, setTab] = useState<'identity' | 'body' | 'hair' | 'outfit'>('hair');
+  const [tab, setTab] = useState<'identity' | 'body' | 'hair' | 'outfit'>('identity');
   const [closeup, setCloseup] = useState(false);
   const [autoSpin, setAutoSpin] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -392,7 +407,7 @@ export const BaskiCreatorModal: React.FC = () => {
         <div className="flex-1 flex flex-col md:grid md:grid-cols-12 overflow-hidden min-h-0">
           {/* Left / Top: Live 3D Studio Stage */}
           <div className="md:col-span-5 relative bg-gradient-to-b from-slate-900 via-indigo-950/60 to-slate-950 border-b md:border-b-0 md:border-r border-slate-800 h-52 sm:h-64 md:h-auto md:min-h-[420px] shrink-0">
-            <BaskiPreview3D appearance={draft.appearance} closeup={closeup} autoSpin={autoSpin} />
+            <BaskiPreview3D appearance={draft.appearance} age={draft.age} closeup={closeup} autoSpin={autoSpin} />
 
             {/* Live Badge top-left */}
             <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 px-2.5 py-1 rounded-xl bg-slate-950/70 border border-slate-700/60 text-xs pointer-events-none">
@@ -486,17 +501,85 @@ export const BaskiCreatorModal: React.FC = () => {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Edad ({draft.age} años){mode === 'edit_sim' ? ' · Natural' : ''}
+                        Edad exacta (4–80 años)
                       </label>
-                      <input
-                        type="range"
-                        min={18}
-                        max={80}
-                        disabled={mode === 'edit_sim'}
-                        value={draft.age}
-                        onChange={(e) => setDraft({ ...draft, age: Number(e.target.value) })}
-                        className="w-full accent-amber-400 mt-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={4}
+                          max={80}
+                          value={draft.age}
+                          onChange={(e) => {
+                            const nextAge = Math.max(4, Math.min(80, Number(e.target.value) || 4));
+                            setDraft({ ...draft, age: nextAge });
+                          }}
+                          className="w-16 px-2 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-sm font-extrabold text-amber-300 text-center focus:outline-none focus:border-amber-400"
+                        />
+                        <span className="text-[11px] font-bold text-sky-300 truncate">
+                          {draft.age < 12
+                            ? 'Niño/a (x3)'
+                            : draft.age < 18
+                              ? 'Joven (x3)'
+                              : draft.age >= 63
+                                ? 'Mayor'
+                                : 'Adulto/a'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Interactive Age Slider + Life Stage Quick Presets */}
+                  <div className="p-3 rounded-2xl bg-slate-900/75 border border-slate-800 flex flex-col gap-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-200">
+                        Elegir Edad: <span className="text-amber-300">{draft.age} años</span>
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {draft.age < 18
+                          ? '🎒 Crece x3 · Va a la Escuela (9:00–16:00) y se independiza a los 18'
+                          : draft.age >= 63
+                            ? '✨ Etapa dorada con experiencia vital'
+                            : '💼 Puede trabajar, invertir en bolsa, casarse y tener hijos'}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={80}
+                      value={draft.age}
+                      onChange={(e) => setDraft({ ...draft, age: Number(e.target.value) })}
+                      className="w-full accent-amber-400 cursor-pointer"
+                    />
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {[
+                        { label: 'Niño/a (8a)', age: 8, hint: 'x3 + Escuela' },
+                        { label: 'Joven (15a)', age: 15, hint: 'x3 + Escuela' },
+                        { label: 'Adulto/a (28a)', age: 28, hint: 'Trabajo' },
+                        { label: 'Mayor (68a)', age: 68, hint: 'Sabio/a' },
+                      ].map((p) => {
+                        const activePreset =
+                          (p.age === 8 && draft.age < 12) ||
+                          (p.age === 15 && draft.age >= 12 && draft.age < 18) ||
+                          (p.age === 28 && draft.age >= 18 && draft.age < 63) ||
+                          (p.age === 68 && draft.age >= 63);
+                        return (
+                          <button
+                            key={p.age}
+                            type="button"
+                            onClick={() => setDraft({ ...draft, age: p.age })}
+                            className={`px-2 py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                              activePreset
+                                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                                : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            <div>{p.label}</div>
+                            <div className={`text-[9px] font-normal ${activePreset ? 'text-slate-900' : 'text-slate-400'}`}>
+                              {p.hint}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 

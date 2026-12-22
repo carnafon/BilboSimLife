@@ -9,6 +9,7 @@ import {
   GameNotification,
   GameStateData,
   GraphicsQuality,
+  MunicipalPolicies,
   TownControlMode,
   WeatherType,
 } from '../types/game';
@@ -127,6 +128,14 @@ function cloneState(s: GameStateData): GameStateData {
           waypoints: s.schoolBus.waypoints.map((w) => ({ ...w })),
         }
       : undefined,
+    economy: s.economy
+      ? {
+          ...s.economy,
+          marketPrices: { ...s.economy.marketPrices },
+          policies: { ...s.economy.policies },
+        }
+      : undefined,
+    hazardEffects: [...(s.hazardEffects ?? [])],
     buildings: s.buildings.map((b) => ({ ...b, stock: { ...b.stock }, furniture: [...b.furniture] })),
     sims: s.sims.map((sim) => ({
       ...sim,
@@ -271,7 +280,7 @@ export interface GameStore extends GameStateData {
   saveCustomBaski: (baski: BaskiCustomProfile) => Promise<void>;
 
   // Gameplay actions (automatically solo OR server-authoritative multiplayer!)
-  canPlaceBuilding: (typeId: BuildingTypeId, gx: number, gz: number) => { ok: boolean; reason?: string };
+  canPlaceBuilding: (typeId: BuildingTypeId, gx: number, gz: number, rotation?: 0 | 1 | 2 | 3) => { ok: boolean; reason?: string };
   placeBuilding: (typeId: BuildingTypeId, gx: number, gz: number, rotation?: 0 | 1 | 2 | 3) => boolean;
   upgradeBuilding: (buildingId: string) => boolean;
   expandHouse: (buildingId: string) => boolean;
@@ -301,6 +310,13 @@ export interface GameStore extends GameStateData {
   toggleSimAutonomous: (simId: string) => void;
   setTownControlMode: (mode: TownControlMode) => boolean;
   unlockMapSector: (sx: number, sz: number) => boolean;
+  togglePolicy: (policy: keyof MunicipalPolicies) => boolean;
+  municipalLoan: (mode: 'borrow' | 'repay', amount: number) => boolean;
+  baskiFinance: (
+    simId: string,
+    operation: 'deposit_savings' | 'withdraw_savings' | 'buy_stock' | 'sell_stock',
+    amount: number,
+  ) => boolean;
 
   // Simulation Loop
   tickSimulation: (realDtSeconds: number) => void;
@@ -582,7 +598,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       let camReq = get().cameraRequest;
       if (focusCamera && b) {
         const def = BUILDING_CATALOG[b.typeId];
-        const c = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+        const c = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
         camReq = { id: ++cameraReqCounter, x: c.x, y: 1.5, z: c.z, distance: 26, polar: 0.88 };
       }
       set({ selectedBuildingId: buildingId, followSelectedSim: false, cameraRequest: camReq });
@@ -593,7 +609,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!b || !BUILDING_CATALOG[b.typeId].hasInterior) return;
       soundManager.playClick();
       const def = BUILDING_CATALOG[b.typeId];
-      const c = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+      const c = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
       const { expansionLevel } = getHouseInteriorSize(b);
       set({
         mode: 'interior',
@@ -656,7 +672,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       const pending = state.pendingBuildPlacement;
       if (!pending) return false;
-      const check = state.canPlaceBuilding(pending.typeId, pending.gx, pending.gz);
+      const check = state.canPlaceBuilding(pending.typeId, pending.gx, pending.gz, state.buildRotation);
       if (!check.ok) {
         soundManager.playError();
         if (check.reason) state.pushNotification('Parcela no válida', check.reason, 'warning');
@@ -1047,8 +1063,9 @@ export const useGameStore = create<GameStore>((set, get) => {
       });
     },
 
-    canPlaceBuilding: (typeId, gx, gz) => {
+    canPlaceBuilding: (typeId, gx, gz, rotationOverride) => {
       const state = get();
+      const rot = rotationOverride ?? state.buildRotation;
       const tempEngine = new AuthoritativeWorldSim({
         version: state.version,
         townName: state.townName,
@@ -1067,7 +1084,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         unlockedSectors: state.unlockedSectors,
         dailyStats: state.dailyStats,
       });
-      return tempEngine.canPlaceBuilding(typeId, gx, gz);
+      return tempEngine.canPlaceBuilding(typeId, gx, gz, rot);
     },
 
     placeBuilding: (typeId, gx, gz, rotationOverride) => {
@@ -1084,7 +1101,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         const b = get().buildings.find((x) => x.id === buildingId);
         if (b) {
           const def = BUILDING_CATALOG[b.typeId];
-          const c = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
+          const c = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
           const { expansionLevel } = getHouseInteriorSize(b);
           set({
             cameraRequest: {
@@ -1175,6 +1192,13 @@ export const useGameStore = create<GameStore>((set, get) => {
     setTownControlMode: (mode) => runAction({ type: 'setTownControlMode', mode }, 'build'),
 
     unlockMapSector: (sx, sz) => runAction({ type: 'unlockMapSector', sx, sz }, 'build'),
+
+    togglePolicy: (policy) => runAction({ type: 'togglePolicy', policy }, 'build'),
+
+    municipalLoan: (mode, amount) => runAction({ type: 'municipalLoan', mode, amount }, 'build'),
+
+    baskiFinance: (simId, operation, amount) =>
+      runAction({ type: 'baskiFinance', simId, operation, amount }, 'click'),
 
     tickSimulation: (realDtSeconds) => {
       const state = get();
@@ -1361,6 +1385,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           unlockedSectors: s.unlockedSectors,
           memorials: s.memorials,
           schoolBus: s.schoolBus,
+          economy: s.economy,
           dailyStats: s.dailyStats,
         };
         localStorage.setItem(`${STORAGE_PREFIX}${slotName}`, JSON.stringify({ ...data, savedAt: new Date().toISOString() }));
@@ -1451,6 +1476,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           unlockedSectors: s.unlockedSectors,
           memorials: s.memorials,
           schoolBus: s.schoolBus,
+          economy: s.economy,
           dailyStats: s.dailyStats,
         },
         null,
