@@ -1,4 +1,7 @@
 import {
+  ArchCatalogItem,
+  ArchElementItem,
+  ArchElementKind,
   BuildingDefinition,
   BuildingTypeId,
   EconomicCycle,
@@ -271,12 +274,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   basque_townhouse: {
     typeId: 'basque_townhouse',
     name: 'Casa Vasca Urbana',
-    shortDesc: 'Vivienda de piedra caliza con jardín privado para ampliar sin invadir la acera (2 Baskis).',
+    shortDesc: 'Amplia vivienda de piedra caliza con gran jardín privado y estancias personalizables (2 Baskis).',
     category: 'residential',
     cost: 1200,
     upkeepPerDay: 25,
-    widthCells: 3,
-    depthCells: 3,
+    widthCells: 4,
+    depthCells: 4,
     residentCapacity: 2,
     workerSlots: 0,
     powerDelta: -6,
@@ -287,12 +290,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   apartment_block: {
     typeId: 'apartment_block',
     name: 'Edificio Residencial',
-    shortDesc: 'Bloque europeo con balcones y jardín perimetral amplio para ampliaciones (4 Baskis).',
+    shortDesc: 'Gran bloque europeo con amplias plantas, balcones y jardín perimetral (4 Baskis).',
     category: 'residential',
     cost: 2600,
     upkeepPerDay: 55,
-    widthCells: 4,
-    depthCells: 3,
+    widthCells: 5,
+    depthCells: 4,
     residentCapacity: 4,
     workerSlots: 0,
     powerDelta: -14,
@@ -303,13 +306,13 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   modern_villa: {
     typeId: 'modern_villa',
     name: 'Villa Contemporánea',
-    shortDesc: 'Residencia de lujo con ventanales y amplio jardín propio ampliable (2 Baskis).',
+    shortDesc: 'Residencia amplia de diseño con grandes ventanales y parcela ajardinada (3 Baskis).',
     category: 'residential',
     cost: 3400,
     upkeepPerDay: 70,
-    widthCells: 3,
-    depthCells: 3,
-    residentCapacity: 2,
+    widthCells: 5,
+    depthCells: 4,
+    residentCapacity: 3,
     workerSlots: 0,
     powerDelta: -10,
     maxStock: 0,
@@ -319,12 +322,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   basque_caserio: {
     typeId: 'basque_caserio',
     name: 'Caserío Tradicional Vasco',
-    shortDesc: 'Auténtico baserri con entramado de madera roja, portalón de piedra y gran jardín (3 Baskis).',
+    shortDesc: 'Auténtico baserri espacioso con entramado de madera roja, portalón y gran huerta (3 Baskis).',
     category: 'residential',
     cost: 2400,
     upkeepPerDay: 45,
-    widthCells: 4,
-    depthCells: 3,
+    widthCells: 5,
+    depthCells: 4,
     residentCapacity: 3,
     workerSlots: 0,
     powerDelta: -8,
@@ -335,12 +338,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   studio_loft: {
     typeId: 'studio_loft',
     name: 'Loft Industrial de La Ría',
-    shortDesc: 'Vivienda moderna de ladrillo visto, ventanales de acero y alquiler muy asequible (2 Baskis).',
+    shortDesc: 'Loft diáfano de ladrillo visto, parcela holgada y listo para tabicar habitaciones (2 Baskis).',
     category: 'residential',
     cost: 1550,
     upkeepPerDay: 30,
-    widthCells: 3,
-    depthCells: 3,
+    widthCells: 4,
+    depthCells: 4,
     residentCapacity: 2,
     workerSlots: 0,
     powerDelta: -7,
@@ -351,12 +354,12 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
   luxury_chalet: {
     typeId: 'luxury_chalet',
     name: 'Chalet Señorial Neguri',
-    shortDesc: 'Gran mansión vasca con jardín amplio, piscina privada y gran salón señorial (4 Baskis).',
+    shortDesc: 'Gran mansión vasca en parcela 5×5 con piscina privada, enorme jardín y salón señorial (4 Baskis).',
     category: 'residential',
     cost: 5400,
     upkeepPerDay: 110,
-    widthCells: 4,
-    depthCells: 4,
+    widthCells: 5,
+    depthCells: 5,
     residentCapacity: 4,
     workerSlots: 0,
     powerDelta: -16,
@@ -1075,6 +1078,105 @@ export function getHouseInteriorSize(b: HouseLike): {
   };
 }
 
+export const ARCH_CATALOG: Record<ArchElementKind, ArchCatalogItem> = {
+  wall: {
+    kind: 'wall',
+    name: 'Tabique / Pared',
+    description: 'Pared interior de 2m con zócalo de roble para separar dormitorios, baños o salón.',
+    cost: 45,
+    width: 2.0,
+    thickness: 0.22,
+    passable: false,
+    icon: '🧱',
+    accentColor: '#cbd5e1',
+  },
+  door: {
+    kind: 'door',
+    name: 'Pared con Puerta',
+    description: 'Módulo de 2m con puerta de madera entreabierta: tus Baskis atraviesan habitaciones.',
+    cost: 85,
+    width: 2.0,
+    thickness: 0.22,
+    passable: true,
+    icon: '🚪',
+    accentColor: '#d97706',
+  },
+  window: {
+    kind: 'window',
+    name: 'Pared con Ventana',
+    description: 'Tabique acristalado de 2m con marco de roble y cristales luminosos interiores.',
+    cost: 75,
+    width: 2.0,
+    thickness: 0.22,
+    passable: false,
+    icon: '🪟',
+    accentColor: '#38bdf8',
+  },
+  arch: {
+    kind: 'arch',
+    name: 'Arco de Paso',
+    description: 'Arco abierto elegante de 2m para dividir cocina y salón sin cerrar el paso.',
+    cost: 65,
+    width: 2.0,
+    thickness: 0.22,
+    passable: true,
+    icon: '🏛️',
+    accentColor: '#f59e0b',
+  },
+  pillar: {
+    kind: 'pillar',
+    name: 'Columna de Piedra',
+    description: 'Pilar arquitectónico de caliza para rematar esquinas de paredes y salones.',
+    cost: 40,
+    width: 0.42,
+    thickness: 0.42,
+    passable: false,
+    icon: '🪨',
+    accentColor: '#94a3b8',
+  },
+};
+
+export const ARCH_LIST: ArchCatalogItem[] = Object.values(ARCH_CATALOG);
+
+export function getArchHalfExtents(kind: ArchElementKind, rotation = 0): { halfW: number; halfD: number } {
+  const item = ARCH_CATALOG[kind];
+  const c = Math.abs(Math.cos(rotation));
+  const s = Math.abs(Math.sin(rotation));
+  return {
+    halfW: (item.width * c + item.thickness * s) / 2,
+    halfD: (item.width * s + item.thickness * c) / 2,
+  };
+}
+
+export function canPlaceArchElementAt(
+  b: { typeId: BuildingTypeId; expansionLevel?: number; archElements?: ArchElementItem[] },
+  kind: ArchElementKind,
+  localX: number,
+  localZ: number,
+  rotation = 0,
+): { ok: boolean; reason?: string } {
+  const { innerW, innerD } = getHouseInteriorSize(b);
+  const { halfW, halfD } = getArchHalfExtents(kind, rotation);
+  const margin = 0.14;
+  if (
+    localX - halfW < -innerW / 2 + margin ||
+    localX + halfW > innerW / 2 - margin ||
+    localZ - halfD < -innerD / 2 + margin ||
+    localZ + halfD > innerD / 2 - margin
+  ) {
+    return { ok: false, reason: 'Sobresale fuera de los muros exteriores de la casa.' };
+  }
+  const existing = b.archElements ?? [];
+  for (const el of existing) {
+    const dist = Math.hypot(el.localX - localX, el.localZ - localZ);
+    const sameAxis = Math.abs(Math.sin(el.rotation - rotation)) < 0.2;
+    if (dist < 0.35 && sameAxis) {
+      return { ok: false, reason: 'Ya hay un elemento arquitectónico exactamente ahí.' };
+    }
+  }
+  return { ok: true };
+}
+
 /** Daily municipal rent paid by tenants living in an Alcaldía-owned house (scales with house m² size!) */
 export function getHouseDailyRent(
   b: { typeId: BuildingTypeId; level?: number; expansionLevel?: number },
@@ -1085,8 +1187,8 @@ export function getHouseDailyRent(
   const { areaSqm, expansionLevel } = getHouseInteriorSize(b);
   const luxuryTier = b.typeId === 'luxury_chalet' ? 32 : b.typeId === 'modern_villa' ? 18 : b.typeId === 'basque_caserio' ? 10 : 0;
   return Math.max(
-    35,
-    Math.round((areaSqm * 1.4 + luxuryTier + ((b.level ?? 1) - 1) * 22 + expansionLevel * 28) * costOfLivingMult),
+    45,
+    Math.round((areaSqm * 0.68 + luxuryTier + ((b.level ?? 1) - 1) * 22 + expansionLevel * 28) * costOfLivingMult),
   );
 }
 
@@ -1099,7 +1201,7 @@ export function getHousePurchasePrice(
   if (!def || def.category !== 'residential') return 0;
   const { areaSqm, expansionLevel } = getHouseInteriorSize(b);
   return Math.round(
-    (def.cost * 1.15 + areaSqm * 14 + ((b.level ?? 1) - 1) * 550 + expansionLevel * 650) * costOfLivingMult,
+    (def.cost * 1.15 + areaSqm * 6.8 + ((b.level ?? 1) - 1) * 550 + expansionLevel * 650) * costOfLivingMult,
   );
 }
 

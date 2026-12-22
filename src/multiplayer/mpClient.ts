@@ -180,6 +180,18 @@ class MultiplayerClient {
     this.socket?.emit('room:leave');
   }
 
+  public resetCurrentServer(): Promise<{ ok: boolean; error?: string }> {
+    return new Promise((resolve) => {
+      if (!this.socket?.connected) {
+        resolve({ ok: false, error: 'Sin conexión WebSocket al servidor.' });
+        return;
+      }
+      this.socket.emit('room:reset', (res?: { ok: boolean; error?: string }) => {
+        resolve(res ?? { ok: false, error: 'Sin respuesta del servidor' });
+      });
+    });
+  }
+
   public dispatchAction(action: ClientAction, onError?: (err: string) => void) {
     if (!this.socket?.connected) return;
     this.socket.emit('action:dispatch', action, (res?: { ok: boolean; error?: string }) => {

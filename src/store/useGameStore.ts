@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  ArchElementKind,
   BaskiCustomProfile,
   BuildingTypeId,
   BuildingVisionMode,
@@ -137,7 +138,12 @@ function cloneState(s: GameStateData): GameStateData {
       : undefined,
     hazardEffects: [...(s.hazardEffects ?? [])],
     chronicle: [...(s.chronicle ?? [])],
-    buildings: s.buildings.map((b) => ({ ...b, stock: { ...b.stock }, furniture: [...b.furniture] })),
+    buildings: s.buildings.map((b) => ({
+      ...b,
+      stock: { ...b.stock },
+      furniture: [...b.furniture],
+      archElements: [...(b.archElements ?? [])],
+    })),
     sims: s.sims.map((sim) => ({
       ...sim,
       needs: { ...sim.needs },
@@ -176,6 +182,9 @@ function initSoloEngineWithOwner(
 const bootedSolo = initSoloEngineWithOwner(loadInitialOrAutosave(), initialProfile, initialLocalBaski, true);
 let soloEngine = bootedSolo.engine;
 let lastSoloWorldRevision = soloEngine.worldRevision;
+let lastSoloUiFlushAt = 0;
+let soloPendingPopups: FloatingPopup[] = [];
+let soloPendingAnnouncements: Array<{ title: string; message: string; tone: GameNotification['tone'] }> = [];
 let cameraReqCounter = 1;
 let mpInitialized = false;
 
@@ -191,6 +200,7 @@ export interface GameStore extends GameStateData {
   buildRotation: 0 | 1 | 2 | 3;
   pendingBuildPlacement: PendingBuildPlacement | null;
   furnitureToolType: FurnitureType | null;
+  archToolKind: ArchElementKind | null;
   furnitureRotation: 0 | 1 | 2 | 3;
   furnitureMoveMode: boolean;
   movingFurnitureId: string | null;
@@ -251,6 +261,7 @@ export interface GameStore extends GameStateData {
   setPendingBuildPlacement: (pending: PendingBuildPlacement | null) => void;
   confirmPendingBuildPlacement: () => boolean;
   setFurnitureTool: (type: FurnitureType | null) => void;
+  setArchTool: (kind: ArchElementKind | null) => void;
   setFurnitureMoveMode: (active: boolean) => void;
   startMovingFurniture: (buildingId: string, furnitureId: string) => void;
   cancelMovingFurniture: () => void;
@@ -302,6 +313,8 @@ export interface GameStore extends GameStateData {
   buyFurniture: (buildingId: string, type: FurnitureType, localX?: number, localZ?: number, rotation?: number) => boolean;
   moveFurniture: (buildingId: string, furnitureId: string, localX: number, localZ: number, rotation: number) => boolean;
   removeFurniture: (buildingId: string, furnitureId: string) => void;
+  placeArchElement: (buildingId: string, kind: ArchElementKind, localX: number, localZ: number, rotation: number) => boolean;
+  removeArchElement: (buildingId: string, elementId: string) => void;
   spawnNewSim: (homeBuildingId: string, customBaski?: BaskiCustomProfile) => boolean;
   commandSimMove: (simId: string, worldX: number, worldZ: number, silent?: boolean, insideBuildingId?: string | null) => void;
   commandSimAtBuilding: (
@@ -345,6 +358,7 @@ export interface GameStore extends GameStateData {
   }) => Promise<{ ok: boolean; error?: string }>;
   joinMultiplayerServer: (serverId: string, password?: string) => Promise<{ ok: boolean; error?: string }>;
   leaveMultiplayerServer: () => void;
+  resetActiveServer: () => Promise<{ ok: boolean; error?: string }>;
   sendChatMessage: (text: string) => void;
 
   // Local Solo Persistence
@@ -468,6 +482,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     buildRotation: 0,
     pendingBuildPlacement: null,
     furnitureToolType: null,
+    archToolKind: null,
     furnitureRotation: 0,
     furnitureMoveMode: false,
     movingFurnitureId: null,
@@ -706,7 +721,19 @@ export const useGameStore = create<GameStore>((set, get) => {
       soundManager.playClick();
       set({
         furnitureToolType,
+        archToolKind: furnitureToolType ? null : get().archToolKind,
         furnitureMoveMode: furnitureToolType ? false : get().furnitureMoveMode,
+        movingFurnitureId: null,
+        pendingFurniturePlacement: null,
+      });
+    },
+
+    setArchTool: (archToolKind) => {
+      soundManager.playClick();
+      set({
+        archToolKind,
+        furnitureToolType: archToolKind ? null : get().furnitureToolType,
+        furnitureMoveMode: archToolKind ? false : get().furnitureMoveMode,
         movingFurnitureId: null,
         pendingFurniturePlacement: null,
       });
@@ -717,6 +744,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         furnitureMoveMode,
         furnitureToolType: furnitureMoveMode ? null : get().furnitureToolType,
+        archToolKind: furnitureMoveMode ? null : get().archToolKind,
         movingFurnitureId: null,
         pendingFurniturePlacement: null,
       });
@@ -1195,6 +1223,19 @@ export const useGameStore = create<GameStore>((set, get) => {
       runAction({ type: 'removeFurniture', buildingId, furnitureId, payerSimId });
     },
 
+    placeArchElement: (buildingId, kind, localX, localZ, rotation) => {
+      const payerSimId = get().selectedSimId ?? undefined;
+      return runAction(
+        { type: 'placeArchElement', buildingId, kind, localX, localZ, rotation, payerSimId },
+        'build',
+      );
+    },
+
+    removeArchElement: (buildingId, elementId) => {
+      const payerSimId = get().selectedSimId ?? undefined;
+      runAction({ type: 'removeArchElement', buildingId, elementId, payerSimId });
+    },
+
     spawnNewSim: (homeBuildingId, customBaski) =>
       runAction({ type: 'spawnNewSim', homeBuildingId, customBaski }, 'build'),
 
@@ -1259,18 +1300,34 @@ export const useGameStore = create<GameStore>((set, get) => {
       const res = soloEngine.tick(realDtSeconds);
       const now = Date.now();
       const meshDirty = soloEngine.worldRevision !== lastSoloWorldRevision;
+      if (res.popups.length > 0) soloPendingPopups.push(...res.popups);
+      if (res.announcements.length > 0) soloPendingAnnouncements.push(...res.announcements);
+
+      // Throttle solo React store sync to 10 Hz (100ms) unless world geometry, day, or announcements changed!
+      const shouldFlush =
+        meshDirty ||
+        res.dayRolled ||
+        soloPendingAnnouncements.length > 0 ||
+        now - lastSoloUiFlushAt >= 100;
+      if (!shouldFlush) return;
+
+      lastSoloUiFlushAt = now;
       lastSoloWorldRevision = soloEngine.worldRevision;
+      const flushPopups = soloPendingPopups;
+      const flushAnns = soloPendingAnnouncements;
+      soloPendingPopups = [];
+      soloPendingAnnouncements = [];
       const myOwned = soloEngine.state.sims.find((s) => s.ownerPlayerId === state.mpProfile.playerId) ?? null;
 
       set((prev) => ({
         ...cloneState(soloEngine.state),
         selectedSimId: myOwned?.id ?? null,
         worldRevision: meshDirty ? prev.worldRevision + 1 : prev.worldRevision,
-        popups: [...prev.popups.filter((p) => now - p.createdAt < 2200), ...res.popups].slice(-18),
+        popups: [...prev.popups.filter((p) => now - p.createdAt < 2200), ...flushPopups].slice(-18),
         notifications:
-          res.announcements.length > 0
+          flushAnns.length > 0
             ? [
-                ...res.announcements.map((a) => ({ id: makeId('n'), timestamp: now, ...a })),
+                ...flushAnns.map((a) => ({ id: makeId('n'), timestamp: now, ...a })),
                 ...prev.notifications,
               ].slice(0, 6)
             : prev.notifications,
@@ -1399,6 +1456,53 @@ export const useGameStore = create<GameStore>((set, get) => {
         worldRevision: s.worldRevision + 1,
       }));
       get().pushNotification('Modo Solitario', 'Has regresado a tu partida local.', 'info');
+    },
+
+    resetActiveServer: async () => {
+      const state = get();
+      if (state.mpConnectedServer) {
+        const res = await mpClient.resetCurrentServer();
+        if (!res.ok) {
+          soundManager.playError();
+          get().pushNotification('No autorizado', res.error ?? 'Activa Admin Manual para resetear.', 'warning');
+          return res;
+        }
+        soundManager.playBuild();
+        set({
+          mode: 'town',
+          interiorBuildingId: null,
+          selectedBuildingId: null,
+          archToolKind: null,
+          furnitureToolType: null,
+        });
+        return { ok: true };
+      }
+
+      if ((state.townControlMode ?? 'ai') !== 'admin') {
+        soundManager.playError();
+        const msg = 'Activa "Admin Manual" en Modo Poblado para poder resetear el poblado.';
+        get().pushNotification('Solo Admin', msg, 'warning');
+        return { ok: false, error: msg };
+      }
+      const fresh = createInitialGameState();
+      fresh.townControlMode = 'admin';
+      fresh.townAdminName = state.townAdminName ?? state.mpProfile.name;
+      const booted = initSoloEngineWithOwner(fresh, state.mpProfile, state.customBaski, true);
+      soloEngine = booted.engine;
+      lastSoloWorldRevision = soloEngine.worldRevision;
+      soundManager.playBuild();
+      set((s) => ({
+        ...cloneState(soloEngine.state),
+        mode: 'town',
+        interiorBuildingId: null,
+        selectedBuildingId: null,
+        archToolKind: null,
+        furnitureToolType: null,
+        selectedSimId: booted.ownedSimId,
+        worldRevision: s.worldRevision + 1,
+      }));
+      get().pushNotification('🔄 Poblado reseteado', 'El mundo ha vuelto al Día 1 con viviendas más grandes.', 'warning');
+      return { ok: true };
     },
 
     sendChatMessage: (text) => {

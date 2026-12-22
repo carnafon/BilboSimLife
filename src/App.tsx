@@ -24,9 +24,46 @@ import { SocialFamilyModal } from './components/SocialFamilyModal';
 import { TouchControls } from './components/TouchControls';
 import { useGameStore } from './store/useGameStore';
 
+const FloatingPopupsLayer: React.FC<{
+  subscribe: (cb: (items: ScreenPopupItem[]) => void) => () => void;
+}> = React.memo(({ subscribe }) => {
+  const [popups, setPopups] = useState<ScreenPopupItem[]>([]);
+  useEffect(() => subscribe(setPopups), [subscribe]);
+  if (popups.length === 0) return null;
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+      {popups.map((p) => (
+        <div
+          key={p.id}
+          style={{
+            transform: `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`,
+            opacity: p.opacity,
+            color: p.isNameplate ? '#ffffff' : p.color,
+            borderColor: p.isNameplate ? p.color : 'rgba(255,255,255,0.1)',
+          }}
+          className={`absolute font-display font-bold px-2 py-0.5 rounded-full bg-slate-950/80 border shadow-lg whitespace-nowrap flex items-center gap-1.5 ${
+            p.isNameplate ? 'text-[10px] sm:text-[11px]' : 'text-[11px] sm:text-xs font-extrabold'
+          }`}
+        >
+          {p.isNameplate && (
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
+          )}
+          {p.text}
+        </div>
+      ))}
+    </div>
+  );
+});
+
 export function App() {
   const mountRef = useRef<HTMLDivElement>(null);
-  const [popups, setPopups] = useState<ScreenPopupItem[]>([]);
+  const popupListenerRef = useRef<((items: ScreenPopupItem[]) => void) | null>(null);
+  const subscribePopups = React.useCallback((cb: (items: ScreenPopupItem[]) => void) => {
+    popupListenerRef.current = cb;
+    return () => {
+      if (popupListenerRef.current === cb) popupListenerRef.current = null;
+    };
+  }, []);
   const photoMode = useGameStore((s) => s.photoMode);
   const setPhotoMode = useGameStore((s) => s.setPhotoMode);
 
@@ -37,7 +74,7 @@ export function App() {
     if (!el) return;
 
     const engine = new WorldEngine(el, (items) => {
-      setPopups(items);
+      popupListenerRef.current?.(items);
     });
 
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -67,30 +104,8 @@ export function App() {
       {/* Full-bleed 3D WebGL Realistic World */}
       <div ref={mountRef} className="w-full h-full touch-none cursor-grab active:cursor-grabbing" />
 
-      {/* Projected 3D Floating Economy Popups & Multiplayer Nameplates */}
-      {!photoMode && (
-        <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
-          {popups.map((p) => (
-            <div
-              key={p.id}
-              style={{
-                transform: `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`,
-                opacity: p.opacity,
-                color: p.isNameplate ? '#ffffff' : p.color,
-                borderColor: p.isNameplate ? p.color : 'rgba(255,255,255,0.1)',
-              }}
-              className={`absolute font-display font-bold px-2 py-0.5 rounded-full bg-slate-950/80 border shadow-lg whitespace-nowrap flex items-center gap-1.5 ${
-                p.isNameplate ? 'text-[10px] sm:text-[11px]' : 'text-[11px] sm:text-xs font-extrabold'
-              }`}
-            >
-              {p.isNameplate && (
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
-              )}
-              {p.text}
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Projected 3D Floating Economy Popups & Multiplayer Nameplates (isolated from App re-renders!) */}
+      {!photoMode && <FloatingPopupsLayer subscribe={subscribePopups} />}
 
       {/* Dual-Mode Glassmorphic HUD (hidden cleanly in Photo Mode!) */}
       {photoMode ? (

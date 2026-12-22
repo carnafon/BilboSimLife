@@ -5,9 +5,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
+  ARCH_CATALOG,
   BUILDING_CATALOG,
   CELL_SIZE,
   FURNITURE_CATALOG,
+  canPlaceArchElementAt,
   canPlaceFurnitureAt,
   getBuildingWorldCenter,
   getHouseInteriorSize,
@@ -17,7 +19,7 @@ import {
   normalizeUnlockedSectors,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
-import { Building, BuildingTypeId, FurnitureType, GraphicsQuality, WorldHazardEffect } from '../types/game';
+import { ArchElementKind, Building, BuildingTypeId, FurnitureType, GraphicsQuality, WorldHazardEffect } from '../types/game';
 import { TextureLibrary } from './textures';
 import { BuildingMeshHandle, createBuildingMesh } from './BuildingMeshFactory';
 import { SimVisualRig, animateSimRig, createSimRig, hashAppearance } from './SimMeshFactory';
@@ -116,7 +118,9 @@ export class WorldEngine {
   private resizeObserver: ResizeObserver | null = null;
 
   private buildingHandles = new Map<string, BuildingMeshHandle>();
+  private buildingHashes = new Map<string, string>();
   private simRigs = new Map<string, SimVisualRig>();
+  private lastPopupEmitAt = 0;
   private deliveryMeshes = new Map<string, VehicleVisual>();
   private schoolBusVisual: SchoolBusVisual | null = null;
   private hazardVisuals = new Map<
@@ -372,15 +376,17 @@ export class WorldEngine {
     }
   }
 
+  private disposeBuildingObject(root: THREE.Object3D) {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry?.dispose();
+      }
+    });
+  }
+
   private syncWorldMeshes() {
     const state = useGameStore.getState();
     this.lastWorldRevision = state.worldRevision;
-
-    // Clear and rebuild buildings cleanly (fast & guarantees level upgrades & interior furniture stay exact)
-    while (this.buildingsGroup.children.length > 0) {
-      this.buildingsGroup.remove(this.buildingsGroup.children[0]);
-    }
-    this.buildingHandles.clear();
 
     const placedRoadSet = new Set(
       state.buildings.filter((b) => b.typeId === 'road_tile').map((b) => `${b.gx},${b.gz}`),
@@ -390,10 +396,47 @@ export class WorldEngine {
         placedRoadSet.has(`${gx},${gz}`) || isBuiltInRoadCell(gx, gz, state.unlockedSectors),
     };
 
+    // Differential / incremental building sync: ONLY rebuild buildings that actually changed (eliminates stutters + VRAM leaks!)
+    const activeBuildingIds = new Set(state.buildings.map((b) => b.id));
+    for (const [id, handle] of this.buildingHandles.entries()) {
+      if (!activeBuildingIds.has(id)) {
+        this.buildingsGroup.remove(handle.root);
+        this.disposeBuildingObject(handle.root);
+        this.buildingHandles.delete(id);
+        this.buildingHashes.delete(id);
+      }
+    }
+
     for (const b of state.buildings) {
+      const roadMask =
+        b.typeId === 'road_tile'
+          ? `${Number(roadCtx.hasRoadAt(b.gx, b.gz - 1))}${Number(roadCtx.hasRoadAt(b.gx, b.gz + 1))}${Number(roadCtx.hasRoadAt(b.gx + 1, b.gz))}${Number(roadCtx.hasRoadAt(b.gx - 1, b.gz))}${Number(roadCtx.hasRoadAt(b.gx + 1, b.gz + 1))}${Number(roadCtx.hasRoadAt(b.gx - 1, b.gz + 1))}${Number(roadCtx.hasRoadAt(b.gx + 1, b.gz - 1))}${Number(roadCtx.hasRoadAt(b.gx - 1, b.gz - 1))}`
+          : '';
+      const nextHash = JSON.stringify([
+        b.typeId,
+        b.name,
+        b.gx,
+        b.gz,
+        b.rotation,
+        b.level,
+        b.expansionLevel ?? 0,
+        b.isOpen,
+        roadMask,
+        b.furniture,
+        b.archElements ?? null,
+      ]);
+      if (this.buildingHashes.get(b.id) === nextHash && this.buildingHandles.has(b.id)) {
+        continue;
+      }
+      const prev = this.buildingHandles.get(b.id);
+      if (prev) {
+        this.buildingsGroup.remove(prev.root);
+        this.disposeBuildingObject(prev.root);
+      }
       const handle = createBuildingMesh(b, this.textures, roadCtx);
       this.buildingsGroup.add(handle.root);
       this.buildingHandles.set(b.id, handle);
+      this.buildingHashes.set(b.id, nextHash);
     }
 
     // Sync Sim rigs (preserve existing rigs, add new ones, remove deleted ones)
@@ -716,12 +759,13 @@ export class WorldEngine {
     const store = useGameStore.getState();
     if (k === 'r' && store.mode === 'build') {
       store.rotateBuildTool();
-    } else if (k === 'r' && store.mode === 'interior' && (store.furnitureToolType || store.movingFurnitureId)) {
+    } else if (k === 'r' && store.mode === 'interior' && (store.furnitureToolType || store.archToolKind || store.movingFurnitureId)) {
       store.rotateFurnitureTool();
     } else if (k === 'escape') {
       if (store.mode === 'interior') {
         if (store.movingFurnitureId) store.cancelMovingFurniture();
         else if (store.furnitureMoveMode) store.setFurnitureMoveMode(false);
+        else if (store.archToolKind) store.setArchTool(null);
         else if (store.furnitureToolType) store.setFurnitureTool(null);
         else store.exitInterior();
       } else if (store.mode === 'build') store.setBuildTool(null);
@@ -898,6 +942,13 @@ export class WorldEngine {
             movingItem.id,
           );
         }
+      } else if (store.mode === 'interior' && store.interiorBuildingId && store.archToolKind) {
+        const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
+        const hit = this.raycastGround();
+        if (b && hit) {
+          const local = this.worldToLocal(b, hit.x, hit.z);
+          this.updateArchGhost(b, store.archToolKind, local.localX, local.localZ, (store.furnitureRotation * Math.PI) / 2);
+        }
       } else if (store.mode === 'interior' && store.interiorBuildingId && store.furnitureToolType) {
         const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
         const hit = this.raycastGround();
@@ -950,7 +1001,7 @@ export class WorldEngine {
         if (!isTouch && wasButton === 2) {
           const st = useGameStore.getState();
           if (st.mode === 'build') st.rotateBuildTool();
-          else if (st.mode === 'interior' && (st.furnitureToolType || st.movingFurnitureId)) st.rotateFurnitureTool();
+          else if (st.mode === 'interior' && (st.furnitureToolType || st.archToolKind || st.movingFurnitureId)) st.rotateFurnitureTool();
           return;
         }
         if (isTouch || wasButton === 0) {
@@ -1025,6 +1076,29 @@ export class WorldEngine {
     this.buildGhost.visible = true;
     this.buildGhost.scale.set(cat.footprintW, h, cat.footprintD);
     this.buildGhost.position.set(worldPt.x, 0.28 + h / 2, worldPt.z);
+    this.buildGhost.rotation.y = (b.rotation * Math.PI) / 2 + localRot;
+    const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
+    mat.color.set(check.ok ? '#22c55e' : '#ef4444');
+    return check;
+  }
+
+  private updateArchGhost(
+    b: Building,
+    kind: ArchElementKind,
+    localX: number,
+    localZ: number,
+    localRot: number,
+  ) {
+    const snapX = Math.round(localX * 2) / 2;
+    const snapZ = Math.round(localZ * 2) / 2;
+    const cat = ARCH_CATALOG[kind];
+    const check = canPlaceArchElementAt(b, kind, snapX, snapZ, localRot);
+    const worldPt = this.localToWorld(b, snapX, snapZ);
+    const h = 2.65;
+
+    this.buildGhost.visible = true;
+    this.buildGhost.scale.set(cat.width, h, Math.max(0.28, cat.thickness));
+    this.buildGhost.position.set(worldPt.x, 0.24 + h / 2, worldPt.z);
     this.buildGhost.rotation.y = (b.rotation * Math.PI) / 2 + localRot;
     const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
     mat.color.set(check.ok ? '#22c55e' : '#ef4444');
@@ -1115,6 +1189,20 @@ export class WorldEngine {
           }
           return;
         }
+      }
+
+      // 2A-bis. Building interior architectural walls, doors, windows, arches & pillars
+      if (store.archToolKind && openBuilding) {
+        const hit = this.raycastGround();
+        if (hit) {
+          const { localX, localZ } = this.worldToLocal(openBuilding, hit.x, hit.z);
+          const snapX = Math.round(localX * 2) / 2;
+          const snapZ = Math.round(localZ * 2) / 2;
+          const rotRad = (store.furnitureRotation * Math.PI) / 2;
+          this.updateArchGhost(openBuilding, store.archToolKind, snapX, snapZ, rotRad);
+          store.placeArchElement(openBuilding.id, store.archToolKind, snapX, snapZ, rotRad);
+        }
+        return;
       }
 
       // 2B. Buying & placing a new furniture item
@@ -1589,7 +1677,7 @@ export class WorldEngine {
       }
     } else if (
       !(freshState.mode === 'build' && freshState.buildToolType) &&
-      !(freshState.mode === 'interior' && (freshState.furnitureToolType || freshState.movingFurnitureId))
+      !(freshState.mode === 'interior' && (freshState.furnitureToolType || freshState.archToolKind || freshState.movingFurnitureId))
     ) {
       this.buildGhost.visible = false;
     }
@@ -1707,7 +1795,8 @@ export class WorldEngine {
     }
 
     // Update Baskis (ALWAYS visible outdoors, inside Shops & Factories, and inside ANY open/cutaway building!)
-    const simLerp = freshState.mpConnectedServer ? Math.min(1, dt * 10) : 1;
+    // Smooth interpolation in BOTH solo (10Hz React store sync) and multiplayer (4Hz server sync)!
+    const simLerp = Math.min(1, dt * (freshState.mpConnectedServer ? 10 : 14));
     for (const sim of freshState.sims) {
       const rig = this.simRigs.get(sim.id);
       if (!rig) continue;
@@ -1758,7 +1847,12 @@ export class WorldEngine {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
-    this.projectPopups();
+    // Throttle floating screen-space popup updates to ~20 Hz to prevent React layout churn
+    const nowPerf = performance.now();
+    if (nowPerf - this.lastPopupEmitAt >= 50) {
+      this.lastPopupEmitAt = nowPerf;
+      this.projectPopups();
+    }
   };
 
   public dispose() {

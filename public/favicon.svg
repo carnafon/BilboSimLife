@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1529" />
+      <stop offset="55%" stop-color="#0e3154" />
+      <stop offset="100%" stop-color="#134e6f" />
+    </linearGradient>
+    <linearGradient id="titanium" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="50%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#94a3b8" />
+    </linearGradient>
+    <linearGradient id="ria" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0369a1" />
+      <stop offset="50%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="plumbob" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6ee7b7" />
+      <stop offset="55%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+    <linearGradient id="crimson" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#dc2626" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+  </defs>
+
+  <!-- Deep Bilbao Night-Twilight Rounded Badge -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#sky)" stroke="#38bdf8" stroke-opacity="0.38" stroke-width="1.5" />
+
+  <!-- Subtle Basque Mountain Silhouette (Artxanda / Pagasarri) -->
+  <path d="M4 42 Q18 27 32 34 T60 36 L60 46 L4 46 Z" fill="#123447" opacity="0.72" />
+
+  <!-- Guggenheim-inspired Titanium Sweeping Ribbon Accent -->
+  <path d="M12 41 C18 24 27 21 35 28 C41 33 49 26 54 34 L54 42 L12 42 Z" fill="url(#titanium)" opacity="0.22" />
+
+  <!-- Athletic / Bilbo Sunset Accent Line -->
+  <path d="M8 43 L56 43" stroke="url(#crimson)" stroke-width="2" stroke-linecap="round" opacity="0.88" />
+
+  <!-- Iconic Puente Zubizuri White Parabolic Arch & Suspension Cables -->
+  <path d="M9 43 Q32 14 55 43" fill="none" stroke="url(#titanium)" stroke-width="3.6" stroke-linecap="round" />
+  <g stroke="#e2e8f0" stroke-width="1" stroke-opacity="0.62">
+    <line x1="20" y1="32" x2="20" y2="42" />
+    <line x1="26" y1="27" x2="26" y2="42" />
+    <line x1="32" y1="25.5" x2="32" y2="42" />
+    <line x1="38" y1="27" x2="38" y2="42" />
+    <line x1="44" y1="32" x2="44" y2="42" />
+  </g>
+
+  <!-- La Ría del Nervión Flowing Waters + Golden Reflection -->
+  <path d="M4 44 C14 41 24 47 34 44 C44 41 52 46 60 44 L60 52 C60 56.5 56.5 60 52 60 L12 60 C7.5 60 4 56.5 4 52 Z" fill="url(#ria)" />
+  <path d="M12 50 Q22 47.5 32 50 T52 50" fill="none" stroke="#bae6fd" stroke-width="1.6" stroke-linecap="round" opacity="0.65" />
+  <path d="M22 54.5 Q32 53 42 54.5" fill="none" stroke="#fde68a" stroke-width="1.5" stroke-linecap="round" opacity="0.75" />
+
+  <!-- Glowing Emerald Sim Plumbob Crowning the Arch -->
+  <polygon points="32,7 38.5,15.5 32,24 25.5,15.5" fill="url(#plumbob)" stroke="#ecfdf5" stroke-width="1.1" />
+  <polygon points="32,7 35.2,15.5 32,24" fill="#a7f3d0" opacity="0.35" />
+</svg>

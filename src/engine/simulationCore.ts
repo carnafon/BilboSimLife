@@ -27,6 +27,7 @@ import {
   getJobSkillForBuilding,
 } from '../data/aspirations';
 import {
+  ARCH_CATALOG,
   BUILDING_CATALOG,
   CELL_SIZE,
   ECONOMIC_CYCLE_META,
@@ -40,11 +41,13 @@ import {
   MAP_SECTORS,
   MUNICIPAL_POLICY_META,
   SKILL_META,
+  canPlaceArchElementAt,
   canPlaceFurnitureAt,
   createDefaultTownEconomy,
   createZeroSkills,
   findFreeFurnitureSpot,
   getActiveBridgeXs,
+  getArchHalfExtents,
   getBuildingEntranceWorld,
   getBuildingWorldCenter,
   getExtraSectorsDailyTax,
@@ -604,6 +607,24 @@ function resolveIndoorCollision(
       const hd = ext.halfD + SIM_RADIUS;
       const dx = lx - f.localX;
       const dz = lz - f.localZ;
+      const penX = hw - Math.abs(dx);
+      const penZ = hd - Math.abs(dz);
+      if (penX > 0 && penZ > 0) {
+        if (penX < penZ) {
+          lx += dx >= 0 ? penX + 0.015 : -(penX + 0.015);
+        } else {
+          lz += dz >= 0 ? penZ + 0.015 : -(penZ + 0.015);
+        }
+      }
+    }
+    // Solid custom interior walls, windows & pillars divide rooms while doors & arches remain freely passable!
+    for (const arch of b.archElements ?? []) {
+      if (ARCH_CATALOG[arch.kind]?.passable) continue;
+      const ext = getArchHalfExtents(arch.kind, arch.rotation);
+      const hw = ext.halfW + SIM_RADIUS * 0.85;
+      const hd = ext.halfD + SIM_RADIUS * 0.85;
+      const dx = lx - arch.localX;
+      const dz = lz - arch.localZ;
       const penX = hw - Math.abs(dx);
       const penZ = hd - Math.abs(dz);
       if (penX > 0 && penZ > 0) {
@@ -2053,6 +2074,68 @@ export class AuthoritativeWorldSim {
         }
         this.refundHouseholdOrSim(b, Math.round(FURNITURE_CATALOG[f.type].cost * 0.5), actorSim?.id ?? action.payerSimId);
         b.furniture.splice(idx, 1);
+        this.worldRevision += 1;
+        return { ok: true, meshChanged: true };
+      }
+
+      case 'placeArchElement': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b) return { ok: false, error: 'Casa no encontrada.' };
+        if (BUILDING_CATALOG[b.typeId].category !== 'residential') {
+          return { ok: false, error: 'Solo puedes construir tabiques y puertas dentro de viviendas.' };
+        }
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const hasResidents = this.state.sims.some((s) => s.homeBuildingId === b.id);
+        if (actor && actor.playerId !== 'ai_mayor') {
+          const isOwnHome = Boolean(actorSim && actorSim.homeBuildingId === b.id);
+          const isAdminEmptyHouse = this.isTownAdminAllowed(actor) && !hasResidents;
+          if (!isOwnHome && !isAdminEmptyHouse) {
+            return { ok: false, error: 'Solo puedes reformar el interior de la casa de tu propio Baski.' };
+          }
+        }
+        const item = ARCH_CATALOG[action.kind];
+        if (!item) return { ok: false, error: 'Elemento arquitectónico desconocido.' };
+        const snapX = Math.round(action.localX * 2) / 2;
+        const snapZ = Math.round(action.localZ * 2) / 2;
+        const check = canPlaceArchElementAt(b, action.kind, snapX, snapZ, action.rotation);
+        if (!check.ok) return { ok: false, error: check.reason };
+
+        const charge = this.chargeHouseholdOrSim(b, item.cost, actorSim?.id ?? action.payerSimId);
+        if (!charge.ok) return { ok: false, error: charge.error };
+        if (!Array.isArray(b.archElements)) b.archElements = [];
+        b.archElements.push({
+          id: uid('arch'),
+          kind: action.kind,
+          localX: snapX,
+          localZ: snapZ,
+          rotation: action.rotation,
+        });
+        this.worldRevision += 1;
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `${charge.payerLabel} construyó ${item.name} en ${b.name} (-€${item.cost})`,
+        };
+      }
+
+      case 'removeArchElement': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b || !Array.isArray(b.archElements)) return { ok: false };
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const hasResidents = this.state.sims.some((s) => s.homeBuildingId === b.id);
+        if (actor && actor.playerId !== 'ai_mayor') {
+          const isOwnHome = Boolean(actorSim && actorSim.homeBuildingId === b.id);
+          const isAdminEmptyHouse = this.isTownAdminAllowed(actor) && !hasResidents;
+          if (!isOwnHome && !isAdminEmptyHouse) {
+            return { ok: false, error: 'Solo puedes quitar tabiques de la casa de tu propio Baski.' };
+          }
+        }
+        const idx = b.archElements.findIndex((e) => e.id === action.elementId);
+        if (idx === -1) return { ok: false };
+        const el = b.archElements[idx];
+        const refund = Math.round((ARCH_CATALOG[el.kind]?.cost ?? 40) * 0.5);
+        this.refundHouseholdOrSim(b, refund, actorSim?.id ?? action.payerSimId);
+        b.archElements.splice(idx, 1);
         this.worldRevision += 1;
         return { ok: true, meshChanged: true };
       }

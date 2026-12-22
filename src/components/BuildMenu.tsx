@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpCircle,
   Bot,
+  BrickWall,
   Building2,
   Check,
   ChevronDown,
@@ -26,6 +27,8 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ARCH_CATALOG,
+  ARCH_LIST,
   BUILDING_CATALOG,
   BUILDING_LIST,
   FURNITURE_CATALOG,
@@ -59,6 +62,7 @@ export const BuildMenu: React.FC = () => {
   const pendingBuildPlacement = useGameStore((s) => s.pendingBuildPlacement);
   const interiorBuildingId = useGameStore((s) => s.interiorBuildingId);
   const furnitureToolType = useGameStore((s) => s.furnitureToolType);
+  const archToolKind = useGameStore((s) => s.archToolKind);
   const furnitureRotation = useGameStore((s) => s.furnitureRotation);
   const furnitureMoveMode = useGameStore((s) => s.furnitureMoveMode);
   const movingFurnitureId = useGameStore((s) => s.movingFurnitureId);
@@ -76,6 +80,8 @@ export const BuildMenu: React.FC = () => {
   const exitInterior = useGameStore((s) => s.exitInterior);
   const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
   const setFurnitureTool = useGameStore((s) => s.setFurnitureTool);
+  const setArchTool = useGameStore((s) => s.setArchTool);
+  const removeArchElement = useGameStore((s) => s.removeArchElement);
   const setFurnitureMoveMode = useGameStore((s) => s.setFurnitureMoveMode);
   const startMovingFurniture = useGameStore((s) => s.startMovingFurniture);
   const cancelMovingFurniture = useGameStore((s) => s.cancelMovingFurniture);
@@ -90,7 +96,7 @@ export const BuildMenu: React.FC = () => {
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
 
   const [tab, setTab] = useState<BuildingCategory>('residential');
-  const [furnTab, setFurnTab] = useState<'all' | FurnitureCategory>('all');
+  const [furnTab, setFurnTab] = useState<'all' | FurnitureCategory | 'arch'>('all');
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
 
   const jumpToIndustry = () => {
@@ -184,7 +190,13 @@ export const BuildMenu: React.FC = () => {
     const houseDailyRent = getHouseDailyRent(b, economy.costOfLivingMult);
     const houseBuyPrice = getHousePurchasePrice(b, economy.costOfLivingMult);
     const visibleFurniture =
-      furnTab === 'all' ? FURNITURE_LIST : FURNITURE_LIST.filter((f) => f.category === furnTab);
+      furnTab === 'all'
+        ? FURNITURE_LIST
+        : furnTab === 'arch'
+          ? []
+          : FURNITURE_LIST.filter((f) => f.category === furnTab);
+    const activeArchMeta = archToolKind ? ARCH_CATALOG[archToolKind] : null;
+    const archList = b.archElements ?? [];
     const pendingFurnMeta = pendingFurniturePlacement
       ? FURNITURE_CATALOG[pendingFurniturePlacement.type]
       : null;
@@ -193,6 +205,35 @@ export const BuildMenu: React.FC = () => {
 
     return (
       <section className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 px-2 sm:px-3 safe-bottom flex flex-col items-center gap-2">
+        {/* Interior Architecture Builder Active Banner */}
+        {activeArchMeta && !furnitureMoveMode && !pendingFurniturePlacement && (
+          <div className="pointer-events-auto glass-panel rounded-2xl px-3.5 py-2 border border-amber-400/60 shadow-xl flex flex-wrap items-center justify-center gap-2 max-w-2xl">
+            <div className="flex items-center gap-1.5 text-xs text-amber-100">
+              <BrickWall className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                Construyendo <b className="text-white">{activeArchMeta.name}</b> (€{activeArchMeta.cost}) · Haz clic en el suelo de la casa para colocarlo (<kbd className="px-1 py-0.5 rounded bg-slate-800 text-amber-300">R</kbd> o clic der. girar 90°)
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={rotateFurnitureTool}
+                className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                {furnitureRotation * 90}°
+              </button>
+              <button
+                type="button"
+                onClick={() => setArchTool(null)}
+                className="px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-bold cursor-pointer"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Move Existing Furniture Active Banner */}
         {(furnitureMoveMode || movingFurnMeta) && !pendingFurniturePlacement && (
           <div className="pointer-events-auto glass-panel rounded-2xl px-3.5 py-2 border border-sky-400/55 shadow-xl flex flex-wrap items-center justify-center gap-2 max-w-2xl">
@@ -396,11 +437,11 @@ export const BuildMenu: React.FC = () => {
                 <Factory className="w-3 h-3 text-sky-400" />
                 <span>Poblado</span>
               </button>
-              {(furnitureToolType || movingFurnitureId) && (
+              {(furnitureToolType || archToolKind || movingFurnitureId) && (
                 <button
                   type="button"
                   onClick={rotateFurnitureTool}
-                  title="Girar mueble 90° (tecla R)"
+                  title="Girar 90° (tecla R)"
                   className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold cursor-pointer"
                 >
                   <RotateCw className="w-3 h-3" />
@@ -430,24 +471,142 @@ export const BuildMenu: React.FC = () => {
                       { id: 'cocina_bano', label: 'Cocina/Baño' },
                       { id: 'ocio', label: 'Ocio/Skills' },
                       { id: 'lujo', label: 'Lujo/Fit' },
+                      { id: 'arch', label: `Paredes/Puertas (${ARCH_LIST.length})` },
                     ] as const
                   ).map((c) => (
                     <button
                       key={c.id}
-                      onClick={() => setFurnTab(c.id)}
-                      className={`px-2 py-1 sm:py-0.5 rounded-lg font-semibold cursor-pointer shrink-0 ${
-                        furnTab === c.id ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                      onClick={() => {
+                        setFurnTab(c.id);
+                        if (c.id === 'arch') {
+                          if (furnitureToolType) setFurnitureTool(null);
+                        } else if (archToolKind) {
+                          setArchTool(null);
+                        }
+                      }}
+                      className={`px-2 py-1 sm:py-0.5 rounded-lg font-semibold cursor-pointer shrink-0 flex items-center gap-1 ${
+                        furnTab === c.id
+                          ? 'bg-amber-400 text-slate-950'
+                          : c.id === 'arch'
+                            ? 'text-amber-200 hover:text-white hover:bg-amber-500/15'
+                            : 'text-slate-300 hover:text-white'
                       }`}
                     >
+                      {c.id === 'arch' && <BrickWall className="w-3 h-3" />}
                       {c.label}
                     </button>
                   ))}
                 </div>
                 <span className="text-[10px] sm:text-[11px] text-sky-300/90 hidden md:inline">
-                  Sin solapamientos · Toca un objeto 3D para usarlo o el suelo para caminar sin atravesar muebles.
+                  {furnTab === 'arch'
+                    ? 'Diseña habitaciones con tabiques, puertas, ventanas y arcos · Clic en el suelo (R girar 90°).'
+                    : 'Sin solapamientos · Toca un objeto 3D para usarlo o el suelo para caminar sin atravesar muebles.'}
                 </span>
               </div>
 
+              {furnTab === 'arch' ? (
+                <>
+                  <HorizontalScroller
+                    depsKey={`arch_${ARCH_LIST.length}`}
+                    scrollStep={320}
+                    contentClassName="flex gap-2 pb-1.5"
+                    ariaLabel="Paredes, puertas y ventanas"
+                  >
+                    {ARCH_LIST.map((item) => {
+                      const active = archToolKind === item.kind;
+                      const canAfford = householdBudget >= item.cost;
+                      return (
+                        <div
+                          key={item.kind}
+                          className={`shrink-0 w-48 sm:w-52 rounded-xl p-2 border transition flex flex-col justify-between gap-1.5 ${
+                            active
+                              ? 'bg-amber-500/20 border-amber-400 shadow-lg shadow-amber-500/15'
+                              : 'bg-slate-900/75 border-slate-700/60 hover:border-slate-500'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-semibold text-xs text-white truncate">{item.name}</span>
+                              <span
+                                className={`text-[11px] font-bold shrink-0 ${
+                                  canAfford ? 'text-emerald-400' : 'text-rose-400'
+                                }`}
+                              >
+                                €{item.cost}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-2">{item.description}</p>
+                            <div className="flex items-center gap-1 mt-1">
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-800 text-slate-300">
+                                {item.width.toFixed(1)}m
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                  !item.passable
+                                    ? 'bg-sky-500/15 text-sky-300 border-sky-400/35'
+                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                                }`}
+                              >
+                                {!item.passable ? 'Tabique sólido' : 'Paso libre'}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setArchTool(active ? null : item.kind);
+                              if (!active && window.innerWidth < 640) setDrawerCollapsed(true);
+                            }}
+                            className={`w-full py-1.5 sm:py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                              active
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                            }`}
+                          >
+                            {active ? 'Clic en suelo (colocando)...' : 'Construir en casa'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </HorizontalScroller>
+
+                  {archList.length > 0 && (
+                    <div className="pt-1 border-t border-slate-800">
+                      <HorizontalScroller
+                        depsKey={archList.length}
+                        compact
+                        scrollStep={240}
+                        contentClassName="flex items-center gap-1.5 pb-1"
+                        ariaLabel="Paredes y puertas instaladas"
+                      >
+                        <span className="text-[10px] uppercase tracking-wider text-slate-400 shrink-0 mr-1">
+                          Instalados ({archList.length}):
+                        </span>
+                        {archList.map((el) => {
+                          const meta = ARCH_CATALOG[el.kind];
+                          return (
+                            <span
+                              key={el.id}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 sm:py-0.5 rounded-lg border bg-slate-800/90 border-slate-700/60 text-slate-200 text-[11px] shrink-0"
+                            >
+                              <span className="font-semibold text-amber-200">{meta.name}</span>
+                              <button
+                                type="button"
+                                onClick={() => removeArchElement(b.id, el.id)}
+                                title={`Demoler ${meta.name} (50% reembolso: €${Math.round(meta.cost * 0.5)})`}
+                                className="text-slate-400 hover:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </HorizontalScroller>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
               <HorizontalScroller
                 depsKey={`${furnTab}_${visibleFurniture.length}`}
                 scrollStep={320}
@@ -578,6 +737,8 @@ export const BuildMenu: React.FC = () => {
                     })}
                   </HorizontalScroller>
                 </div>
+              )}
+                </>
               )}
             </div>
           )}

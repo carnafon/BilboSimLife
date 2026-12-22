@@ -206,6 +206,28 @@ async function main() {
       }
     });
 
+    socket.on('room:reset', async (ack?: (res: { ok: boolean; error?: string }) => void) => {
+      const res = await worlds.resetRoom(socket.id);
+      if (!res) {
+        ack?.({ ok: false, error: 'No estás conectado a ningún servidor.' });
+        return;
+      }
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      ack?.({ ok: true });
+      if (res.sysMsg) io.to(res.serverId).emit('chat:message', res.sysMsg);
+      if (res.players) io.to(res.serverId).emit('room:players', res.players);
+      if (res.syncPayload) io.to(res.serverId).emit('world:sync', res.syncPayload);
+      io.to(res.serverId).emit('world:announcement', {
+        title: '🔄 Servidor reseteado',
+        message: 'El Admin ha reiniciado el poblado al Día 1 con viviendas más amplias y tesorería nueva.',
+        tone: 'warning',
+      });
+      io.emit('servers:updated', worlds.listSummaries());
+    });
+
     socket.on(
       'action:dispatch',
       (action: ClientAction, ack?: (res: { ok: boolean; error?: string }) => void) => {

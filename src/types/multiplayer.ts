@@ -1,4 +1,5 @@
 import {
+  ArchElementKind,
   BaskiCustomProfile,
   BuildingTypeId,
   FloatingPopup,
@@ -90,6 +91,16 @@ export type ClientAction =
       rotation: number;
     }
   | { type: 'removeFurniture'; buildingId: string; furnitureId: string; payerSimId?: string }
+  | {
+      type: 'placeArchElement';
+      buildingId: string;
+      kind: ArchElementKind;
+      localX: number;
+      localZ: number;
+      rotation: number;
+      payerSimId?: string;
+    }
+  | { type: 'removeArchElement'; buildingId: string; elementId: string; payerSimId?: string }
   | { type: 'spawnNewSim'; homeBuildingId: string; customBaski?: BaskiCustomProfile }
   | { type: 'createPlayerBaski'; baski: BaskiCustomProfile; homeBuildingId?: string }
   | { type: 'updateBaski'; simId: string; baski: BaskiCustomProfile }

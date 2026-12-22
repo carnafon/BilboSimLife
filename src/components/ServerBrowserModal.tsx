@@ -8,6 +8,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  RotateCcw,
   Server,
   Shield,
   Sparkles,
@@ -29,6 +30,7 @@ export const ServerBrowserModal: React.FC = () => {
   const mpProfile = useGameStore((s) => s.mpProfile);
   const mpPingMs = useGameStore((s) => s.mpPingMs);
   const authUser = useGameStore((s) => s.authUser);
+  const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
 
   const updatePlayerProfile = useGameStore((s) => s.updatePlayerProfile);
   const setShowAuthModal = useGameStore((s) => s.setShowAuthModal);
@@ -37,8 +39,10 @@ export const ServerBrowserModal: React.FC = () => {
   const joinMultiplayerServer = useGameStore((s) => s.joinMultiplayerServer);
   const createAndJoinServer = useGameStore((s) => s.createAndJoinServer);
   const leaveMultiplayerServer = useGameStore((s) => s.leaveMultiplayerServer);
+  const resetActiveServer = useGameStore((s) => s.resetActiveServer);
 
   const [tab, setTab] = useState<'list' | 'create'>('list');
+  const [confirmResetSrv, setConfirmResetSrv] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -292,13 +296,52 @@ export const ServerBrowserModal: React.FC = () => {
                         />
                       )}
                       {isCurrent ? (
-                        <button
-                          onClick={leaveMultiplayerServer}
-                          className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <LogOut className="w-3.5 h-3.5" />
-                          Salir
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {townControlMode === 'admin' &&
+                            (confirmResetSrv ? (
+                              <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-rose-500/20 border border-rose-400/60">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    const res = await resetActiveServer();
+                                    setBusy(false);
+                                    setConfirmResetSrv(false);
+                                    if (!res.ok) setErrorMsg(res.error ?? 'No se pudo resetear');
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-extrabold cursor-pointer"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmResetSrv(false)}
+                                  className="px-2 py-1 rounded-lg bg-slate-800 text-slate-200 text-[11px] font-bold cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setConfirmResetSrv(true)}
+                                title="Resetear este servidor al Día 1 (solo Admin)"
+                                className="px-2.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Resetear
+                              </button>
+                            ))}
+                          <button
+                            onClick={leaveMultiplayerServer}
+                            className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            Salir
+                          </button>
+                        </div>
                       ) : (
                         <button
                           disabled={busy || !mpSocketOnline}

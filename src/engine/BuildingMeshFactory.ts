@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Building, FurnitureItem } from '../types/game';
+import { ArchElementItem, Building, FurnitureItem } from '../types/game';
 import {
   BUILDING_CATALOG,
   CELL_SIZE,
@@ -615,6 +615,111 @@ function getTreeAoMat(): THREE.MeshBasicMaterial {
   return sharedTreeAoMat;
 }
 
+/** Builds detailed 3D custom interior architectural elements (walls, doors, windows, arches, pillars) */
+function buildArchElementMesh(
+  el: ArchElementItem,
+  buildingId: string,
+  tex: TextureLibrary,
+): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(el.localX, 0.24, el.localZ);
+  g.rotation.y = el.rotation;
+
+  const h = 2.55;
+  const w = 2.0;
+  const t = 0.22;
+  const wallMat = tex.mats.plasterCream;
+  const woodMat = tex.mats.woodWarm;
+  const stoneMat = tex.mats.limestone;
+  const brassMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.25, metalness: 0.85 });
+
+  if (el.kind === 'wall') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, t), wallMat);
+    body.position.y = h / 2;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.16, t + 0.04), woodMat);
+    base.position.y = 0.08;
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.1, t + 0.04), WHITE_TRIM_MAT);
+    crown.position.y = h - 0.05;
+    g.add(addShadow(body), base, crown);
+  } else if (el.kind === 'door') {
+    const sideW = 0.44;
+    const doorH = 2.02;
+    const leftPost = new THREE.Mesh(new THREE.BoxGeometry(sideW, h, t), wallMat);
+    leftPost.position.set(-w / 2 + sideW / 2, h / 2, 0);
+    const rightPost = new THREE.Mesh(new THREE.BoxGeometry(sideW, h, t), wallMat);
+    rightPost.position.set(w / 2 - sideW / 2, h / 2, 0);
+    const header = new THREE.Mesh(new THREE.BoxGeometry(w - sideW * 2, h - doorH, t), wallMat);
+    header.position.set(0, doorH + (h - doorH) / 2, 0);
+    // Oak frame around doorway
+    const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.08, doorH, t + 0.04), woodMat);
+    frameL.position.set(-w / 2 + sideW, doorH / 2, 0);
+    const frameR = frameL.clone();
+    frameR.position.x = w / 2 - sideW;
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(w - sideW * 2 + 0.12, 0.09, t + 0.05), woodMat);
+    frameTop.position.set(0, doorH, 0);
+    // Hinged door leaf slightly ajar with brass knob
+    const doorPivot = new THREE.Group();
+    doorPivot.position.set(-w / 2 + sideW + 0.04, 0, 0);
+    doorPivot.rotation.y = 0.55;
+    const doorW = w - sideW * 2 - 0.08;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH - 0.06, 0.06), woodMat);
+    leaf.position.set(doorW / 2, (doorH - 0.06) / 2, 0);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), brassMat);
+    knob.position.set(doorW - 0.14, 0.96, 0.06);
+    doorPivot.add(addShadow(leaf), knob);
+    g.add(addShadow(leftPost), addShadow(rightPost), addShadow(header), frameL, frameR, frameTop, doorPivot);
+  } else if (el.kind === 'window') {
+    const sideW = 0.36;
+    const sillH = 0.88;
+    const topH = 0.44;
+    const winH = h - sillH - topH;
+    const winW = w - sideW * 2;
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, sillH, t), wallMat);
+    lower.position.y = sillH / 2;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.02, 0.15, t + 0.04), woodMat);
+    base.position.y = 0.075;
+    const leftP = new THREE.Mesh(new THREE.BoxGeometry(sideW, winH, t), wallMat);
+    leftP.position.set(-w / 2 + sideW / 2, sillH + winH / 2, 0);
+    const rightP = new THREE.Mesh(new THREE.BoxGeometry(sideW, winH, t), wallMat);
+    rightP.position.set(w / 2 - sideW / 2, sillH + winH / 2, 0);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(w, topH, t), wallMat);
+    upper.position.y = h - topH / 2;
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.14, 0.07, t + 0.1), woodMat);
+    sill.position.set(0, sillH, 0);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(winW, winH, 0.05), tex.mats.shopGlass);
+    glass.position.set(0, sillH + winH / 2, 0);
+    const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.05, winH, 0.08), woodMat);
+    mullionV.position.set(0, sillH + winH / 2, 0);
+    const mullionH = new THREE.Mesh(new THREE.BoxGeometry(winW, 0.05, 0.08), woodMat);
+    mullionH.position.set(0, sillH + winH * 0.55, 0);
+    g.add(addShadow(lower), base, addShadow(leftP), addShadow(rightP), addShadow(upper), sill, glass, mullionV, mullionH);
+  } else if (el.kind === 'arch') {
+    const colW = 0.34;
+    const leftCol = new THREE.Mesh(new THREE.BoxGeometry(colW, h, t + 0.02), stoneMat);
+    leftCol.position.set(-w / 2 + colW / 2, h / 2, 0);
+    const rightCol = new THREE.Mesh(new THREE.BoxGeometry(colW, h, t + 0.02), stoneMat);
+    rightCol.position.set(w / 2 - colW / 2, h / 2, 0);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(w, 0.42, t + 0.04), wallMat);
+    lintel.position.set(0, h - 0.21, 0);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.08, t + 0.08), WHITE_TRIM_MAT);
+    trim.position.set(0, h - 0.44, 0);
+    g.add(addShadow(leftCol), addShadow(rightCol), addShadow(lintel), trim);
+  } else if (el.kind === 'pillar') {
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.36, h, 0.36), stoneMat);
+    shaft.position.y = h / 2;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.18, 0.46), WHITE_TRIM_MAT);
+    base.position.y = 0.09;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.46), WHITE_TRIM_MAT);
+    cap.position.y = h - 0.08;
+    g.add(addShadow(shaft), base, cap);
+  }
+
+  g.traverse((obj) => {
+    obj.userData = { entityType: 'arch', buildingId, elementId: el.id };
+  });
+  return g;
+}
+
 /** Builds a detailed multi-tone organic Basque tree (broadleaf oak or slender cypress) with ground contact AO */
 export function createDetailedTree(scale = 1, seed = 1): THREE.Group {
   const g = new THREE.Group();
@@ -947,9 +1052,12 @@ export function createBuildingMesh(
       interiorGroup.add(loungeRug);
     }
 
-    // Populate actual 3D interactive furniture from building state
+    // Populate actual 3D interactive furniture & custom interior architecture from building state
     for (const item of building.furniture) {
       interiorGroup.add(buildFurnitureMesh(item, building.id, tex, animatedParts));
+    }
+    for (const archEl of building.archElements ?? []) {
+      interiorGroup.add(buildArchElementMesh(archEl, building.id, tex));
     }
 
     // Warm interior ceiling bounce light (scaled for expanded rooms)
@@ -2120,7 +2228,7 @@ export function createBuildingMesh(
   }
 
   root.traverse((obj: THREE.Object3D) => {
-    if (obj.userData.entityType !== 'furniture') {
+    if (obj.userData.entityType !== 'furniture' && obj.userData.entityType !== 'arch') {
       obj.userData.entityType = 'building';
       obj.userData.buildingId = building.id;
     }

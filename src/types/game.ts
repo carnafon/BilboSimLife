@@ -204,10 +204,32 @@ export type FurnitureType =
 export interface FurnitureItem {
   id: string;
   type: FurnitureType;
-  /** Local coordinates inside the home interior (-3..+3) */
+  /** Local coordinates inside the home interior */
   localX: number;
   localZ: number;
   rotation: number;
+}
+
+export type ArchElementKind = 'wall' | 'door' | 'window' | 'arch' | 'pillar';
+
+export interface ArchElementItem {
+  id: string;
+  kind: ArchElementKind;
+  localX: number;
+  localZ: number;
+  rotation: number; // radians: 0, PI/2, PI, 3*PI/2
+}
+
+export interface ArchCatalogItem {
+  kind: ArchElementKind;
+  name: string;
+  description: string;
+  cost: number;
+  width: number;
+  thickness: number;
+  passable: boolean;
+  icon: string;
+  accentColor: string;
 }
 
 export interface FurnitureCatalogItem {
@@ -300,6 +322,8 @@ export interface Building {
   salesToday: number;
   condition: number; // 0..100
   furniture: FurnitureItem[];
+  /** Custom interior walls, doors, windows, arches and pillars built by players inside residential homes */
+  archElements?: ArchElementItem[];
   isOpen: boolean;
   builtBy?: string;
   /** Private homeowner Baski ID; null/undefined means owned by Alcaldía (tenants pay daily rent & cannot expand yet) */

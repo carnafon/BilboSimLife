@@ -173,6 +173,71 @@ export class PersistentWorldManager {
     return true;
   }
 
+  /**
+   * Resets a live persistent server back to a clean Day 1 starter town.
+   * Requires the requester to be in Admin Manual mode (or the server's creator).
+   */
+  public async resetRoom(socketId: string): Promise<{
+    serverId: string;
+    ok: boolean;
+    error?: string;
+    sysMsg?: ChatMessage;
+    syncPayload?: WorldSyncPayload;
+    players?: OnlinePlayer[];
+  } | null> {
+    const ctx = this.getRoomForSocket(socketId);
+    if (!ctx) return null;
+    const { room, player } = ctx;
+
+    const isAdminMode = (room.engine.state.townControlMode ?? 'ai') === 'admin';
+    const isCreator = room.meta.creatorName === player.name;
+    if (!isAdminMode && !isCreator) {
+      return {
+        serverId: room.meta.id,
+        ok: false,
+        error: 'Solo un Admin puede resetear el servidor. Activa "Admin Manual" en Modo Poblado primero.',
+      };
+    }
+
+    const nextRev = room.engine.worldRevision + 1;
+    const fresh = createInitialGameState();
+    fresh.townName = room.meta.name;
+    fresh.townControlMode = 'admin';
+    fresh.townAdminName = player.name;
+
+    const nextEngine = new AuthoritativeWorldSim(fresh);
+    nextEngine.worldRevision = nextRev;
+
+    // Re-spawn fresh Level-0 Baskis for all currently connected players
+    for (const p of room.players.values()) {
+      const sim = nextEngine.ensurePlayerSim(p.playerId, p.name, p.color);
+      p.ownedSimId = sim.id;
+    }
+
+    room.engine = nextEngine;
+    room.pendingPopups = [];
+    room.meta.updatedAt = new Date().toISOString();
+    const sysMsg: ChatMessage = {
+      id: `sys_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      senderName: 'Servidor',
+      senderColor: '#f59e0b',
+      text: `🔄 ${player.name} (Admin) ha reseteado el servidor "${room.meta.name}" al Día 1.`,
+      timestamp: Date.now(),
+      isSystem: true,
+    };
+    room.chat = [sysMsg];
+    room.dirty = true;
+    await this.persistRoom(room);
+
+    return {
+      serverId: room.meta.id,
+      ok: true,
+      sysMsg,
+      syncPayload: this.buildSyncPayload(room),
+      players: Array.from(room.players.values()),
+    };
+  }
+
   public joinRoom(
     socketId: string,
     opts: {

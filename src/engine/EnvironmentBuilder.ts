@@ -965,10 +965,24 @@ export function buildBilbaoEnvironment(
   // DYNAMIC UPDATE LOOP (DAY/NIGHT SKY, LIGHTING, WATER, RAIN)
   // =========================================================================
   const sunVec = new THREE.Vector3();
+  const sunDirScratch = new THREE.Vector3();
   const dayFog = new THREE.Color('#b8d1e8');
   const sunsetFog = new THREE.Color('#d98d68');
   const nightFog = new THREE.Color('#0c1526');
   const rainFog = new THREE.Color('#6b7b8c');
+  // Pre-allocated scratch colors to guarantee ZERO per-frame GC allocations in update()
+  const tmpSunCol = new THREE.Color();
+  const cSunWarm = new THREE.Color('#ff8e53');
+  const cSunCloud = new THREE.Color('#cbd5e1');
+  const cSkyNight = new THREE.Color('#1d2e4d');
+  const cSkyRain = new THREE.Color('#7f8fa3');
+  const cGroundNight = new THREE.Color('#141c29');
+  const cWaterNight = new THREE.Color('#091929');
+  const cWaterRain = new THREE.Color('#273b47');
+  const cCloudDusk = new THREE.Color('#ffbd8a');
+  const cCloudRain = new THREE.Color('#64748b');
+  const cCloudNight = new THREE.Color('#1e293b');
+  let currentQuality: GraphicsQuality = quality;
 
   const update = (
     timeOfDay: number,
@@ -986,7 +1000,7 @@ export function buildBilbaoEnvironment(
     const azimuth = Math.cos(sunAngle);
 
     sunVec.set(azimuth * 95, Math.max(-25, elevation * 95), -42 + Math.cos(sunAngle * 0.5) * 20);
-    const sunDir = sunVec.clone().normalize();
+    const sunDir = sunDirScratch.copy(sunVec).normalize();
 
     // Update Three.js Physical Sky shader
     const skyUniforms = sky.material.uniforms;
@@ -1026,9 +1040,9 @@ export function buildBilbaoEnvironment(
 
     if (elevation > -0.05) {
       sunLight.position.set(snapX + sunDir.x * 110, Math.max(18, sunDir.y * 110), snapZ + sunDir.z * 110);
-      const sunCol = new THREE.Color('#fff7e8').lerp(new THREE.Color('#ff8e53'), duskFactor * 0.82);
-      if (isCloudy) sunCol.lerp(new THREE.Color('#cbd5e1'), 0.45);
-      sunLight.color.copy(sunCol);
+      tmpSunCol.set('#fff7e8').lerp(cSunWarm, duskFactor * 0.82);
+      if (isCloudy) tmpSunCol.lerp(cSunCloud, 0.45);
+      sunLight.color.copy(tmpSunCol);
       sunLight.intensity = (isRain ? 0.85 : isCloudy ? 1.55 : 2.8) * Math.max(0.15, dayFactor);
     } else {
       // Soft silver moonlight from opposite arc
@@ -1037,10 +1051,10 @@ export function buildBilbaoEnvironment(
       sunLight.intensity = 0.5;
     }
 
-    // Hemisphere & Ambient fill
-    hemiLight.color.set('#b8d6f5').lerp(new THREE.Color('#1d2e4d'), nightFactor);
-    if (isRain) hemiLight.color.lerp(new THREE.Color('#7f8fa3'), 0.55);
-    hemiLight.groundColor.set('#556b48').lerp(new THREE.Color('#141c29'), nightFactor);
+    // Hemisphere & Ambient fill (zero per-frame allocations)
+    hemiLight.color.set('#b8d6f5').lerp(cSkyNight, nightFactor);
+    if (isRain) hemiLight.color.lerp(cSkyRain, 0.55);
+    hemiLight.groundColor.set('#556b48').lerp(cGroundNight, nightFactor);
     hemiLight.intensity = 0.75 * dayFactor + 0.32 * nightFactor;
     ambientLight.intensity = 0.22 + nightFactor * 0.2;
 
@@ -1049,9 +1063,17 @@ export function buildBilbaoEnvironment(
     if (isRain) fog.color.lerp(rainFog, dayFactor * 0.7);
     fog.density = isRain ? 0.0068 : weather === 'cloudy' ? 0.0046 : 0.0032;
 
-    // Refresh PMREM sky reflection probe cleanly when sun phase changes noticeably
-    const envPhase = Math.floor(timeOfDay * 0.8) + (isRain ? 100 : 0);
-    if (envPhase !== lastEnvPhase) {
+    // Refresh PMREM sky probe ONLY on major lighting regime changes (dawn/day/dusk/night) to eliminate GPU stutters!
+    const regime =
+      timeOfDay >= 6 && timeOfDay < 8.5
+        ? 0
+        : timeOfDay >= 8.5 && timeOfDay < 17.5
+          ? 1
+          : timeOfDay >= 17.5 && timeOfDay < 20.5
+            ? 2
+            : 3;
+    const envPhase = regime + (isRain ? 10 : 0);
+    if (envPhase !== lastEnvPhase && (currentQuality !== 'low' || lastEnvPhase === -1)) {
       lastEnvPhase = envPhase;
       if (envRT) envRT.dispose();
       envRT = pmremGen.fromScene(sky as unknown as THREE.Scene, 0.04);
@@ -1078,8 +1100,8 @@ export function buildBilbaoEnvironment(
       uniforms['sunColor'].value.copy(sunLight.color);
       uniforms['waterColor'].value
         .set('#144a63')
-        .lerp(new THREE.Color('#091929'), nightFactor)
-        .lerp(new THREE.Color('#273b47'), rainFactor * 0.45);
+        .lerp(cWaterNight, nightFactor)
+        .lerp(cWaterRain, rainFactor * 0.45);
     }
 
     // Animate falling rain
@@ -1150,9 +1172,9 @@ export function buildBilbaoEnvironment(
     // Drifting 3D clouds tinted warmly at golden hour & moodily in rain/night
     cloudMat.color
       .set('#ffffff')
-      .lerp(new THREE.Color('#ffbd8a'), duskFactor * 0.72)
-      .lerp(new THREE.Color('#64748b'), rainFactor * 0.75)
-      .lerp(new THREE.Color('#1e293b'), nightFactor * 0.85);
+      .lerp(cCloudDusk, duskFactor * 0.72)
+      .lerp(cCloudRain, rainFactor * 0.75)
+      .lerp(cCloudNight, nightFactor * 0.85);
     cloudMat.opacity = weather === 'sunny' ? 0.62 : isRain ? 0.92 : 0.82;
     const windSpeedMult = isRain ? 2.1 : weather === 'cloudy' ? 1.35 : 0.85;
     for (const c of clouds) {
@@ -1172,6 +1194,7 @@ export function buildBilbaoEnvironment(
   };
 
   const setQuality = (q: GraphicsQuality, ren: THREE.WebGLRenderer) => {
+    currentQuality = q;
     const shadowRes = q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
     sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     if (sunLight.shadow.map) {
