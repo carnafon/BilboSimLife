@@ -2,12 +2,15 @@ import {
   BaskiCustomProfile,
   Building,
   BuildingTypeId,
+  DeathCause,
   FloatingPopup,
   FurnitureType,
   GameStateData,
   GoodType,
   LifeStage,
   RelationshipLink,
+  SchoolBusState,
+  SchoolBusStop,
   Sim,
   SimActivity,
   SkillKey,
@@ -155,12 +158,223 @@ export function computePowerSummaryShared(buildings: Building[]) {
   };
 }
 
-function getLifeStage(age: number): LifeStage {
-  if (age <= 12) return 'child';
-  if (age <= 18) return 'teen';
+export function getLifeStage(age: number): LifeStage {
+  if (age < 12) return 'child';
+  if (age < 18) return 'teen';
   if (age >= 63) return 'elder';
   return 'adult';
 }
+
+export function isSchoolAge(sim: Sim): boolean {
+  return sim.age >= 4 && sim.age < 18;
+}
+
+/** Finds the closest road curb point in front of a building for the School Bus to stop neatly on the street */
+function getBuildingCurbPoint(
+  b: Building,
+  buildings: Building[],
+  unlockedSectors?: string[],
+): { x: number; z: number } {
+  const def = BUILDING_CATALOG[b.typeId];
+  const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
+  const baseGx = Math.round(ent.x / CELL_SIZE);
+  const baseGz = Math.round(ent.z / CELL_SIZE);
+  const roadTiles = new Set(
+    buildings.filter((x) => x.typeId === 'road_tile').map((x) => `${x.gx},${x.gz}`),
+  );
+
+  let best: { x: number; z: number; dist: number } | null = null;
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const gx = baseGx + dx;
+      const gz = baseGz + dz;
+      if (!isBuiltInRoadCell(gx, gz, unlockedSectors) && !roadTiles.has(`${gx},${gz}`)) continue;
+      const wx = gx * CELL_SIZE;
+      const wz = gz * CELL_SIZE;
+      const d = Math.hypot(wx - ent.x, wz - ent.z);
+      if (!best || d < best.dist) {
+        best = { x: wx, z: wz, dist: d };
+      }
+    }
+  }
+  if (best) return { x: best.x, z: best.z };
+  return ent;
+}
+
+/** Road-following grid A* so the 3D School Bus drives smoothly along real avenues & bridges! */
+function buildRoadWaypoints(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  buildings: Building[],
+  unlockedSectors?: string[],
+): Array<{ x: number; z: number }> {
+  if (Math.hypot(toX - fromX, toZ - fromZ) < 1.5) {
+    return [{ x: fromX, z: fromZ }, { x: toX, z: toZ }];
+  }
+  const wb = getUnlockedWorldBounds(unlockedSectors);
+  const minGx = Math.round((wb.minX + CELL_SIZE / 2) / CELL_SIZE);
+  const maxGx = Math.round((wb.maxX - CELL_SIZE / 2) / CELL_SIZE);
+  const minGz = Math.round((wb.minZ + CELL_SIZE / 2) / CELL_SIZE);
+  const maxGz = Math.round((wb.maxZ - CELL_SIZE / 2) / CELL_SIZE);
+  const cols = maxGx - minGx + 1;
+  const rows = maxGz - minGz + 1;
+
+  const toC = (gx: number) => clamp(gx - minGx, 0, cols - 1);
+  const toR = (gz: number) => clamp(gz - minGz, 0, rows - 1);
+  const sc = toC(Math.round(fromX / CELL_SIZE));
+  const sr = toR(Math.round(fromZ / CELL_SIZE));
+  const gc = toC(Math.round(toX / CELL_SIZE));
+  const gr = toR(Math.round(toZ / CELL_SIZE));
+
+  const roadTiles = new Set(
+    buildings.filter((x) => x.typeId === 'road_tile').map((x) => `${x.gx},${x.gz}`),
+  );
+  const startIdx = sr * cols + sc;
+  const goalIdx = gr * cols + gc;
+
+  const cellStepCost = (c: number, r: number): number => {
+    const gx = minGx + c;
+    const gz = minGz + r;
+    const isRoad = isBuiltInRoadCell(gx, gz, unlockedSectors) || roadTiles.has(`${gx},${gz}`);
+    if (isRoad) return 1;
+    if (isRiverOrQuayCell(gx, gz)) return 1e6; // never drive into river water!
+    return 18;
+  };
+
+  const gScore = new Map<number, number>();
+  const parent = new Map<number, number>();
+  const closed = new Set<number>();
+  const open: number[] = [startIdx];
+  gScore.set(startIdx, 0);
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+  let found = false;
+  let expansions = 0;
+  while (open.length > 0 && expansions < 1600) {
+    expansions++;
+    let bestI = 0;
+    let bestF = 1e9;
+    for (let i = 0; i < open.length; i++) {
+      const idx = open[i];
+      const r = Math.floor(idx / cols);
+      const c = idx - r * cols;
+      const f = (gScore.get(idx) ?? 1e9) + Math.abs(gc - c) + Math.abs(gr - r);
+      if (f < bestF) {
+        bestF = f;
+        bestI = i;
+      }
+    }
+    const cur = open.splice(bestI, 1)[0];
+    if (cur === goalIdx) {
+      found = true;
+      break;
+    }
+    if (closed.has(cur)) continue;
+    closed.add(cur);
+    const cr = Math.floor(cur / cols);
+    const cc = cur - cr * cols;
+    for (const [dc, dr] of dirs) {
+      const nc = cc + dc;
+      const nr = cr + dr;
+      if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+      const nIdx = nr * cols + nc;
+      if (closed.has(nIdx)) continue;
+      const scost = cellStepCost(nc, nr);
+      if (scost >= 1e5) continue;
+      const tent = (gScore.get(cur) ?? 1e9) + scost;
+      if (tent < (gScore.get(nIdx) ?? 1e9)) {
+        gScore.set(nIdx, tent);
+        parent.set(nIdx, cur);
+        open.push(nIdx);
+      }
+    }
+  }
+
+  if (!found) {
+    return buildBridgeAwareWaypoints(fromX, fromZ, toX, toZ, unlockedSectors);
+  }
+
+  const raw: Array<{ x: number; z: number }> = [];
+  let trace: number | undefined = goalIdx;
+  while (trace !== undefined) {
+    const r = Math.floor(trace / cols);
+    const c = trace - r * cols;
+    raw.push({ x: (minGx + c) * CELL_SIZE, z: (minGz + r) * CELL_SIZE });
+    if (trace === startIdx) break;
+    trace = parent.get(trace);
+  }
+  raw.reverse();
+  if (raw.length > 0) {
+    raw[0] = { x: fromX, z: fromZ };
+    raw[raw.length - 1] = { x: toX, z: toZ };
+  }
+
+  // Compress collinear waypoints so multiplayer payload stays super lightweight
+  const simplified: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i];
+    if (i === 0 || i === raw.length - 1) {
+      simplified.push(p);
+      continue;
+    }
+    const prev = simplified[simplified.length - 1];
+    const next = raw[i + 1];
+    const sameX = Math.abs(prev.x - p.x) < 0.05 && Math.abs(p.x - next.x) < 0.05;
+    const sameZ = Math.abs(prev.z - p.z) < 0.05 && Math.abs(p.z - next.z) < 0.05;
+    if (!sameX && !sameZ) {
+      simplified.push(p);
+    }
+  }
+  return simplified.length >= 2 ? simplified : [{ x: fromX, z: fromZ }, { x: toX, z: toZ }];
+}
+
+function polylineLength(pts: Array<{ x: number; z: number }>): number {
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    total += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
+  }
+  return total;
+}
+
+function sampleRoadPolyline(
+  pts: Array<{ x: number; z: number }>,
+  t: number,
+): { x: number; z: number; yaw: number } {
+  if (pts.length === 0) return { x: 0, z: 0, yaw: 0 };
+  if (pts.length === 1) return { x: pts[0].x, z: pts[0].z, yaw: 0 };
+  const totalLen = polylineLength(pts);
+  if (totalLen < 0.001) return { x: pts[0].x, z: pts[0].z, yaw: 0 };
+  const target = clamp(t, 0, 1) * totalLen;
+  let accum = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const seg = Math.hypot(b.x - a.x, b.z - a.z);
+    if (accum + seg >= target || i === pts.length - 2) {
+      const localT = seg > 0.0001 ? clamp((target - accum) / seg, 0, 1) : 0;
+      return {
+        x: a.x + (b.x - a.x) * localT,
+        z: a.z + (b.z - a.z) * localT,
+        yaw: Math.atan2(b.x - a.x, b.z - a.z),
+      };
+    }
+    accum += seg;
+  }
+  const last = pts[pts.length - 1];
+  return { x: last.x, z: last.z, yaw: 0 };
+}
+
+/** Classroom desk seat positions inside the 3D School cutaway interior (6 student desks + teacher podium) */
+const SCHOOL_DESK_SPOTS: Array<{ localX: number; localZ: number }> = [
+  { localX: -2.8, localZ: -0.4 },
+  { localX: 0, localZ: -0.4 },
+  { localX: 2.8, localZ: -0.4 },
+  { localX: -2.8, localZ: 1.9 },
+  { localX: 0, localZ: 1.9 },
+  { localX: 2.8, localZ: 1.9 },
+];
 
 function rollNaturalLifespan(currentAge: number): number {
   return Math.max(currentAge + 2, 78 + Math.floor(Math.random() * 13)); // 78..90 base years
@@ -272,7 +486,7 @@ function getOutdoorSolidBoxes(buildings: Building[], ignoreBuildingId?: string |
   for (const b of buildings) {
     if (ignoreBuildingId && b.id === ignoreBuildingId) continue;
     const def = BUILDING_CATALOG[b.typeId];
-    if (def.typeId === 'road_tile' || def.category === 'civic') continue;
+    if (def.typeId === 'road_tile' || (def.category === 'civic' && !def.hasInterior)) continue;
     const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells);
     if (def.category === 'residential') {
       // Residential solid box matches actual current house walls (leaving the surrounding garden walkable!)
@@ -725,6 +939,7 @@ export class AuthoritativeWorldSim {
   private dispatchCooldown = 2.5;
   private ambientShopCooldown = 3.5;
   private aiMayorCooldown = 14.0;
+  private aiSocialCooldown = 6.0;
 
   constructor(initialState: GameStateData) {
     this.state = initialState;
@@ -753,9 +968,14 @@ export class AuthoritativeWorldSim {
         fitness: sk.fitness ?? 0,
         mechanics: mech,
       };
-      sim.lifeStage = sim.lifeStage ?? getLifeStage(sim.age);
+      sim.lifeStage = getLifeStage(sim.age);
       sim.maxLifespan = sim.maxLifespan ?? rollNaturalLifespan(sim.age);
       sim.originalHairColor = sim.originalHairColor ?? sim.appearance.hairColor;
+      sim.starvationHours = sim.starvationHours ?? 0;
+      sim.exhaustionHours = sim.exhaustionHours ?? 0;
+      sim.neglectHours = sim.neglectHours ?? 0;
+      sim.vitalDanger = sim.vitalDanger ?? null;
+      sim.ridingSchoolBus = Boolean(sim.ridingSchoolBus);
       applyAgeHairGreying(sim);
       // Enforce single-Baski ownership: only player-owned Baskis are controllable; unowned residents are autonomous NPCs
       if (!sim.ownerPlayerId) {
@@ -764,6 +984,108 @@ export class AuthoritativeWorldSim {
       } else {
         sim.isPlayable = true;
       }
+    }
+
+    // Ensure older saves automatically receive a town School so kids & the yellow School Bus work immediately!
+    let school = this.state.buildings.find((b) => b.typeId === 'school');
+    if (!school) {
+      const unlocked = normalizeUnlockedSectors(this.state.unlockedSectors);
+      const candidates: Array<{ gx: number; gz: number; rot: 0 | 1 | 2 | 3 }> = [
+        { gx: 8, gz: -4, rot: 0 },
+        { gx: -10, gz: -10, rot: 0 },
+        { gx: 8, gz: -10, rot: 0 },
+      ];
+      let chosenPlot = candidates.find((c) => {
+        const cells = getOccupiedCells(c.gx, c.gz, 3, 3);
+        return cells.every(
+          (cell) =>
+            isCellInUnlockedSectors(cell.gx, cell.gz, unlocked) &&
+            !isRiverOrQuayCell(cell.gx, cell.gz) &&
+            !isBuiltInRoadCell(cell.gx, cell.gz, unlocked) &&
+            !this.state.buildings.some((ob) => {
+              const od = BUILDING_CATALOG[ob.typeId];
+              return getOccupiedCells(ob.gx, ob.gz, od.widthCells, od.depthCells).some(
+                (oc) => oc.gx === cell.gx && oc.gz === cell.gz,
+              );
+            }),
+        );
+      });
+      if (!chosenPlot) {
+        // Fallback scan in north sector
+        outer: for (let gz = -11; gz <= -4; gz++) {
+          for (let gx = -12; gx <= 10; gx++) {
+            const cells = getOccupiedCells(gx, gz, 3, 3);
+            const ok = cells.every(
+              (cell) =>
+                isCellInUnlockedSectors(cell.gx, cell.gz, unlocked) &&
+                !isRiverOrQuayCell(cell.gx, cell.gz) &&
+                !isBuiltInRoadCell(cell.gx, cell.gz, unlocked) &&
+                !this.state.buildings.some((ob) => {
+                  const od = BUILDING_CATALOG[ob.typeId];
+                  return getOccupiedCells(ob.gx, ob.gz, od.widthCells, od.depthCells).some(
+                    (oc) => oc.gx === cell.gx && oc.gz === cell.gz,
+                  );
+                }),
+            );
+            if (ok) {
+              chosenPlot = { gx, gz, rot: 0 };
+              break outer;
+            }
+          }
+        }
+      }
+      if (chosenPlot) {
+        school = {
+          id: 'b_escuela',
+          typeId: 'school',
+          name: 'Escuela Bilbo · Ikastola',
+          gx: chosenPlot.gx,
+          gz: chosenPlot.gz,
+          rotation: chosenPlot.rot,
+          level: 1,
+          stock: { food: 0, goods: 0, tech: 0, energy: 0 },
+          priceMultiplier: 1,
+          hiredNpcWorkers: 1,
+          revenueToday: 0,
+          revenueTotal: 0,
+          salesToday: 0,
+          condition: 100,
+          furniture: [],
+          isOpen: true,
+        };
+        this.state.buildings.push(school);
+      }
+    }
+
+    // Initialize or re-bind the 3D School Bus state cleanly
+    if (!this.state.schoolBus) {
+      const curb = school
+        ? getBuildingCurbPoint(school, this.state.buildings, this.state.unlockedSectors)
+        : { x: 36, z: -4 };
+      this.state.schoolBus = {
+        active: Boolean(school),
+        schoolBuildingId: school?.id ?? null,
+        phase: 'parked',
+        x: curb.x,
+        z: curb.z,
+        yaw: -Math.PI / 2,
+        flashingLights: false,
+        currentStopBuildingId: null,
+        currentStopName: null,
+        passengerIds: [],
+        stops: [],
+        waypoints: [],
+        segmentProgress: 0,
+        waitTimer: 0,
+        lastMorningDay: 0,
+        lastAfternoonDay: 0,
+      };
+    } else if (school && !this.state.schoolBus.schoolBuildingId) {
+      const curb = getBuildingCurbPoint(school, this.state.buildings, this.state.unlockedSectors);
+      this.state.schoolBus.active = true;
+      this.state.schoolBus.schoolBuildingId = school.id;
+      this.state.schoolBus.x = curb.x;
+      this.state.schoolBus.z = curb.z;
     }
   }
 
@@ -1684,6 +2006,17 @@ export class AuthoritativeWorldSim {
         else if (action.preferredAction === 'work') { activity = 'working'; label = `Trabajando en ${b.name}`; duration = 4.0; }
         else if (action.preferredAction === 'shop') { activity = 'shopping'; label = `Comprando en ${b.name}`; duration = 0.7; }
         else if (action.preferredAction === 'socialize') { activity = 'socializing'; label = `Charlando en ${b.name}`; duration = 1.4; }
+        else if (def.typeId === 'school') {
+          if (isSchoolAge(sim)) {
+            activity = 'at_school';
+            label = `En clase en ${b.name} (9:00–16:00)`;
+            duration = Math.max(1.0, 16.0 - this.state.timeOfDay);
+          } else {
+            activity = 'working';
+            label = `Impartiendo clase en ${b.name}`;
+            duration = 4.0;
+          }
+        }
         else if (def.category === 'shop') { activity = 'shopping'; label = `Comprando en ${b.name}`; duration = 0.7; }
         else if (def.category === 'industry') { activity = 'working'; label = `Turno en ${b.name}`; duration = 4.0; }
         else if (def.category === 'civic') { activity = 'socializing'; label = `Paseando en ${b.name}`; duration = 1.4; }
@@ -2053,8 +2386,18 @@ export class AuthoritativeWorldSim {
         }
         const def = BUILDING_CATALOG[b.typeId];
         sim.workBuildingId = b.id;
-        sim.roleTitle = def.category === 'industry' ? `Especialista en ${b.name}` : `Comerciante en ${b.name}`;
-        sim.salaryPerShift = def.category === 'industry' ? 165 + b.level * 15 : 135 + b.level * 15;
+        sim.roleTitle =
+          b.typeId === 'school'
+            ? `Profesor/a en ${b.name}`
+            : def.category === 'industry'
+              ? `Especialista en ${b.name}`
+              : `Comerciante en ${b.name}`;
+        sim.salaryPerShift =
+          b.typeId === 'school'
+            ? 150 + b.level * 15
+            : def.category === 'industry'
+              ? 165 + b.level * 15
+              : 135 + b.level * 15;
         return { ok: true };
       }
 
@@ -2074,7 +2417,16 @@ export class AuthoritativeWorldSim {
       }
 
       case 'setTimeOfDay': {
-        this.state.timeOfDay = ((action.hour % 24) + 24) % 24;
+        const nextHour = ((action.hour % 24) + 24) % 24;
+        this.state.timeOfDay = nextHour;
+        const bus = this.state.schoolBus;
+        if (bus) {
+          if (nextHour < 7.9) bus.lastMorningDay = 0;
+          if (nextHour < 15.9) bus.lastAfternoonDay = 0;
+          if (nextHour >= 18.0 || nextHour < 7.5) {
+            this.resetSchoolBusToParked();
+          }
+        }
         return { ok: true };
       }
 
@@ -2410,13 +2762,16 @@ export class AuthoritativeWorldSim {
       }
     }
 
-    // Sims continuous aging, movement, needs, skills, object mounting, and autonomous AI
-    const deceasedSims: Sim[] = [];
+    // Sims continuous aging (3x faster until age 18!), movement, needs, critical-need deaths, skills, object mounting, and autonomous AI
+    const deceasedEntries: Array<{ sim: Sim; cause: DeathCause }> = [];
     for (const sim of st.sims) {
-      // Smooth continuous aging: +1 full year every in-game day!
-      sim.ageProgress = (sim.ageProgress ?? 0) + gameHours / 24;
-      if (sim.ageProgress >= 1) {
+      // Children & teens (< 18 years) grow 3x faster (3 years/day); adults grow 1 year/day!
+      const ageRateMult = sim.age < 18 ? 3.0 : 1.0;
+      sim.ageProgress = (sim.ageProgress ?? 0) + (gameHours / 24) * ageRateMult;
+      let diedOfOldAge = false;
+      while (sim.ageProgress >= 1) {
         sim.ageProgress -= 1;
+        const prevAge = sim.age;
         const prevStage = sim.lifeStage ?? getLifeStage(sim.age);
         sim.age += 1;
         const nextStage = getLifeStage(sim.age);
@@ -2436,20 +2791,58 @@ export class AuthoritativeWorldSim {
           createdAt: Date.now(),
         });
 
+        // Entering mandatory school age at 4 years old
+        if (prevAge < 4 && sim.age >= 4) {
+          sim.roleTitle = 'Estudiante Escolar';
+          announcements.push({
+            title: `🎒 ¡${sim.name} empieza el colegio!`,
+            message: `Cumple ${sim.age} años. El autobús escolar pasará por su casa para llevarle a clase (9:00–16:00).`,
+            tone: 'info',
+          });
+        }
+
         if (prevStage !== nextStage) {
           this.worldRevision += 1;
           if (nextStage === 'teen') {
             sim.roleTitle = 'Estudiante Joven';
             announcements.push({
               title: `🎂 ¡${sim.name} ahora es Joven!`,
-              message: `Ha crecido y cumple ${sim.age} años.`,
+              message: `Ha crecido rápidamente y cumple ${sim.age} años (sigue yendo a la escuela hasta los 18).`,
               tone: 'info',
             });
           } else if (nextStage === 'adult') {
             sim.roleTitle = 'Joven Emprendedor';
+            // Graduate cleanly out of school / school bus & assign first adult job if open!
+            if (sim.ridingSchoolBus) {
+              sim.ridingSchoolBus = false;
+              if (st.schoolBus) {
+                st.schoolBus.passengerIds = st.schoolBus.passengerIds.filter((id) => id !== sim.id);
+              }
+            }
+            if (sim.activity === 'at_school' || sim.activity === 'waiting_bus' || sim.activity === 'riding_bus') {
+              sim.activity = 'idle';
+              sim.activityLabel = '¡Graduado/a!';
+              sim.currentBuildingId = null;
+              sim.mountY = undefined;
+            }
+            if (!sim.workBuildingId) {
+              const openWork = st.buildings.find((b) => {
+                const bd = BUILDING_CATALOG[b.typeId];
+                if (bd.workerSlots <= 0 || !b.isOpen) return false;
+                return st.sims.filter((s) => s.workBuildingId === b.id).length < bd.workerSlots + (b.level - 1);
+              });
+              if (openWork) {
+                sim.workBuildingId = openWork.id;
+                sim.salaryPerShift = BUILDING_CATALOG[openWork.typeId].category === 'industry' ? 155 : 135;
+                sim.roleTitle =
+                  openWork.typeId === 'school'
+                    ? `Profesor/a en ${openWork.name}`
+                    : `Empleado/a en ${openWork.name}`;
+              }
+            }
             announcements.push({
-              title: `🎓 ¡${sim.name} ya es Adulto!`,
-              message: `Ya puede trabajar en tiendas/fábricas, casarse y formar familia.`,
+              title: `🎓 ¡${sim.name} cumple 18 años y se gradúa!`,
+              message: `Ya es adulto/a: su ritmo de edad pasa a normal y puede trabajar, casarse y formar familia.`,
               tone: 'success',
             });
           } else if (nextStage === 'elder') {
@@ -2468,10 +2861,12 @@ export class AuthoritativeWorldSim {
         const reachedMax = sim.age >= effectiveMaxAge;
         const naturalElderChance = sim.age >= 75 && Math.random() < (sim.age - 74) * 0.085;
         if (reachedMax || naturalElderChance) {
-          deceasedSims.push(sim);
-          continue;
+          deceasedEntries.push({ sim, cause: 'vejez' });
+          diedOfOldAge = true;
+          break;
         }
       }
+      if (diedOfOldAge) continue;
 
       const simStage = sim.lifeStage ?? getLifeStage(sim.age);
       const walkSpeed =
@@ -2480,16 +2875,90 @@ export class AuthoritativeWorldSim {
       const comfortDecay = sim.currentBuildingId ? 0.75 : 1.0;
       const fitnessVal = getSimSkillValue(sim.skills, 'fitness');
       const energyDrainMult = 1 - Math.min(0.35, fitnessVal * 0.035);
-      sim.needs.hunger = clamp(sim.needs.hunger - 4.0 * gameHours, 0, 100);
+      const inSchoolCare = sim.activity === 'at_school' || sim.activity === 'riding_bus';
+      sim.needs.hunger = clamp(sim.needs.hunger - (inSchoolCare ? 1.8 : 4.0) * gameHours, 0, 100);
       sim.needs.energy = clamp(
-        sim.needs.energy - (sim.activity === 'working' ? 5.2 : 3.1) * energyDrainMult * gameHours,
+        sim.needs.energy - (sim.activity === 'working' ? 5.2 : inSchoolCare ? 1.8 : 3.1) * energyDrainMult * gameHours,
         0,
         100,
       );
-      sim.needs.hygiene = clamp(sim.needs.hygiene - 2.3 * gameHours, 0, 100);
-      sim.needs.fun = clamp(sim.needs.fun - 2.9 * gameHours, 0, 100);
-      sim.needs.social = clamp(sim.needs.social - 2.1 * gameHours, 0, 100);
+      sim.needs.hygiene = clamp(sim.needs.hygiene - (inSchoolCare ? 1.1 : 2.3) * gameHours, 0, 100);
+      sim.needs.fun = clamp(sim.needs.fun - (inSchoolCare ? 0.8 : 2.9) * gameHours, 0, 100);
+      sim.needs.social = clamp(sim.needs.social - (inSchoolCare ? 0.4 : 2.1) * gameHours, 0, 100);
       sim.needs.comfort = clamp(sim.needs.comfort - 1.9 * comfortDecay * gameHours, 0, 100);
+
+      // CRITICAL NEEDS MORTALITY CHECK (Starvation, Extreme Exhaustion, or Severe Multi-Need Collapse!)
+      if (!inSchoolCare) {
+        const needVals = [
+          sim.needs.hunger,
+          sim.needs.energy,
+          sim.needs.hygiene,
+          sim.needs.fun,
+          sim.needs.social,
+          sim.needs.comfort,
+        ];
+        const criticalCount = needVals.filter((v) => v <= 6).length;
+        const rawMood = computeMood(sim.needs);
+
+        if (sim.needs.hunger <= 3 && sim.activity !== 'eating') {
+          sim.starvationHours = (sim.starvationHours ?? 0) + gameHours;
+        } else if (sim.needs.hunger > 12) {
+          sim.starvationHours = Math.max(0, (sim.starvationHours ?? 0) - gameHours * 2.5);
+        }
+
+        if (sim.needs.energy <= 2 && sim.activity !== 'sleeping') {
+          sim.exhaustionHours = (sim.exhaustionHours ?? 0) + gameHours;
+        } else if (sim.needs.energy > 12) {
+          sim.exhaustionHours = Math.max(0, (sim.exhaustionHours ?? 0) - gameHours * 2.5);
+        }
+
+        if (criticalCount >= 3 || rawMood <= 8) {
+          sim.neglectHours = (sim.neglectHours ?? 0) + gameHours;
+        } else if (criticalCount <= 1 && rawMood > 18) {
+          sim.neglectHours = Math.max(0, (sim.neglectHours ?? 0) - gameHours * 2.0);
+        }
+
+        let nextDanger: 'hunger' | 'energy' | 'neglect' | null = null;
+        if (sim.needs.hunger <= 8 || (sim.starvationHours ?? 0) >= 0.35) nextDanger = 'hunger';
+        else if (sim.needs.energy <= 6 || (sim.exhaustionHours ?? 0) >= 0.45) nextDanger = 'energy';
+        else if (criticalCount >= 3 || (sim.neglectHours ?? 0) >= 0.55) nextDanger = 'neglect';
+
+        if (nextDanger && sim.vitalDanger !== nextDanger && sim.ownerPlayerId) {
+          const dangerMsg =
+            nextDanger === 'hunger'
+              ? `${sim.name} tiene hambre extrema y puede morir de inanición. ¡Envíale a comer ya!`
+              : nextDanger === 'energy'
+                ? `${sim.name} está al borde del colapso por agotamiento. ¡Mándale a dormir!`
+                : `${sim.name} tiene varias necesidades en estado crítico. ¡Cuídale antes de que colapse!`;
+          announcements.push({
+            title: `⚠️ ¡Peligro vital para ${sim.name.split(' ')[0]}!`,
+            message: dangerMsg,
+            tone: 'warning',
+          });
+        }
+        sim.vitalDanger = nextDanger;
+
+        if ((sim.starvationHours ?? 0) >= 3.0) {
+          deceasedEntries.push({ sim, cause: 'inanicion' });
+          continue;
+        }
+        if ((sim.exhaustionHours ?? 0) >= 4.0) {
+          deceasedEntries.push({ sim, cause: 'agotamiento' });
+          continue;
+        }
+        if ((sim.neglectHours ?? 0) >= 4.5) {
+          deceasedEntries.push({ sim, cause: 'colapso_vital' });
+          continue;
+        }
+      } else {
+        sim.vitalDanger = null;
+      }
+
+      // Skip normal walking/AI while seated aboard the moving yellow School Bus
+      if (sim.ridingSchoolBus) {
+        sim.mood = computeMood(sim.needs);
+        continue;
+      }
 
       const wq = this.walkQueues.get(sim.id);
       if (sim.activity === 'walking' && wq) {
@@ -2586,6 +3055,27 @@ export class AuthoritativeWorldSim {
                   sim.facing = (b.rotation * Math.PI) / 2 + Math.PI;
                   sim.mountY = 0.24;
                   sim.mountedFurnitureType = null;
+                } else if (def.typeId === 'school') {
+                  // Place students seated cleanly at classroom desks (or teacher at front podium!)
+                  if (arrival.activity === 'at_school') {
+                    const alreadyInClass = st.sims.filter(
+                      (o) => o.id !== sim.id && o.currentBuildingId === b.id && o.activity === 'at_school',
+                    ).length;
+                    const desk = SCHOOL_DESK_SPOTS[alreadyInClass % SCHOOL_DESK_SPOTS.length];
+                    const pt = localToBuildingWorld(b, desk.localX, desk.localZ);
+                    sim.x = pt.x;
+                    sim.z = pt.z;
+                    sim.facing = (b.rotation * Math.PI) / 2 + Math.PI;
+                    sim.mountY = 0.28;
+                    sim.mountedFurnitureType = null;
+                  } else {
+                    const pt = localToBuildingWorld(b, 0, -2.55);
+                    sim.x = pt.x;
+                    sim.z = pt.z;
+                    sim.facing = (b.rotation * Math.PI) / 2;
+                    sim.mountY = 0.24;
+                    sim.mountedFurnitureType = null;
+                  }
                 }
               }
             }
@@ -2750,6 +3240,29 @@ export class AuthoritativeWorldSim {
             skillMult = 1 + getSimSkillValue(sim.skills, 'commerce') * 0.065 + getSimSkillValue(sim.skills, 'charisma') * 0.035;
           }
           sim.wallet += (sim.salaryPerShift / 4) * skillMult * gameHours;
+        } else if (sim.activity === 'at_school') {
+          // Mandatory school classes (09:00–16:00): kids learn skills, socialize & eat school lunch!
+          this.trainSkill(sim, 'logic', 0.24 * gameHours, popups);
+          this.trainSkill(sim, 'charisma', 0.14 * gameHours, popups);
+          this.trainSkill(sim, 'fitness', 0.08 * gameHours, popups);
+          sim.needs.social = clamp(sim.needs.social + 14 * gameHours, 0, 100);
+          sim.needs.fun = clamp(sim.needs.fun + 9 * gameHours, 0, 100);
+          if (st.timeOfDay >= 12.25 && st.timeOfDay <= 14.0) {
+            // School cafeteria lunch keeps every child healthy during class
+            sim.needs.hunger = clamp(sim.needs.hunger + 38 * gameHours, 0, 88);
+            sim.thought = '¡Comiendo en el comedor escolar con mis compañeros!';
+          } else {
+            sim.thought = 'Aprendiendo Lógica y ciencias en la Escuela Bilbo (9:00–16:00).';
+          }
+          // Stay in class until 16:00 (slight 16:15 buffer so the 16:00 school bus cleanly boards everyone inside!)
+          if (st.timeOfDay >= 8.0 && st.timeOfDay < 16.15) {
+            sim.activityTimer = Math.max(0.25, 16.15 - st.timeOfDay);
+          } else {
+            sim.activityTimer = 0;
+          }
+        } else if (sim.activity === 'waiting_bus') {
+          sim.activityTimer = Math.max(0.15, sim.activityTimer);
+          sim.thought = 'Esperando al autobús escolar amarillo en la puerta de casa...';
         } else if (sim.activity === 'socializing' || sim.activity === 'flirting') {
           sim.needs.social = clamp(sim.needs.social + 32 * gameHours, 0, 100);
           sim.needs.fun = clamp(sim.needs.fun + 24 * gameHours, 0, 100);
@@ -2883,49 +3396,10 @@ export class AuthoritativeWorldSim {
         } else if (work && st.timeOfDay >= 8.5 && st.timeOfDay <= 16.5 && sim.needs.energy > 38) {
           go(work, 'working', `Trabajando en ${work.name}`, 3.5);
         } else if (sim.needs.social < 62 || (st.timeOfDay >= 17.5 && st.timeOfDay <= 21.5 && Math.random() < 0.25)) {
-          // Autonomous socializing, romance, weddings & families among NPC Baskis!
-          const peer = st.sims.find((o) => {
-            if (o.id === sim.id) return false;
-            const oStage = o.lifeStage ?? getLifeStage(o.age);
-            return stage === 'child' ? oStage === 'child' || sim.parentIds?.includes(o.id) : oStage !== 'child';
-          });
-          if (peer && Math.random() < 0.55) {
-            const [la, lb] = ensureSocialLink(sim, peer);
-            const peerStage = peer.lifeStage ?? getLifeStage(peer.age);
-            const canRomance =
-              (stage === 'adult' || stage === 'elder') &&
-              (peerStage === 'adult' || peerStage === 'elder') &&
-              la.status !== 'familia' &&
-              (!sim.spouseId || sim.spouseId === peer.id) &&
-              (!peer.spouseId || peer.spouseId === sim.id);
-
-            if (canRomance && la.status === 'pareja' && la.romance >= 82 && !sim.spouseId && !peer.spouseId) {
-              // Autonomous NPC wedding!
-              const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: 'marry' });
-              if (res.popups) popups.push(...res.popups);
-              if (res.announcement) announcements.push({ title: '¡Boda en el poblado!', message: res.announcement, tone: 'success' });
-            } else if (
-              canRomance &&
-              la.status === 'casado' &&
-              st.sims.length < 18 &&
-              (sim.childrenIds?.length ?? 0) < 2 &&
-              Math.random() < 0.08
-            ) {
-              // Autonomous NPC baby Baski!
-              const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: 'have_baby' });
-              if (res.popups) popups.push(...res.popups);
-              if (res.announcement) announcements.push({ title: '¡Nuevo Baski en camino!', message: res.announcement, tone: 'success' });
-            } else if (canRomance && la.friendship >= 40 && Math.random() < 0.5) {
-              // Autonomous flirt / date
-              const nextAct = la.romance >= 50 && la.status !== 'pareja' && la.status !== 'casado' ? 'date' : 'flirt';
-              const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: nextAct });
-              if (res.popups) popups.push(...res.popups);
-              if (res.announcement) announcements.push({ title: '¡Amor en La Ría!', message: res.announcement, tone: 'info' });
-            } else {
-              // Walk over & chat!
-              const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: 'chat' });
-              if (res.popups) popups.push(...res.popups);
-            }
+          // Autonomous socializing, romance, weddings & families among AI Baskis!
+          const peer = this.pickAutonomousSocialPeer(sim);
+          if (peer && Math.random() < 0.65) {
+            this.runAutonomousSocialStep(sim, peer, popups, announcements);
           } else if (plazas.length > 0 && Math.random() < 0.5) {
             go(plazas[0], 'socializing', `Paseando por ${plazas[0].name}`, 1.4);
           } else if (shops.length > 0 && stage !== 'child') {
@@ -2946,10 +3420,16 @@ export class AuthoritativeWorldSim {
       sim.mood = computeMood(sim.needs);
     }
 
-    // Process natural old-age passing cleanly after simulation loop
-    for (const deceased of deceasedSims) {
-      this.handleOldAgeDeath(deceased, popups, announcements);
+    // Process deaths (old age & critical needs) cleanly after simulation loop
+    for (const entry of deceasedEntries) {
+      this.handleSimDeath(entry.sim, entry.cause, popups, announcements);
     }
+
+    // Autonomous AI-to-AI relationships, romances, weddings & baby Baskis!
+    this.tickAiSocialAndFamilies(dt, popups, announcements);
+
+    // Mandatory school attendance (09:00–16:00) + 3D yellow School Bus house-to-house route!
+    this.tickSchoolBus(dt, popups, announcements);
 
     // Autonomous AI Mayor expands the town unless a human Admin has taken control!
     if ((st.townControlMode ?? 'ai') === 'ai') {
@@ -3052,6 +3532,11 @@ export class AuthoritativeWorldSim {
       if (tryBuild('solar_plant', 'south', 1000)) return;
     }
 
+    // 1b. Guarantee the town always has an open School if none exists
+    if (!st.buildings.some((b) => b.typeId === 'school')) {
+      if (tryBuild('school', 'north', 1200)) return;
+    }
+
     // 2. Housing when population nears capacity (or urban growth)
     if (st.sims.length >= totalResCap - 1 || (houses.length < 6 && st.treasury > 6500 && Math.random() < 0.45)) {
       const houseOrder: BuildingTypeId[] =
@@ -3112,9 +3597,702 @@ export class AuthoritativeWorldSim {
     }
   }
 
-  /** Handles respectful natural old-age death, wallet inheritance, memorial record, and player heir continuity */
-  private handleOldAgeDeath(
+  /** Smartly picks a social/romantic partner for an autonomous AI Baski instead of always picking index 0 */
+  private pickAutonomousSocialPeer(sim: Sim): Sim | undefined {
+    const st = this.state;
+    const stage = sim.lifeStage ?? getLifeStage(sim.age);
+    const candidates = st.sims.filter((o) => {
+      if (o.id === sim.id || o.ridingSchoolBus || o.activity === 'at_school') return false;
+      const oStage = o.lifeStage ?? getLifeStage(o.age);
+      if (stage === 'child' || stage === 'teen') {
+        return oStage === 'child' || oStage === 'teen' || sim.parentIds?.includes(o.id);
+      }
+      return oStage === 'adult' || oStage === 'elder';
+    });
+    if (candidates.length === 0) return undefined;
+
+    // 1) Strongly prioritize spouse for AI couples
+    if (sim.spouseId && !sim.ownerPlayerId) {
+      const spouse = candidates.find((o) => o.id === sim.spouseId && !o.ownerPlayerId);
+      if (spouse && Math.random() < 0.65) return spouse;
+    }
+
+    // 2) Prioritize existing romantic partner / crush among AI adults
+    if (!sim.ownerPlayerId && (stage === 'adult' || stage === 'elder')) {
+      const romantic = candidates.filter((o) => {
+        if (o.ownerPlayerId) return false;
+        const link = sim.socialLinks?.[o.id];
+        if (!link || link.status === 'familia') return false;
+        if (o.spouseId && o.spouseId !== sim.id) return false;
+        return link.status === 'pareja' || link.romance >= 20;
+      });
+      if (romantic.length > 0 && Math.random() < 0.7) {
+        return romantic[Math.floor(Math.random() * romantic.length)];
+      }
+
+      // 3) Single AI adults seek compatible single AI neighbors (especially roommates or friends!)
+      if (!sim.spouseId) {
+        const singles = candidates.filter((o) => {
+          if (o.ownerPlayerId || o.spouseId) return false;
+          const link = sim.socialLinks?.[o.id];
+          const isFam =
+            link?.status === 'familia' ||
+            sim.parentIds?.includes(o.id) ||
+            o.parentIds?.includes(sim.id) ||
+            sim.childrenIds?.includes(o.id);
+          return !isFam;
+        });
+        if (singles.length > 0 && Math.random() < 0.72) {
+          // Prefer roommate or friend with existing rapport
+          const weighted = [...singles].sort((a, b) => {
+            const sa = (a.homeBuildingId === sim.homeBuildingId ? 25 : 0) + (sim.relationships[a.id] ?? 0);
+            const sb = (b.homeBuildingId === sim.homeBuildingId ? 25 : 0) + (sim.relationships[b.id] ?? 0);
+            return sb - sa;
+          });
+          const poolSize = Math.min(3, weighted.length);
+          return weighted[Math.floor(Math.random() * poolSize)];
+        }
+      }
+    }
+
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
+  /** Executes one autonomous friendship, romance, wedding, or childbirth step between AI Baskis */
+  private runAutonomousSocialStep(
     sim: Sim,
+    peer: Sim,
+    popups: FloatingPopup[],
+    announcements: TickResult['announcements'],
+  ) {
+    const st = this.state;
+    const stage = sim.lifeStage ?? getLifeStage(sim.age);
+    const peerStage = peer.lifeStage ?? getLifeStage(peer.age);
+    const [la] = ensureSocialLink(sim, peer);
+    const isFamily =
+      la.status === 'familia' ||
+      sim.parentIds?.includes(peer.id) ||
+      peer.parentIds?.includes(sim.id) ||
+      sim.childrenIds?.includes(peer.id);
+
+    // Never force human-owned Baskis into unrequested AI marriages/babies; only AI-to-AI pairs progress romance autonomously!
+    const bothAiAdults =
+      !sim.ownerPlayerId &&
+      !peer.ownerPlayerId &&
+      (stage === 'adult' || stage === 'elder') &&
+      (peerStage === 'adult' || peerStage === 'elder') &&
+      !isFamily &&
+      (!sim.spouseId || sim.spouseId === peer.id) &&
+      (!peer.spouseId || peer.spouseId === sim.id);
+
+    if (bothAiAdults && la.status === 'pareja' && la.romance >= 72 && !sim.spouseId && !peer.spouseId) {
+      const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: 'marry' });
+      if (res.popups) popups.push(...res.popups);
+      if (res.announcement) announcements.push({ title: '💍 ¡Boda entre vecinos!', message: res.announcement, tone: 'success' });
+      return;
+    }
+
+    const canHaveAiBaby =
+      bothAiAdults &&
+      (la.status === 'casado' || (la.status === 'pareja' && la.romance >= 82)) &&
+      sim.age <= 54 &&
+      peer.age <= 54 &&
+      st.sims.length < 22 &&
+      (sim.childrenIds?.length ?? 0) < 2 &&
+      (peer.childrenIds?.length ?? 0) < 2 &&
+      st.day - (sim.lastBabyDay ?? -99) >= 1 &&
+      st.day - (peer.lastBabyDay ?? -99) >= 1;
+
+    if (canHaveAiBaby && Math.random() < 0.42) {
+      // Auto-equip a crib if the couple's home has space and savings
+      const coupleHome = st.buildings.find((b) => b.id === (sim.homeBuildingId ?? peer.homeBuildingId));
+      if (coupleHome && !coupleHome.furniture.some((f) => f.type === 'crib') && sim.wallet >= 320) {
+        const cribSpot = findFreeFurnitureSpot(coupleHome, 'crib', 0);
+        if (cribSpot) {
+          this.applyAction({
+            type: 'buyFurniture',
+            buildingId: coupleHome.id,
+            furnitureType: 'crib',
+            localX: cribSpot.localX,
+            localZ: cribSpot.localZ,
+            rotation: cribSpot.rotation,
+            payerSimId: sim.id,
+          });
+        }
+      }
+      sim.lastBabyDay = st.day;
+      peer.lastBabyDay = st.day;
+      const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: 'have_baby' });
+      if (res.popups) popups.push(...res.popups);
+      if (res.announcement) announcements.push({ title: '👶 ¡Nueva familia Baski!', message: res.announcement, tone: 'success' });
+      return;
+    }
+
+    if (bothAiAdults && la.friendship >= 35) {
+      const nextAct =
+        la.romance >= 45 && la.status !== 'pareja' && la.status !== 'casado' ? 'date' : 'flirt';
+      const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: nextAct });
+      if (res.popups) popups.push(...res.popups);
+      if (res.announcement) announcements.push({ title: '❤️ ¡Amor en el poblado!', message: res.announcement, tone: 'info' });
+      return;
+    }
+
+    const act = Math.random() < 0.45 ? 'joke' : 'chat';
+    const res = this.applyAction({ type: 'socialInteract', simId: sim.id, targetSimId: peer.id, interaction: act });
+    if (res.popups) popups.push(...res.popups);
+  }
+
+  /** Periodic autonomous AI social engine so NPC Baskis actively form friendships, couples, marriages & families! */
+  private tickAiSocialAndFamilies(
+    dt: number,
+    popups: FloatingPopup[],
+    announcements: TickResult['announcements'],
+  ) {
+    this.aiSocialCooldown -= dt;
+    if (this.aiSocialCooldown > 0) return;
+    this.aiSocialCooldown = 7.5;
+
+    const st = this.state;
+    if (st.timeOfDay < 6.5 || st.timeOfDay > 23.0) return;
+
+    const availableAiAdults = st.sims.filter(
+      (s) =>
+        !s.ownerPlayerId &&
+        s.age >= 18 &&
+        !s.ridingSchoolBus &&
+        s.activity !== 'sleeping' &&
+        s.activity !== 'working' &&
+        s.needs.hunger > 22 &&
+        s.needs.energy > 22,
+    );
+    if (availableAiAdults.length < 2) return;
+
+    const actorSim = availableAiAdults[Math.floor(Math.random() * availableAiAdults.length)];
+    const peer = this.pickAutonomousSocialPeer(actorSim);
+    if (!peer || peer.ownerPlayerId) return;
+
+    this.runAutonomousSocialStep(actorSim, peer, popups, announcements);
+  }
+
+  /** Seats a child cleanly at an available classroom desk inside the School */
+  private seatStudentInSchool(student: Sim, school: Building) {
+    const alreadyInClass = this.state.sims.filter(
+      (o) => o.id !== student.id && o.currentBuildingId === school.id && o.activity === 'at_school',
+    ).length;
+    const desk = SCHOOL_DESK_SPOTS[alreadyInClass % SCHOOL_DESK_SPOTS.length];
+    const pt = localToBuildingWorld(school, desk.localX, desk.localZ);
+    this.walkQueues.delete(student.id);
+    student.x = pt.x;
+    student.z = pt.z;
+    student.targetX = pt.x;
+    student.targetZ = pt.z;
+    student.facing = (school.rotation * Math.PI) / 2 + Math.PI;
+    student.currentBuildingId = school.id;
+    student.ridingSchoolBus = false;
+    student.insideHomeSlot = undefined;
+    student.mountY = 0.28;
+    student.mountedFurnitureType = null;
+    student.activity = 'at_school';
+    student.activityLabel = `En clase en ${school.name} (9:00–16:00)`;
+    student.activityTimer = Math.max(0.5, 16.0 - this.state.timeOfDay);
+    student.thought = '¡En clase aprendiendo con mis compañeros!';
+  }
+
+  /** Safely disembarks any remaining bus passengers and parks the yellow School Bus at the School */
+  private resetSchoolBusToParked() {
+    const st = this.state;
+    const bus = st.schoolBus;
+    if (!bus) return;
+    const school = st.buildings.find((b) => b.typeId === 'school');
+    for (const pid of bus.passengerIds) {
+      const sim = st.sims.find((s) => s.id === pid);
+      if (!sim) continue;
+      sim.ridingSchoolBus = false;
+      const home = st.buildings.find((b) => b.id === sim.homeBuildingId);
+      if (home) {
+        const hd = BUILDING_CATALOG[home.typeId];
+        const ent = getBuildingEntranceWorld(home.gx, home.gz, hd.widthCells, hd.depthCells, home.rotation);
+        sim.x = ent.x;
+        sim.z = ent.z;
+      }
+      sim.currentBuildingId = null;
+      sim.activity = 'idle';
+      sim.activityLabel = 'En casa';
+    }
+    for (const sim of st.sims) {
+      if (sim.activity === 'waiting_bus' || sim.activity === 'riding_bus') {
+        sim.ridingSchoolBus = false;
+        sim.activity = 'idle';
+        sim.activityLabel = 'Libre';
+      }
+    }
+    const curb = school ? getBuildingCurbPoint(school, st.buildings, st.unlockedSectors) : { x: bus.x, z: bus.z };
+    bus.active = Boolean(school);
+    bus.schoolBuildingId = school?.id ?? null;
+    bus.phase = 'parked';
+    bus.x = curb.x;
+    bus.z = curb.z;
+    bus.yaw = -Math.PI / 2;
+    bus.flashingLights = false;
+    bus.currentStopBuildingId = null;
+    bus.currentStopName = null;
+    bus.passengerIds = [];
+    bus.stops = [];
+    bus.waypoints = [];
+    bus.segmentProgress = 0;
+    bus.waitTimer = 0;
+  }
+
+  /** Builds ordered house-by-house road stops for a list of school-age students */
+  private buildSchoolBusStops(students: Sim[], startX: number, startZ: number): SchoolBusStop[] {
+    const st = this.state;
+    const byHome = new Map<string, { building: Building; studentIds: string[] }>();
+    const fallbackHome = st.buildings.find((b) => BUILDING_CATALOG[b.typeId].category === 'residential');
+
+    for (const kid of students) {
+      const home = st.buildings.find((b) => b.id === kid.homeBuildingId) ?? fallbackHome;
+      if (!home) continue;
+      const existing = byHome.get(home.id);
+      if (existing) {
+        existing.studentIds.push(kid.id);
+      } else {
+        byHome.set(home.id, { building: home, studentIds: [kid.id] });
+      }
+    }
+
+    const unsorted: SchoolBusStop[] = Array.from(byHome.values()).map(({ building, studentIds }) => {
+      const curb = getBuildingCurbPoint(building, st.buildings, st.unlockedSectors);
+      return {
+        buildingId: building.id,
+        buildingName: building.name,
+        x: curb.x,
+        z: curb.z,
+        studentIds,
+      };
+    });
+
+    // Nearest-neighbor ordering so the bus follows a tidy, logical neighborhood route!
+    const ordered: SchoolBusStop[] = [];
+    let cx = startX;
+    let cz = startZ;
+    while (unsorted.length > 0) {
+      let bestIdx = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < unsorted.length; i++) {
+        const d = Math.hypot(unsorted[i].x - cx, unsorted[i].z - cz);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = i;
+        }
+      }
+      const next = unsorted.splice(bestIdx, 1)[0];
+      ordered.push(next);
+      cx = next.x;
+      cz = next.z;
+    }
+    return ordered;
+  }
+
+  /** Authoritative 3D School Bus & mandatory school schedule (09:00–16:00) */
+  private tickSchoolBus(
+    dt: number,
+    popups: FloatingPopup[],
+    announcements: TickResult['announcements'],
+  ) {
+    const st = this.state;
+    const school = st.buildings.find((b) => b.typeId === 'school' && b.isOpen);
+    if (!st.schoolBus) return;
+    const bus = st.schoolBus;
+
+    if (!school) {
+      bus.active = false;
+      bus.schoolBuildingId = null;
+      return;
+    }
+
+    bus.active = true;
+    bus.schoolBuildingId = school.id;
+    const schoolCurb = getBuildingCurbPoint(school, st.buildings, st.unlockedSectors);
+    const schoolKids = st.sims.filter((s) => isSchoolAge(s));
+
+    // Helper to walk a student outside to a street curb spot
+    const sendStudentToCurb = (kid: Sim, targetX: number, targetZ: number, label: string) => {
+      this.dismountSimIfMounted(kid);
+      if (kid.currentBuildingId) {
+        const curB = st.buildings.find((x) => x.id === kid.currentBuildingId);
+        if (curB) {
+          const cd = BUILDING_CATALOG[curB.typeId];
+          const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+          kid.x = exitPt.x;
+          kid.z = exitPt.z;
+        }
+        kid.currentBuildingId = null;
+      }
+      const wps = buildOutdoorObstacleWaypoints(st.buildings, kid.x, kid.z, targetX, targetZ, null, st.unlockedSectors);
+      this.walkQueues.set(kid.id, {
+        waypoints: wps,
+        onArrive: { activity: 'waiting_bus', label, duration: 2.0 },
+      });
+      kid.activity = 'walking';
+      kid.activityLabel = label;
+      kid.targetX = wps[0]?.x ?? targetX;
+      kid.targetZ = wps[0]?.z ?? targetZ;
+    };
+
+    // 1. MORNING PICKUP ROUTE TRIGGER (~07:55 – 09:30): collect school-age Baskis house-by-house!
+    if (
+      st.timeOfDay >= 7.95 &&
+      st.timeOfDay < 9.4 &&
+      bus.lastMorningDay !== st.day &&
+      bus.phase === 'parked' &&
+      schoolKids.length > 0
+    ) {
+      const toPickUp = schoolKids.filter((k) => k.activity !== 'at_school' && !k.ridingSchoolBus);
+      if (toPickUp.length > 0) {
+        const stops = this.buildSchoolBusStops(toPickUp, schoolCurb.x, schoolCurb.z);
+        if (stops.length > 0) {
+          bus.lastMorningDay = st.day;
+          bus.stops = stops;
+          bus.passengerIds = [];
+          bus.phase = 'pickup_drive';
+          bus.flashingLights = false;
+          bus.currentStopBuildingId = stops[0].buildingId;
+          bus.currentStopName = stops[0].buildingName;
+          bus.waypoints = buildRoadWaypoints(bus.x, bus.z, stops[0].x, stops[0].z, st.buildings, st.unlockedSectors);
+          bus.segmentProgress = 0;
+
+          // Alert students at the first stop to walk out to the curb
+          for (const sid of stops[0].studentIds) {
+            const kid = st.sims.find((s) => s.id === sid);
+            if (kid) sendStudentToCurb(kid, stops[0].x, stops[0].z, `Saliendo al bus escolar (${stops[0].buildingName})`);
+          }
+
+          announcements.push({
+            title: '🚌 Bus escolar en ruta',
+            message: `Recogiendo a ${toPickUp.length} niño(s) por ${stops.length} casa(s) para ir a ${school.name} (9:00–16:00).`,
+            tone: 'info',
+          });
+        }
+      }
+    }
+
+    // 2. AFTERNOON DROP-OFF ROUTE TRIGGER (16:00 – 17:30): drive kids safely back to each house!
+    if (
+      st.timeOfDay >= 16.0 &&
+      st.timeOfDay < 17.6 &&
+      bus.lastAfternoonDay !== st.day &&
+      bus.phase === 'parked'
+    ) {
+      const leavingSchool = schoolKids.filter(
+        (k) => k.currentBuildingId === school.id || k.activity === 'at_school',
+      );
+      if (leavingSchool.length > 0) {
+        const stops = this.buildSchoolBusStops(leavingSchool, schoolCurb.x, schoolCurb.z);
+        if (stops.length > 0) {
+          bus.lastAfternoonDay = st.day;
+          bus.stops = stops;
+          bus.passengerIds = leavingSchool.map((k) => k.id);
+          for (const kid of leavingSchool) {
+            this.walkQueues.delete(kid.id);
+            kid.currentBuildingId = null;
+            kid.ridingSchoolBus = true;
+            kid.mountY = undefined;
+            kid.x = schoolCurb.x;
+            kid.z = schoolCurb.z;
+            kid.activity = 'riding_bus';
+            kid.activityLabel = 'Volviendo a casa en el bus escolar';
+            kid.thought = '¡Qué bien lo hemos pasado hoy en la escuela!';
+          }
+          bus.x = schoolCurb.x;
+          bus.z = schoolCurb.z;
+          bus.phase = 'dropoff_drive';
+          bus.flashingLights = false;
+          bus.currentStopBuildingId = stops[0].buildingId;
+          bus.currentStopName = stops[0].buildingName;
+          bus.waypoints = buildRoadWaypoints(bus.x, bus.z, stops[0].x, stops[0].z, st.buildings, st.unlockedSectors);
+          bus.segmentProgress = 0;
+
+          announcements.push({
+            title: '🚌 Salida del colegio (16:00)',
+            message: `El autobús escolar lleva a ${leavingSchool.length} estudiante(s) de vuelta a sus casas.`,
+            tone: 'info',
+          });
+        }
+      }
+    }
+
+    // 3. ADVANCE SCHOOL BUS ALONG ITS ACTIVE PHASE
+    const busSpeedMps = 11.5;
+
+    const advanceAlongRoad = (): boolean => {
+      if (bus.waypoints.length < 2) return true;
+      const len = Math.max(0.5, polylineLength(bus.waypoints));
+      bus.segmentProgress = clamp(bus.segmentProgress + (busSpeedMps * dt) / len, 0, 1);
+      const pt = sampleRoadPolyline(bus.waypoints, bus.segmentProgress);
+      bus.x = pt.x;
+      bus.z = pt.z;
+      bus.yaw = pt.yaw;
+      return bus.segmentProgress >= 1;
+    };
+
+    if (bus.phase === 'pickup_drive') {
+      if (advanceAlongRoad()) {
+        const stop = bus.stops[0];
+        bus.phase = 'pickup_wait';
+        bus.flashingLights = true;
+        bus.waitTimer = 4.5;
+        if (stop) {
+          popups.push({
+            id: uid('pop'),
+            x: bus.x,
+            y: 3.1,
+            z: bus.z,
+            text: `🚌 Parada: ${stop.buildingName}`,
+            color: '#facc15',
+            createdAt: Date.now(),
+          });
+          for (const sid of stop.studentIds) {
+            const kid = st.sims.find((s) => s.id === sid);
+            if (kid && !kid.ridingSchoolBus) {
+              sendStudentToCurb(kid, bus.x, bus.z, 'Subiendo al bus escolar');
+            }
+          }
+        }
+      }
+    } else if (bus.phase === 'pickup_wait') {
+      bus.flashingLights = true;
+      bus.waitTimer -= dt;
+      const stop = bus.stops[0];
+      let remainingAtStop = 0;
+      if (stop) {
+        for (const sid of stop.studentIds) {
+          const kid = st.sims.find((s) => s.id === sid);
+          if (!kid || !isSchoolAge(kid) || kid.ridingSchoolBus) continue;
+          const dist = Math.hypot(kid.x - bus.x, kid.z - bus.z);
+          if (dist <= 3.6 || bus.waitTimer <= 0) {
+            // Board the yellow School Bus!
+            this.walkQueues.delete(kid.id);
+            kid.currentBuildingId = null;
+            kid.ridingSchoolBus = true;
+            kid.mountY = undefined;
+            kid.x = bus.x;
+            kid.z = bus.z;
+            kid.activity = 'riding_bus';
+            kid.activityLabel = `En el bus escolar hacia ${school.name}`;
+            kid.thought = '¡Camino a clase en el autobús escolar amarillo!';
+            if (!bus.passengerIds.includes(kid.id)) bus.passengerIds.push(kid.id);
+            popups.push({
+              id: uid('pop'),
+              x: bus.x,
+              y: 3.2,
+              z: bus.z,
+              text: `🚌 ${kid.name.split(' ')[0]} subió al bus`,
+              color: '#facc15',
+              createdAt: Date.now(),
+            });
+          } else {
+            remainingAtStop += 1;
+          }
+        }
+      }
+
+      if (remainingAtStop === 0 || bus.waitTimer <= 0) {
+        bus.stops.shift();
+        bus.flashingLights = false;
+        if (bus.stops.length > 0) {
+          const nextStop = bus.stops[0];
+          bus.phase = 'pickup_drive';
+          bus.currentStopBuildingId = nextStop.buildingId;
+          bus.currentStopName = nextStop.buildingName;
+          bus.waypoints = buildRoadWaypoints(bus.x, bus.z, nextStop.x, nextStop.z, st.buildings, st.unlockedSectors);
+          bus.segmentProgress = 0;
+          for (const sid of nextStop.studentIds) {
+            const kid = st.sims.find((s) => s.id === sid);
+            if (kid && !kid.ridingSchoolBus) {
+              sendStudentToCurb(kid, nextStop.x, nextStop.z, `Esperando bus en ${nextStop.buildingName}`);
+            }
+          }
+        } else {
+          bus.phase = 'to_school';
+          bus.currentStopBuildingId = school.id;
+          bus.currentStopName = school.name;
+          bus.waypoints = buildRoadWaypoints(bus.x, bus.z, schoolCurb.x, schoolCurb.z, st.buildings, st.unlockedSectors);
+          bus.segmentProgress = 0;
+        }
+      }
+    } else if (bus.phase === 'to_school') {
+      if (advanceAlongRoad()) {
+        for (const pid of bus.passengerIds) {
+          const kid = st.sims.find((s) => s.id === pid);
+          if (kid && isSchoolAge(kid)) {
+            this.seatStudentInSchool(kid, school);
+          }
+        }
+        if (bus.passengerIds.length > 0) {
+          popups.push({
+            id: uid('pop'),
+            x: schoolCurb.x,
+            y: 3.6,
+            z: schoolCurb.z,
+            text: `🏫 ¡${bus.passengerIds.length} alumnos en clase!`,
+            color: '#facc15',
+            createdAt: Date.now(),
+          });
+        }
+        bus.passengerIds = [];
+        bus.phase = 'parked';
+        bus.flashingLights = false;
+        bus.currentStopBuildingId = null;
+        bus.currentStopName = null;
+        bus.waypoints = [];
+        bus.x = schoolCurb.x;
+        bus.z = schoolCurb.z;
+        bus.yaw = -Math.PI / 2;
+      }
+    } else if (bus.phase === 'dropoff_drive') {
+      if (advanceAlongRoad()) {
+        const stop = bus.stops[0];
+        bus.phase = 'dropoff_wait';
+        bus.flashingLights = true;
+        bus.waitTimer = 2.6;
+        if (stop) {
+          const home = st.buildings.find((b) => b.id === stop.buildingId);
+          for (const sid of stop.studentIds) {
+            const kid = st.sims.find((s) => s.id === sid);
+            if (!kid) continue;
+            kid.ridingSchoolBus = false;
+            bus.passengerIds = bus.passengerIds.filter((id) => id !== sid);
+            kid.x = bus.x + (Math.random() - 0.5) * 1.2;
+            kid.z = bus.z + (Math.random() - 0.5) * 1.2;
+            kid.currentBuildingId = null;
+            if (home) {
+              const hDef = BUILDING_CATALOG[home.typeId];
+              const ent = getBuildingEntranceWorld(home.gx, home.gz, hDef.widthCells, hDef.depthCells, home.rotation);
+              const wps = buildOutdoorObstacleWaypoints(st.buildings, kid.x, kid.z, ent.x, ent.z, home.id, st.unlockedSectors);
+              this.walkQueues.set(kid.id, {
+                waypoints: wps,
+                targetBuildingId: home.id,
+                onArrive: { buildingId: home.id, activity: 'idle', label: `De vuelta en ${home.name}`, duration: 0 },
+              });
+              kid.activity = 'walking';
+              kid.activityLabel = `Bajando del bus en ${home.name}`;
+            } else {
+              kid.activity = 'idle';
+              kid.activityLabel = 'Libre tras la escuela';
+            }
+            popups.push({
+              id: uid('pop'),
+              x: bus.x,
+              y: 3.1,
+              z: bus.z,
+              text: `🏠 ${kid.name.split(' ')[0]} llegó a casa`,
+              color: '#34d399',
+              createdAt: Date.now(),
+            });
+          }
+        }
+      }
+    } else if (bus.phase === 'dropoff_wait') {
+      bus.flashingLights = true;
+      bus.waitTimer -= dt;
+      if (bus.waitTimer <= 0) {
+        bus.stops.shift();
+        bus.flashingLights = false;
+        if (bus.stops.length > 0) {
+          const nextStop = bus.stops[0];
+          bus.phase = 'dropoff_drive';
+          bus.currentStopBuildingId = nextStop.buildingId;
+          bus.currentStopName = nextStop.buildingName;
+          bus.waypoints = buildRoadWaypoints(bus.x, bus.z, nextStop.x, nextStop.z, st.buildings, st.unlockedSectors);
+          bus.segmentProgress = 0;
+        } else {
+          // Ensure any leftover passenger disembarks cleanly
+          for (const pid of bus.passengerIds) {
+            const kid = st.sims.find((s) => s.id === pid);
+            if (kid) {
+              kid.ridingSchoolBus = false;
+              kid.activity = 'idle';
+              kid.activityLabel = 'Libre tras la escuela';
+            }
+          }
+          bus.passengerIds = [];
+          bus.phase = 'returning';
+          bus.currentStopBuildingId = school.id;
+          bus.currentStopName = school.name;
+          bus.waypoints = buildRoadWaypoints(bus.x, bus.z, schoolCurb.x, schoolCurb.z, st.buildings, st.unlockedSectors);
+          bus.segmentProgress = 0;
+        }
+      }
+    } else if (bus.phase === 'returning') {
+      if (advanceAlongRoad()) {
+        bus.phase = 'parked';
+        bus.flashingLights = false;
+        bus.currentStopBuildingId = null;
+        bus.currentStopName = null;
+        bus.waypoints = [];
+        bus.x = schoolCurb.x;
+        bus.z = schoolCurb.z;
+        bus.yaw = -Math.PI / 2;
+      }
+    }
+
+    // Keep all boarded passengers synced exactly to the yellow School Bus world position
+    for (const pid of bus.passengerIds) {
+      const kid = st.sims.find((s) => s.id === pid);
+      if (kid) {
+        kid.x = bus.x;
+        kid.z = bus.z;
+        kid.targetX = bus.x;
+        kid.targetZ = bus.z;
+        kid.facing = bus.yaw;
+        kid.ridingSchoolBus = true;
+      }
+    }
+
+    // 4. MANDATORY CLASS ATTENDANCE (09:00–16:00): any school-age kid who missed the bus walks straight to School!
+    if (st.timeOfDay >= 9.0 && st.timeOfDay < 15.6) {
+      const scheduledInBus = new Set<string>([
+        ...bus.passengerIds,
+        ...bus.stops.flatMap((stop) => stop.studentIds),
+      ]);
+      for (const kid of schoolKids) {
+        if (kid.activity === 'at_school' || kid.ridingSchoolBus || scheduledInBus.has(kid.id)) continue;
+        const wq = this.walkQueues.get(kid.id);
+        if (wq?.targetBuildingId === school.id || wq?.onArrive?.activity === 'at_school') continue;
+        this.dismountSimIfMounted(kid);
+        if (kid.currentBuildingId) {
+          const curB = st.buildings.find((x) => x.id === kid.currentBuildingId);
+          if (curB) {
+            const cd = BUILDING_CATALOG[curB.typeId];
+            const exitPt = getBuildingEntranceWorld(curB.gx, curB.gz, cd.widthCells, cd.depthCells, curB.rotation);
+            kid.x = exitPt.x;
+            kid.z = exitPt.z;
+          }
+          kid.currentBuildingId = null;
+        }
+        const sDef = BUILDING_CATALOG[school.typeId];
+        const sEnt = getBuildingEntranceWorld(school.gx, school.gz, sDef.widthCells, sDef.depthCells, school.rotation);
+        const wps = buildOutdoorObstacleWaypoints(st.buildings, kid.x, kid.z, sEnt.x, sEnt.z, school.id, st.unlockedSectors);
+        this.walkQueues.set(kid.id, {
+          waypoints: wps,
+          targetBuildingId: school.id,
+          onArrive: {
+            buildingId: school.id,
+            activity: 'at_school',
+            label: `En clase en ${school.name} (9:00–16:00)`,
+            duration: Math.max(0.6, 16.0 - st.timeOfDay),
+          },
+        });
+        kid.activity = 'walking';
+        kid.activityLabel = `Yendo a clase (${school.name})`;
+      }
+    }
+  }
+
+  /** Handles respectful death (old age OR critical needs), wallet inheritance, memorial record, bus cleanup, and heir continuity */
+  private handleSimDeath(
+    sim: Sim,
+    cause: DeathCause,
     popups: FloatingPopup[],
     announcements: TickResult['announcements'],
   ) {
@@ -3125,7 +4303,15 @@ export class AuthoritativeWorldSim {
     this.walkQueues.delete(sim.id);
     st.sims.splice(idx, 1);
 
-    // Record in town memorial log
+    // Clean out from school bus if needed
+    if (st.schoolBus) {
+      st.schoolBus.passengerIds = st.schoolBus.passengerIds.filter((id) => id !== sim.id);
+      for (const stop of st.schoolBus.stops) {
+        stop.studentIds = stop.studentIds.filter((id) => id !== sim.id);
+      }
+    }
+
+    // Record in town memorial log with exact cause of death
     if (!Array.isArray(st.memorials)) st.memorials = [];
     st.memorials.unshift({
       id: uid('mem'),
@@ -3133,7 +4319,7 @@ export class AuthoritativeWorldSim {
       ageAtDeath: sim.age,
       diedOnDay: st.day,
       roleTitle: sim.roleTitle,
-      cause: 'vejez',
+      cause,
       ownerPlayerId: sim.ownerPlayerId,
     });
     if (st.memorials.length > 40) st.memorials.length = 40;
@@ -3163,13 +4349,23 @@ export class AuthoritativeWorldSim {
       }
     }
 
+    const causeDesc =
+      cause === 'inanicion'
+        ? 'por hambre extrema (inanición)'
+        : cause === 'agotamiento'
+          ? 'por agotamiento extremo'
+          : cause === 'colapso_vital'
+            ? 'por abandono grave de sus necesidades'
+            : 'de vejez';
+    const icon = cause === 'vejez' ? '🕊️' : '💔';
+
     popups.push({
       id: uid('pop'),
       x: sim.x,
       y: 3.1,
       z: sim.z,
-      text: `🕊️ ${sim.name} (${sim.age}a)`,
-      color: '#cbd5e1',
+      text: `${icon} ${sim.name} (${sim.age}a)`,
+      color: cause === 'vejez' ? '#cbd5e1' : '#fb7185',
       createdAt: Date.now(),
     });
 
@@ -3185,22 +4381,22 @@ export class AuthoritativeWorldSim {
         eligibleHeir.isPlayable = true;
         eligibleHeir.autonomous = false;
         announcements.push({
-          title: `🕊️ Descansa en paz ${sim.name}`,
-          message: `Falleció de vejez a los ${sim.age} años. Continúas su legado con ${eligibleHeir.name} (${eligibleHeir.age}a).`,
-          tone: 'info',
+          title: `${icon} Descansa en paz ${sim.name}`,
+          message: `Falleció ${causeDesc} a los ${sim.age} años. Continúas su legado con ${eligibleHeir.name} (${eligibleHeir.age}a).`,
+          tone: cause === 'vejez' ? 'info' : 'warning',
         });
       } else {
         announcements.push({
-          title: `🕊️ Descansa en paz ${sim.name}`,
-          message: `Falleció de vejez a los ${sim.age} años tras una gran vida. Crea un nuevo Baski en el Creador 3D para continuar.`,
+          title: `${icon} Ha fallecido ${sim.name}`,
+          message: `Falleció ${causeDesc} a los ${sim.age} años. Crea un nuevo Baski en el Creador 3D para continuar.`,
           tone: 'warning',
         });
       }
     } else {
       announcements.push({
-        title: `🕊️ Despedida en ${st.townName}`,
-        message: `${sim.name} falleció de vejez a los ${sim.age} años.`,
-        tone: 'info',
+        title: `${icon} Despedida en ${st.townName}`,
+        message: `${sim.name} falleció ${causeDesc} a los ${sim.age} años.`,
+        tone: cause === 'vejez' ? 'info' : 'warning',
       });
     }
 

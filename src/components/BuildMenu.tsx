@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Crown,
   Factory,
+  GraduationCap,
   Home,
   Move,
   Play,
@@ -39,7 +40,7 @@ const TABS: Array<{ id: BuildingCategory; label: string; shortLabel: string; ico
   { id: 'residential', label: 'Viviendas', shortLabel: 'Casas', icon: <Home className="w-3.5 h-3.5" /> },
   { id: 'shop', label: 'Tiendas', shortLabel: 'Tiendas', icon: <ShoppingBag className="w-3.5 h-3.5" /> },
   { id: 'industry', label: 'Industria y Energía', shortLabel: 'Industria', icon: <Factory className="w-3.5 h-3.5" /> },
-  { id: 'civic', label: 'Plazas y Calles', shortLabel: 'Plazas', icon: <Trees className="w-3.5 h-3.5" /> },
+  { id: 'civic', label: 'Escuela, Plazas y Calles', shortLabel: 'Cívico', icon: <Trees className="w-3.5 h-3.5" /> },
 ];
 
 export const BuildMenu: React.FC = () => {
@@ -103,14 +104,16 @@ export const BuildMenu: React.FC = () => {
         <section className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 px-2 sm:px-3 safe-bottom flex justify-center">
           <div className="pointer-events-auto glass-panel rounded-2xl p-2.5 sm:p-3 w-full max-w-4xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              {def.category === 'shop' ? (
+              {def.typeId === 'school' ? (
+                <GraduationCap className="w-5 h-5 text-amber-400 shrink-0" />
+              ) : def.category === 'shop' ? (
                 <ShoppingBag className="w-5 h-5 text-amber-400 shrink-0" />
               ) : (
                 <Factory className="w-5 h-5 text-sky-400 shrink-0" />
               )}
               <div className="min-w-0">
                 <div className="font-display font-bold text-xs sm:text-sm text-white truncate">
-                  Interior 3D en vivo · {b.name}
+                  {def.typeId === 'school' ? 'Aulas 3D en vivo (09:00–16:00)' : 'Interior 3D en vivo'} · {b.name}
                 </div>
                 <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />

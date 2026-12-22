@@ -414,7 +414,7 @@ export function animateSimRig(
     rig.root.rotation.y = sim.facing;
   }
 
-  const stage = sim.lifeStage ?? (sim.age <= 12 ? 'child' : sim.age <= 18 ? 'teen' : sim.age >= 63 ? 'elder' : 'adult');
+  const stage = sim.lifeStage ?? (sim.age < 12 ? 'child' : sim.age < 18 ? 'teen' : sim.age >= 63 ? 'elder' : 'adult');
   const stageHeightMult =
     stage === 'child'
       ? 0.62
@@ -480,23 +480,33 @@ export function animateSimRig(
       rig.head.rotation.y = Math.sin(elapsed * 2.2) * 0.15;
     }
   } else if (
+    sim.activity === 'at_school' ||
     mountedType === 'sofa' ||
     mountedType === 'gaming_pc' ||
     mountedType === 'dining_table'
   ) {
-    // Seated naturally ON the sofa cushion / gaming chair / dining chair!
+    // Seated naturally AT a classroom desk / ON the sofa cushion / gaming chair / dining chair!
     rig.bodyPivot.position.y = baseY - 0.18;
     rig.leftLeg.rotation.x = -1.18;
     rig.rightLeg.rotation.x = -1.18;
     const motion =
       sim.activity === 'gaming'
         ? Math.sin(elapsed * 12) * 0.14
-        : sim.activity === 'eating'
-          ? Math.sin(elapsed * 4.8) * 0.24
-          : Math.sin(elapsed * 2.0) * 0.07;
+        : sim.activity === 'at_school'
+          ? Math.sin(elapsed * 3.8) * 0.12
+          : sim.activity === 'eating'
+            ? Math.sin(elapsed * 4.8) * 0.24
+            : Math.sin(elapsed * 2.0) * 0.07;
     rig.leftArm.rotation.x = -0.58 + motion;
     rig.rightArm.rotation.x = -0.58 - motion;
     rig.head.rotation.y = Math.sin(elapsed * 1.5) * 0.12;
+  } else if (sim.activity === 'waiting_bus') {
+    rig.bodyPivot.position.y = baseY;
+    rig.leftLeg.rotation.x = 0;
+    rig.rightLeg.rotation.x = 0;
+    rig.leftArm.rotation.x = -0.25;
+    rig.rightArm.rotation.x = -2.2 + Math.sin(elapsed * 6.5) * 0.25;
+    rig.head.rotation.y = Math.sin(elapsed * 2.2) * 0.35;
   } else if (sim.activity === 'tinkering') {
     // Working hands-on with tools at the mechanics workbench!
     rig.bodyPivot.position.y = baseY;
@@ -549,8 +559,10 @@ export function animateSimRig(
     rig.plumbob.rotation.y = elapsed * 1.8;
     rig.plumbob.position.y = baseY + 2.35 + Math.sin(elapsed * 3.2) * 0.1;
     const mat = rig.plumbob.material as THREE.MeshStandardMaterial;
-    const hex = sim.mood >= 65 ? '#10b981' : sim.mood >= 40 ? '#f59e0b' : '#ef4444';
+    const isDanger = Boolean(sim.vitalDanger);
+    const hex = isDanger ? '#ef4444' : sim.mood >= 65 ? '#10b981' : sim.mood >= 40 ? '#f59e0b' : '#ef4444';
     mat.color.set(hex);
     mat.emissive.set(hex);
+    mat.emissiveIntensity = isDanger ? 0.8 + Math.abs(Math.sin(elapsed * 10)) * 1.6 : 0.65;
   }
 }

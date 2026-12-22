@@ -6,6 +6,12 @@ export interface VehicleVisual {
   taillights: THREE.MeshStandardMaterial;
 }
 
+export interface SchoolBusVisual extends VehicleVisual {
+  flashers: THREE.MeshStandardMaterial;
+  stopSignPivot: THREE.Group;
+  passengerHeads: THREE.Object3D[];
+}
+
 const WHEEL_GEO = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 12);
 WHEEL_GEO.rotateZ(Math.PI / 2);
 const WHEEL_MAT = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.85 });
@@ -163,6 +169,174 @@ export function createTownCarMesh(paintHex: string): VehicleVisual {
   ]);
 
   return { group, headlights, taillights };
+}
+
+/** Iconic yellow 3D School Bus with flashing roof beacons, swing-out red STOP sign & visible child passengers! */
+export function createSchoolBusMesh(): SchoolBusVisual {
+  const group = new THREE.Group();
+
+  const yellowMat = new THREE.MeshStandardMaterial({
+    color: '#facc15',
+    roughness: 0.28,
+    metalness: 0.22,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: '#fef08a',
+    roughness: 0.35,
+    metalness: 0.15,
+  });
+  const blackTrimMat = new THREE.MeshStandardMaterial({
+    color: '#111827',
+    roughness: 0.65,
+    metalness: 0.35,
+  });
+  const glassBusMat = new THREE.MeshStandardMaterial({
+    color: '#1e293b',
+    roughness: 0.12,
+    metalness: 0.45,
+    transparent: true,
+    opacity: 0.62,
+  });
+
+  // Undercarriage chassis
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.3, 5.55), blackTrimMat);
+  chassis.position.set(0, 0.48, 0);
+  chassis.castShadow = true;
+  group.add(chassis);
+
+  // Classic front engine nose (+Z is forward!)
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.92, 1.05), yellowMat);
+  nose.position.set(0, 1.04, 2.26);
+  nose.castShadow = true;
+  group.add(nose);
+
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.48, 0.08), blackTrimMat);
+  grille.position.set(0, 0.94, 2.79);
+  group.add(grille);
+
+  // Main bus lower body (beneath window line)
+  const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.98, 4.45), yellowMat);
+  lowerBody.position.set(0, 1.08, -0.45);
+  lowerBody.castShadow = true;
+  group.add(lowerBody);
+
+  // Iconic black horizontal rub rails along both sides
+  [-1.02, 1.02].forEach((sx) => {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 4.46), blackTrimMat);
+    stripe.position.set(sx, 1.18, -0.45);
+    group.add(stripe);
+  });
+
+  // Upper window band + roof cap
+  const frontWindshield = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.72, 0.08), glassBusMat);
+  frontWindshield.position.set(0, 1.9, 1.78);
+  group.add(frontWindshield);
+
+  const sideWindowsL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.68, 4.1), glassBusMat);
+  sideWindowsL.position.set(-1.0, 1.9, -0.45);
+  const sideWindowsR = sideWindowsL.clone();
+  sideWindowsR.position.x = 1.0;
+  group.add(sideWindowsL, sideWindowsR);
+
+  // Window pillars along bus length
+  for (let pz = -2.4; pz <= 1.65; pz += 0.82) {
+    [-1.0, 1.0].forEach((sx) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.74, 0.1), yellowMat);
+      post.position.set(sx, 1.9, pz);
+      group.add(post);
+    });
+  }
+
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.78, 0.14), yellowMat);
+  backWall.position.set(0, 1.9, -2.62);
+  group.add(backWall);
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.24, 4.55), roofMat);
+  roof.position.set(0, 2.38, -0.45);
+  roof.castShadow = true;
+  group.add(roof);
+
+  // Roof "BUS ESCOLAR" header bar + flashing warning beacons!
+  const flashers = new THREE.MeshStandardMaterial({
+    color: '#f97316',
+    emissive: '#ef4444',
+    emissiveIntensity: 0.15,
+    roughness: 0.2,
+  });
+  [-0.72, 0.72].forEach((fx) => {
+    const frontFlash = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), flashers);
+    frontFlash.position.set(fx, 2.46, 1.82);
+    const backFlash = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), flashers);
+    backFlash.position.set(fx, 2.46, -2.68);
+    group.add(frontFlash, backFlash);
+  });
+
+  // Swing-out red STOP sign arm on driver side (-X)
+  const stopSignPivot = new THREE.Group();
+  stopSignPivot.position.set(-1.04, 1.48, 1.2);
+  const stopPlate = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.24, 0.05, 8),
+    new THREE.MeshStandardMaterial({ color: '#dc2626', emissive: '#ef4444', emissiveIntensity: 0.35 }),
+  );
+  stopPlate.rotation.z = Math.PI / 2;
+  stopPlate.position.set(0, 0, -0.26);
+  stopSignPivot.add(stopPlate);
+  group.add(stopSignPivot);
+
+  // Visible seated student silhouettes inside the windows (shown dynamically when kids board!)
+  const passengerHeads: THREE.Object3D[] = [];
+  const headColors = ['#e8be9e', '#edc4a6', '#dfb18d', '#f1ccb0', '#d4a17e', '#e8be9e'];
+  const shirtColors = ['#f59e0b', '#0284c7', '#e11d48', '#10b981', '#8b5cf6', '#ec4899'];
+  const seatPositions: Array<[number, number]> = [
+    [-0.5, 0.9], [0.5, 0.9],
+    [-0.5, -0.15], [0.5, -0.15],
+    [-0.5, -1.2], [0.5, -1.2],
+  ];
+  seatPositions.forEach(([px, pz], idx) => {
+    const kid = new THREE.Group();
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 8, 8),
+      new THREE.MeshStandardMaterial({ color: headColors[idx % headColors.length], roughness: 0.65 }),
+    );
+    head.position.set(px, 1.94, pz);
+    const shoulders = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34, 0.26, 0.24),
+      new THREE.MeshStandardMaterial({ color: shirtColors[idx % shirtColors.length], roughness: 0.75 }),
+    );
+    shoulders.position.set(px, 1.72, pz);
+    kid.add(head, shoulders);
+    kid.visible = false;
+    group.add(kid);
+    passengerHeads.push(kid);
+  });
+
+  // Headlights & Taillights
+  const headlights = new THREE.MeshStandardMaterial({
+    color: '#fef9c3',
+    emissive: '#fef08a',
+    emissiveIntensity: 0.35,
+  });
+  const taillights = new THREE.MeshStandardMaterial({
+    color: '#dc2626',
+    emissive: '#ef4444',
+    emissiveIntensity: 0.35,
+  });
+  [-0.62, 0.62].forEach((lx) => {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.08), headlights);
+    hl.position.set(lx, 0.96, 2.8);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.08), taillights);
+    tl.position.set(lx, 0.95, -2.7);
+    group.add(hl, tl);
+  });
+
+  addWheels(group, [
+    [-0.98, 0.34, 1.78],
+    [0.98, 0.34, 1.78],
+    [-0.98, 0.34, -1.52],
+    [0.98, 0.34, -1.52],
+  ]);
+
+  return { group, headlights, taillights, flashers, stopSignPivot, passengerHeads };
 }
 
 /** Evaluates position & yaw along a polyline for t in [0..1] */

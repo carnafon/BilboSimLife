@@ -119,6 +119,14 @@ function cloneState(s: GameStateData): GameStateData {
     townAdminName: s.townAdminName ?? null,
     unlockedSectors: [...(s.unlockedSectors ?? ['0,0'])],
     memorials: [...(s.memorials ?? [])],
+    schoolBus: s.schoolBus
+      ? {
+          ...s.schoolBus,
+          passengerIds: [...s.schoolBus.passengerIds],
+          stops: s.schoolBus.stops.map((st) => ({ ...st, studentIds: [...st.studentIds] })),
+          waypoints: s.schoolBus.waypoints.map((w) => ({ ...w })),
+        }
+      : undefined,
     buildings: s.buildings.map((b) => ({ ...b, stock: { ...b.stock }, furniture: [...b.furniture] })),
     sims: s.sims.map((sim) => ({
       ...sim,
@@ -1352,6 +1360,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           townAdminName: s.townAdminName,
           unlockedSectors: s.unlockedSectors,
           memorials: s.memorials,
+          schoolBus: s.schoolBus,
           dailyStats: s.dailyStats,
         };
         localStorage.setItem(`${STORAGE_PREFIX}${slotName}`, JSON.stringify({ ...data, savedAt: new Date().toISOString() }));
@@ -1441,6 +1450,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           townAdminName: s.townAdminName,
           unlockedSectors: s.unlockedSectors,
           memorials: s.memorials,
+          schoolBus: s.schoolBus,
           dailyStats: s.dailyStats,
         },
         null,

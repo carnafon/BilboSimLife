@@ -29,7 +29,10 @@ export type SimActivity =
   | 'gaming'
   | 'reading'
   | 'coffee'
-  | 'tinkering';
+  | 'tinkering'
+  | 'at_school'
+  | 'waiting_bus'
+  | 'riding_bus';
 
 export type LifeStage = 'child' | 'teen' | 'adult' | 'elder';
 
@@ -140,6 +143,15 @@ export interface Sim {
   insideHomeSlot?: string; // furniture slot id when visible inside building
   mountY?: number; // vertical mount offset when fused onto an object (bed, treadmill, sofa, jacuzzi...)
   mountedFurnitureType?: FurnitureType | null;
+  /** True while this Baski student is seated inside the 3D school bus */
+  ridingSchoolBus?: boolean;
+  /** Critical-need danger accumulators (in-game hours spent at critical thresholds) */
+  starvationHours?: number;
+  exhaustionHours?: number;
+  neglectHours?: number;
+  vitalDanger?: 'hunger' | 'energy' | 'neglect' | null;
+  /** In-game day of last child birth (prevents rapid duplicate births for AI couples) */
+  lastBabyDay?: number;
   ownerPlayerId?: string;
   ownerPlayerName?: string;
   ownerColor?: string;
@@ -209,6 +221,7 @@ export type BuildingTypeId =
   | 'solar_plant'
   | 'logistics_hub'
   | 'plaza_park'
+  | 'school'
   | 'road_tile';
 
 export interface BuildingDefinition {
@@ -297,14 +310,52 @@ export interface FloatingPopup {
   createdAt: number;
 }
 
+export type DeathCause = 'vejez' | 'inanicion' | 'agotamiento' | 'colapso_vital';
+
 export interface MemorialRecord {
   id: string;
   name: string;
   ageAtDeath: number;
   diedOnDay: number;
   roleTitle: string;
-  cause: 'vejez';
+  cause: DeathCause;
   ownerPlayerId?: string;
+}
+
+export type SchoolBusPhase =
+  | 'parked'
+  | 'pickup_drive'
+  | 'pickup_wait'
+  | 'to_school'
+  | 'dropoff_drive'
+  | 'dropoff_wait'
+  | 'returning';
+
+export interface SchoolBusStop {
+  buildingId: string;
+  buildingName: string;
+  x: number;
+  z: number;
+  studentIds: string[];
+}
+
+export interface SchoolBusState {
+  active: boolean;
+  schoolBuildingId: string | null;
+  phase: SchoolBusPhase;
+  x: number;
+  z: number;
+  yaw: number;
+  flashingLights: boolean;
+  currentStopBuildingId: string | null;
+  currentStopName: string | null;
+  passengerIds: string[];
+  stops: SchoolBusStop[];
+  waypoints: Array<{ x: number; z: number }>;
+  segmentProgress: number;
+  waitTimer: number;
+  lastMorningDay: number;
+  lastAfternoonDay: number;
 }
 
 export interface GameStateData {
@@ -325,8 +376,10 @@ export interface GameStateData {
   townAdminName?: string | null;
   /** Unlocked map grid sectors ("sx,sz"), starting with ["0,0"] */
   unlockedSectors?: string[];
-  /** Baskis who passed away of old age in this town */
+  /** Baskis who passed away (old age or critical needs) in this town */
   memorials?: MemorialRecord[];
+  /** Synchronized 3D school bus picking up and dropping off children house-by-house */
+  schoolBus?: SchoolBusState;
   dailyStats: {
     shopRevenue: number;
     industryExportRevenue: number;

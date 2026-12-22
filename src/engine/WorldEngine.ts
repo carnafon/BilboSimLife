@@ -15,8 +15,10 @@ import { TextureLibrary } from './textures';
 import { BuildingMeshHandle, createBuildingMesh } from './BuildingMeshFactory';
 import { SimVisualRig, animateSimRig, createSimRig, hashAppearance } from './SimMeshFactory';
 import {
+  SchoolBusVisual,
   VehicleVisual,
   createDeliveryTruckMesh,
+  createSchoolBusMesh,
   createTownCarMesh,
   samplePolyline,
 } from './VehicleFactory';
@@ -65,6 +67,7 @@ export class WorldEngine {
   private buildingHandles = new Map<string, BuildingMeshHandle>();
   private simRigs = new Map<string, SimVisualRig>();
   private deliveryMeshes = new Map<string, VehicleVisual>();
+  private schoolBusVisual: SchoolBusVisual | null = null;
   private ambientCars: AmbientCar[] = [];
 
   private buildingsGroup = new THREE.Group();
@@ -301,6 +304,55 @@ export class WorldEngine {
       this.buildGridHelper.visible = state.mode === 'build';
       this.scene.add(this.buildGridHelper);
     }
+  }
+
+  private syncSchoolBus(nightFactor: number, dt: number) {
+    const bus = useGameStore.getState().schoolBus;
+    if (!bus || !bus.active) {
+      if (this.schoolBusVisual) {
+        this.schoolBusVisual.group.visible = false;
+      }
+      return;
+    }
+
+    if (!this.schoolBusVisual) {
+      this.schoolBusVisual = createSchoolBusMesh();
+      this.schoolBusVisual.group.position.set(bus.x, 0.08, bus.z);
+      this.schoolBusVisual.group.rotation.y = bus.yaw;
+      this.vehiclesGroup.add(this.schoolBusVisual.group);
+    }
+
+    const vis = this.schoolBusVisual;
+    vis.group.visible = true;
+
+    const alpha = Math.min(1, dt * 11);
+    const dist = Math.hypot(bus.x - vis.group.position.x, bus.z - vis.group.position.z);
+    if (dist > 14) {
+      vis.group.position.set(bus.x, 0.08, bus.z);
+      vis.group.rotation.y = bus.yaw;
+    } else {
+      vis.group.position.x += (bus.x - vis.group.position.x) * alpha;
+      vis.group.position.z += (bus.z - vis.group.position.z) * alpha;
+      let dYaw = bus.yaw - vis.group.rotation.y;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      vis.group.rotation.y += dYaw * Math.min(1, dt * 10);
+    }
+
+    vis.headlights.emissiveIntensity = 0.35 + nightFactor * 2.5;
+    vis.taillights.emissiveIntensity = 0.3 + nightFactor * 2.0;
+
+    // Flashing red/amber warning beacons & swing-out STOP sign when stopping at a house!
+    const pulse = bus.flashingLights ? (Math.sin(this.elapsed * 12) > 0 ? 2.6 : 0.2) : 0.1;
+    vis.flashers.emissiveIntensity = pulse;
+    const targetStopAngle = bus.flashingLights ? -Math.PI / 2 : 0;
+    vis.stopSignPivot.rotation.y += (targetStopAngle - vis.stopSignPivot.rotation.y) * Math.min(1, dt * 10);
+
+    // Show child passenger silhouettes inside the bus windows
+    const count = bus.passengerIds.length;
+    vis.passengerHeads.forEach((head, idx) => {
+      head.visible = idx < count;
+    });
   }
 
   private syncDeliveries(nightFactor: number) {
@@ -1096,6 +1148,34 @@ export class WorldEngine {
       }
     }
 
+    // Project live floating badge over the 3D School Bus when actively picking up or dropping off kids!
+    const bus = state.schoolBus;
+    if (bus && bus.active && bus.phase !== 'parked' && this.schoolBusVisual?.group.visible) {
+      v.set(this.schoolBusVisual.group.position.x, 3.25, this.schoolBusVisual.group.position.z);
+      v.project(this.camera);
+      if (v.z <= 1) {
+        const busText =
+          bus.phase === 'pickup_wait'
+            ? `🚌 Recogiendo en ${bus.currentStopName ?? 'casa'}`
+            : bus.phase === 'dropoff_wait'
+              ? `🚌 Bajando en ${bus.currentStopName ?? 'casa'}`
+              : bus.phase === 'to_school'
+                ? `🚌 Bus Escolar → Escuela (${bus.passengerIds.length})`
+                : bus.phase === 'dropoff_drive'
+                  ? `🚌 Bus Escolar → Casas (${bus.passengerIds.length})`
+                  : `🚌 Bus Escolar (${bus.passengerIds.length})`;
+        projected.push({
+          id: 'school_bus_tag',
+          x: (v.x * 0.5 + 0.5) * w,
+          y: (-v.y * 0.5 + 0.5) * h,
+          text: busText,
+          color: '#facc15',
+          opacity: 0.96,
+          isNameplate: true,
+        });
+      }
+    }
+
     if (projected.length > 0 || this.lastPopupCount > 0) {
       this.lastPopupCount = projected.length;
       this.onPopupsUpdate(projected);
@@ -1289,13 +1369,13 @@ export class WorldEngine {
     for (const sim of freshState.sims) {
       const rig = this.simRigs.get(sim.id);
       if (!rig) continue;
-      let visible = true;
-      if (sim.currentBuildingId !== null) {
+      let visible = !sim.ridingSchoolBus;
+      if (visible && sim.currentBuildingId !== null) {
         const b = freshState.buildings.find((x) => x.id === sim.currentBuildingId);
         const cat = b ? BUILDING_CATALOG[b.typeId].category : 'residential';
-        const isShopOrFactory = cat === 'shop' || cat === 'industry';
+        const isAlwaysVisibleInterior = cat === 'shop' || cat === 'industry' || b?.typeId === 'school';
         const isOpenCutaway = this.openCutawayIds.has(sim.currentBuildingId);
-        visible = isShopOrFactory || isOpenCutaway;
+        visible = isAlwaysVisibleInterior || isOpenCutaway;
       }
       animateSimRig(
         rig,
@@ -1307,7 +1387,8 @@ export class WorldEngine {
       );
     }
 
-    // Update delivery trucks & ambient cars
+    // Update school bus, delivery trucks & ambient cars
+    this.syncSchoolBus(nightFactor, dt);
     this.syncDeliveries(nightFactor);
     const trafficSpeedScale = freshState.simSpeed === 0 ? 0 : 0.7 + freshState.simSpeed * 0.3;
     for (const car of this.ambientCars) {

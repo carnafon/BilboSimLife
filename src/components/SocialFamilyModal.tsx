@@ -11,7 +11,14 @@ import {
   X,
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
-import { LifeStage, RelationshipStatus } from '../types/game';
+import { DeathCause, LifeStage, RelationshipStatus } from '../types/game';
+
+const DEATH_CAUSE_LABEL: Record<DeathCause, string> = {
+  vejez: 'Vejez natural',
+  inanicion: 'Hambre extrema (inanición)',
+  agotamiento: 'Agotamiento extremo',
+  colapso_vital: 'Colapso por necesidades críticas',
+};
 
 const STAGE_LABEL: Record<LifeStage, string> = {
   child: 'Niño/a Baski',
@@ -69,8 +76,12 @@ export const SocialFamilyModal: React.FC = () => {
                   className="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-center justify-between text-xs"
                 >
                   <div>
-                    <div className="font-bold text-white">🕊️ {m.name}</div>
-                    <div className="text-[11px] text-slate-400">{m.roleTitle} · Falleció de vejez</div>
+                    <div className="font-bold text-white">
+                      {m.cause === 'vejez' ? '🕊️' : '💔'} {m.name}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {m.roleTitle} · {DEATH_CAUSE_LABEL[m.cause] ?? 'Vejez natural'}
+                    </div>
                   </div>
                   <div className="text-right text-[11px] text-slate-300">
                     <div className="font-bold">{m.ageAtDeath} años</div>
@@ -86,7 +97,7 @@ export const SocialFamilyModal: React.FC = () => {
   }
 
   const activeStage: LifeStage =
-    active.lifeStage ?? (active.age <= 12 ? 'child' : active.age <= 18 ? 'teen' : active.age >= 63 ? 'elder' : 'adult');
+    active.lifeStage ?? (active.age < 12 ? 'child' : active.age < 18 ? 'teen' : active.age >= 63 ? 'elder' : 'adult');
   const spouse = active.spouseId ? sims.find((s) => s.id === active.spouseId) : null;
   const children = sims.filter((s) => active.childrenIds?.includes(s.id) || s.parentIds?.includes(active.id));
   const parents = sims.filter((s) => active.parentIds?.includes(s.id));
@@ -112,7 +123,7 @@ export const SocialFamilyModal: React.FC = () => {
               <span className="truncate">Relaciones y Familia · {active.name}</span>
             </h2>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 hidden sm:block">
-              Los Baskis envejecen 1 año cada día, encanecen con la edad, forman familias y fallecen de vejez natural (Físico alarga su esperanza de vida).
+              Los niños crecen x3 hasta los 18 años y van en bus escolar a la escuela (9:00–16:00). Los vecinos IA también se enamoran, se casan y tienen hijos; cuida tus necesidades para evitar colapsos vitales.
             </p>
           </div>
           <button
@@ -186,7 +197,11 @@ export const SocialFamilyModal: React.FC = () => {
               status: (active.relationships[other.id] ?? 0) >= 45 ? 'amigo' : 'conocido',
             };
             const oStage: LifeStage =
-              other.lifeStage ?? (other.age <= 12 ? 'child' : other.age <= 18 ? 'teen' : other.age >= 63 ? 'elder' : 'adult');
+              other.lifeStage ?? (other.age < 12 ? 'child' : other.age < 18 ? 'teen' : other.age >= 63 ? 'elder' : 'adult');
+            const otherSpouse = other.spouseId ? sims.find((s) => s.id === other.spouseId) : null;
+            const otherKidsCount = sims.filter(
+              (s) => other.childrenIds?.includes(s.id) || s.parentIds?.includes(other.id),
+            ).length;
             const badge = STATUS_BADGE[link.status] ?? STATUS_BADGE.conocido;
             const areAdults =
               (activeStage === 'adult' || activeStage === 'elder') &&
@@ -221,9 +236,21 @@ export const SocialFamilyModal: React.FC = () => {
                       {other.name.slice(0, 2).toUpperCase()}
                     </button>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-display font-bold text-sm text-white truncate">{other.name}</span>
-                        <span className="text-[10px] text-slate-400 shrink-0">{other.age}a</span>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {other.age}a{other.age < 18 ? ' (x3)' : ''}
+                        </span>
+                        {otherSpouse && otherSpouse.id !== active.id && (
+                          <span className="px-1.5 py-0.2 rounded-full bg-amber-500/15 border border-amber-400/30 text-[9px] text-amber-200">
+                            💍 {otherSpouse.name.split(' ')[0]}
+                          </span>
+                        )}
+                        {otherKidsCount > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-full bg-pink-500/15 border border-pink-400/30 text-[9px] text-pink-200">
+                            👶 {otherKidsCount}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-400 truncate flex items-center gap-1">
                         <MapPin className="w-3 h-3 text-sky-400 shrink-0" />
@@ -342,8 +369,12 @@ export const SocialFamilyModal: React.FC = () => {
                     className="px-3 py-2 rounded-xl bg-slate-900/60 border border-slate-800/90 flex items-center justify-between text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-bold text-slate-200 truncate">{m.name}</div>
-                      <div className="text-[10px] text-slate-500 truncate">{m.roleTitle} · Vejez</div>
+                      <div className="font-bold text-slate-200 truncate">
+                        {m.cause === 'vejez' ? '🕊️' : '💔'} {m.name}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {m.roleTitle} · {DEATH_CAUSE_LABEL[m.cause] ?? 'Vejez natural'}
+                      </div>
                     </div>
                     <span className="text-[10px] font-mono text-slate-400 shrink-0">
                       {m.ageAtDeath}a · D{m.diedOnDay}

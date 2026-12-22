@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   Bed,
   Briefcase,
@@ -25,7 +26,14 @@ import {
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { BUILDING_CATALOG, SKILL_KEYS, SKILL_META, getSimSkillValue } from '../data/catalog';
-import { BuildingVisionMode, LifeStage, SimNeeds } from '../types/game';
+import { BuildingVisionMode, DeathCause, LifeStage, SimNeeds } from '../types/game';
+
+const DEATH_CAUSE_PHRASE: Record<DeathCause, string> = {
+  vejez: 'descansó en paz por vejez',
+  inanicion: 'falleció por hambre extrema',
+  agotamiento: 'falleció por agotamiento extremo',
+  colapso_vital: 'falleció por abandono de necesidades críticas',
+};
 
 const NEED_CONFIG: Array<{ key: keyof SimNeeds; label: string; icon: React.ReactNode }> = [
   { key: 'energy', label: 'Energía', icon: <Zap className="w-3 h-3" /> },
@@ -95,7 +103,10 @@ export const SimPanel: React.FC = () => {
         <div className="pointer-events-auto glass-panel rounded-2xl p-4 w-full max-w-2xl border border-slate-600/60 shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="text-center sm:text-left">
             <div className="font-display font-extrabold text-sm sm:text-base text-white">
-              🕊️ {lastOwnedMemorial ? `${lastOwnedMemorial.name} descansó en paz (${lastOwnedMemorial.ageAtDeath} años)` : 'Aún no tienes un Baski activo'}
+              {lastOwnedMemorial?.cause && lastOwnedMemorial.cause !== 'vejez' ? '💔' : '🕊️'}{' '}
+              {lastOwnedMemorial
+                ? `${lastOwnedMemorial.name} ${DEATH_CAUSE_PHRASE[lastOwnedMemorial.cause] ?? 'falleció'} (${lastOwnedMemorial.ageAtDeath} años)`
+                : 'Aún no tienes un Baski activo'}
             </div>
             <p className="text-xs text-slate-300 mt-0.5">
               Crea un nuevo Baski personalizado en 3D para comenzar una nueva vida desde <b>Nivel 0</b> en todas las habilidades.
@@ -135,7 +146,7 @@ export const SimPanel: React.FC = () => {
 
   const activeStage: LifeStage =
     activeSim.lifeStage ??
-    (activeSim.age <= 12 ? 'child' : activeSim.age <= 18 ? 'teen' : activeSim.age >= 63 ? 'elder' : 'adult');
+    (activeSim.age < 12 ? 'child' : activeSim.age < 18 ? 'teen' : activeSim.age >= 63 ? 'elder' : 'adult');
   const activeMoodDot =
     activeSim.mood >= 65 ? 'bg-emerald-400' : activeSim.mood >= 38 ? 'bg-amber-400' : 'bg-rose-500';
   const birthdayPct = Math.min(100, Math.round((activeSim.ageProgress ?? 0) * 100));
@@ -359,7 +370,7 @@ export const SimPanel: React.FC = () => {
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-sky-300 border border-slate-700/70"
                   >
                     <Cake className="w-2.5 h-2.5 text-amber-300" />
-                    {activeSim.age}a ({STAGE_BADGE[activeStage]}){activeSim.spouseId ? ' · 💍' : ''}
+                    {activeSim.age}a ({STAGE_BADGE[activeStage]}{activeSim.age < 18 ? ' · x3' : ''}){activeSim.spouseId ? ' · 💍' : ''}
                   </span>
                   <span className="hidden sm:inline text-[11px] text-slate-400 truncate max-w-[160px]">
                     {activeSim.roleTitle}
@@ -459,18 +470,39 @@ export const SimPanel: React.FC = () => {
               </div>
             </div>
 
+            {activeSim.vitalDanger && (
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-500/60 text-rose-200 text-[11px] font-bold animate-pulse">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span className="truncate">
+                  {activeSim.vitalDanger === 'hunger'
+                    ? '¡PELIGRO VITAL! Hambre crítica: come en casa o en una tienda antes de morir de inanición.'
+                    : activeSim.vitalDanger === 'energy'
+                      ? '¡PELIGRO VITAL! Agotamiento extremo: envía a tu Baski a dormir cuanto antes.'
+                      : '¡PELIGRO VITAL! Varias necesidades están en nivel crítico: atiende a tu Baski ya.'}
+                </span>
+              </div>
+            )}
+
             {statTab === 'needs' ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
                 {NEED_CONFIG.map(({ key, label, icon }) => {
                   const val = Math.round(activeSim.needs[key]);
+                  const isCrit = val <= 12;
                   return (
-                    <div key={key} className="bg-slate-900/65 rounded-lg px-2 py-1 border border-slate-800 min-w-0">
+                    <div
+                      key={key}
+                      className={`bg-slate-900/65 rounded-lg px-2 py-1 border min-w-0 ${
+                        isCrit ? 'border-rose-500/80 ring-1 ring-rose-500/50 animate-pulse' : 'border-slate-800'
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-1 text-[10px] text-slate-300 mb-1">
-                        <span className="flex items-center gap-1 font-medium truncate">
+                        <span className={`flex items-center gap-1 font-medium truncate ${isCrit ? 'text-rose-300 font-bold' : ''}`}>
                           {icon}
                           {label}
                         </span>
-                        <span className="font-mono tabular-nums text-[10px] text-slate-400 shrink-0">{val}%</span>
+                        <span className={`font-mono tabular-nums text-[10px] shrink-0 ${isCrit ? 'text-rose-400 font-bold' : 'text-slate-400'}`}>
+                          {val}%
+                        </span>
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                         <div

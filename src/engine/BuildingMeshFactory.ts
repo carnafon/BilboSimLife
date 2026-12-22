@@ -1359,6 +1359,150 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   }
 
   // =========================================================================
+  // SCHOOL / IKASTOLA (VISIBLE 3D CLASSROOM INTERIOR + BELL TOWER ROOF)
+  // =========================================================================
+  else if (building.typeId === 'school') {
+    alwaysShowInterior = true;
+    const groundH = 3.5;
+    const upperH = 2.8 + (building.level - 1) * 1.2;
+    const totalH = groundH + upperH;
+
+    // 1) ALWAYS-VISIBLE GROUND FLOOR 3D CLASSROOM INTERIOR
+    interiorGroup = new THREE.Group();
+    const classFloor = new THREE.Mesh(
+      new THREE.BoxGeometry(bw - 0.16, 0.08, bd - 0.16),
+      tex.mats.woodFloor,
+    );
+    classFloor.position.y = 0.25;
+    classFloor.receiveShadow = true;
+    interiorGroup.add(classFloor);
+
+    // Warm sunlit classroom perimeter walls (Back, Left, Right + front corner columns)
+    const wallMat = tex.mats.plasterCream;
+    const backW = new THREE.Mesh(new THREE.BoxGeometry(bw, groundH, 0.28), wallMat);
+    backW.position.set(0, 0.22 + groundH / 2, -bd / 2 + 0.14);
+    const leftW = new THREE.Mesh(new THREE.BoxGeometry(0.28, groundH, bd), wallMat);
+    leftW.position.set(-bw / 2 + 0.14, 0.22 + groundH / 2, 0);
+    const rightW = new THREE.Mesh(new THREE.BoxGeometry(0.28, groundH, bd), wallMat);
+    rightW.position.set(bw / 2 - 0.14, 0.22 + groundH / 2, 0);
+    [-bw / 2 + 0.35, bw / 2 - 0.35].forEach((px) => {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.65, groundH, 0.36), tex.mats.limestone);
+      col.position.set(px, 0.22 + groundH / 2, bd / 2 - 0.14);
+      interiorGroup!.add(addShadow(col));
+    });
+    interiorGroup.add(addShadow(backW), addShadow(leftW), addShadow(rightW));
+
+    // Green Chalkboard on the back wall framed in oak
+    const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.55, 0.12), tex.mats.woodWarm);
+    boardFrame.position.set(0, 1.95, -bd / 2 + 0.34);
+    const chalkBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(4.92, 1.32, 0.14),
+      new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.9 }),
+    );
+    chalkBoard.position.set(0, 1.95, -bd / 2 + 0.36);
+    interiorGroup.add(addShadow(boardFrame), chalkBoard);
+
+    // Teacher's desk + globe in front of the chalkboard
+    const teacherDesk = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.82, 0.82), tex.mats.woodWarm);
+    teacherDesk.position.set(0, 0.68, -2.55);
+    const globe = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 10, 10),
+      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 }),
+    );
+    globe.position.set(0.75, 1.28, -2.55);
+    interiorGroup.add(addShadow(teacherDesk), globe);
+
+    // 6 Student Desks & Chairs matching SCHOOL_DESK_SPOTS exactly ([-2.8, 0, 2.8] x [-0.4, 1.9])
+    const chairMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.72 });
+    const notebookMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.85 });
+    for (const rowZ of [-0.4, 1.9]) {
+      for (const colX of [-2.8, 0, 2.8]) {
+        const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.72), tex.mats.woodWarm);
+        deskTop.position.set(colX, 0.78, rowZ - 0.56);
+        const deskLegL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.54, 0.6), IRON_MAT);
+        deskLegL.position.set(colX - 0.56, 0.51, rowZ - 0.56);
+        const deskLegR = deskLegL.clone();
+        deskLegR.position.x = colX + 0.56;
+        const notebook = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.03, 0.28), notebookMat);
+        notebook.position.set(colX, 0.84, rowZ - 0.56);
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.44), chairMat);
+        seat.position.set(colX, 0.48, rowZ + 0.02);
+        const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.44, 0.07), chairMat);
+        seatBack.position.set(colX, 0.7, rowZ + 0.22);
+        interiorGroup.add(addShadow(deskTop), deskLegL, deskLegR, notebook, addShadow(seat), seatBack);
+      }
+    }
+
+    // Classroom bookcase along left wall
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.44, 1.9, 2.6), tex.mats.woodWarm);
+    shelf.position.set(-bw / 2 + 0.52, 1.2, 0.2);
+    interiorGroup.add(addShadow(shelf));
+
+    interiorLight = new THREE.PointLight('#fef3c7', 3.0, 18, 1.4);
+    interiorLight.position.set(0, 3.2, 0.4);
+    interiorGroup.add(interiorLight);
+    root.add(interiorGroup);
+
+    // Yellow "BUS ESCOLAR" zone strip painted on the front sidewalk edge
+    const busStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(4.8, 0.03, 0.52),
+      new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.75 }),
+    );
+    busStrip.position.set(0, 0.23, worldD / 2 - 0.36);
+    root.add(busStrip);
+
+    // 2) EXTERIOR SHELL (Upper story, windows, pitched slate roof & School Bell Tower!)
+    exteriorShell = new THREE.Group();
+    const upperBody = new THREE.Mesh(new THREE.BoxGeometry(bw, upperH, bd), tex.mats.brick);
+    upperBody.position.y = 0.22 + groundH + upperH / 2;
+    addShadow(upperBody);
+    exteriorShell.add(upperBody);
+
+    addShopfront(exteriorShell, tex, {
+      width: bw,
+      depth: bd,
+      title: building.name,
+      subtitle: 'Clases 09:00–16:00 · Bus Escolar',
+      awningHex: '#ca8a04',
+      signHex: '#1e3a8a',
+    });
+
+    addFacadeWindows(exteriorShell, tex, {
+      width: bw,
+      depth: bd,
+      floors: 1,
+      startY: 0.22 + groundH,
+      floorHeight: upperH,
+      colsFront: 3,
+      colsSide: 3,
+      withBalconies: false,
+    });
+
+    addPitchedRoof(exteriorShell, tex.mats.roofSlate, bw, bd, 0.22 + totalH, 2.1);
+
+    // Iconic School Bell Tower & golden bell on top of the ridge
+    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.65, 1.75), tex.mats.limestone);
+    towerBase.position.set(0, 0.22 + totalH + 2.15, 0);
+    const towerCap = new THREE.Mesh(new THREE.ConeGeometry(1.38, 1.35, 4), tex.mats.roofSlate);
+    towerCap.rotation.y = Math.PI / 4;
+    towerCap.position.set(0, 0.22 + totalH + 3.65, 0);
+    const clockFace = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 0.1, 16),
+      new THREE.MeshStandardMaterial({ color: '#fefce8', emissive: '#fef08a', emissiveIntensity: 0.45 }),
+    );
+    clockFace.rotation.x = Math.PI / 2;
+    clockFace.position.set(0, 0.22 + totalH + 2.2, 0.89);
+    const bell = new THREE.Mesh(
+      new THREE.ConeGeometry(0.24, 0.34, 10),
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.78, roughness: 0.28 }),
+    );
+    bell.position.set(0, 0.22 + totalH + 2.85, 0);
+    exteriorShell.add(addShadow(towerBase), addShadow(towerCap), clockFace, bell);
+
+    root.add(exteriorShell);
+  }
+
+  // =========================================================================
   // CIVIC PLAZA WITH FOUNTAIN, TREES & BENCHES
   // =========================================================================
   else if (building.typeId === 'plaza_park') {
