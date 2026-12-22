@@ -10,6 +10,7 @@ import {
   Crown,
   Factory,
   Home,
+  Move,
   Play,
   RotateCw,
   ShoppingBag,
@@ -51,6 +52,8 @@ export const BuildMenu: React.FC = () => {
   const interiorBuildingId = useGameStore((s) => s.interiorBuildingId);
   const furnitureToolType = useGameStore((s) => s.furnitureToolType);
   const furnitureRotation = useGameStore((s) => s.furnitureRotation);
+  const furnitureMoveMode = useGameStore((s) => s.furnitureMoveMode);
+  const movingFurnitureId = useGameStore((s) => s.movingFurnitureId);
   const pendingFurniturePlacement = useGameStore((s) => s.pendingFurniturePlacement);
   const buildings = useGameStore((s) => s.buildings);
   const sims = useGameStore((s) => s.sims);
@@ -65,6 +68,9 @@ export const BuildMenu: React.FC = () => {
   const exitInterior = useGameStore((s) => s.exitInterior);
   const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
   const setFurnitureTool = useGameStore((s) => s.setFurnitureTool);
+  const setFurnitureMoveMode = useGameStore((s) => s.setFurnitureMoveMode);
+  const startMovingFurniture = useGameStore((s) => s.startMovingFurniture);
+  const cancelMovingFurniture = useGameStore((s) => s.cancelMovingFurniture);
   const rotateFurnitureTool = useGameStore((s) => s.rotateFurnitureTool);
   const setPendingFurniturePlacement = useGameStore((s) => s.setPendingFurniturePlacement);
   const confirmPendingFurniturePlacement = useGameStore((s) => s.confirmPendingFurniturePlacement);
@@ -164,14 +170,64 @@ export const BuildMenu: React.FC = () => {
     const pendingFurnMeta = pendingFurniturePlacement
       ? FURNITURE_CATALOG[pendingFurniturePlacement.type]
       : null;
+    const movingFurnItem = movingFurnitureId ? b.furniture.find((f) => f.id === movingFurnitureId) : null;
+    const movingFurnMeta = movingFurnItem ? FURNITURE_CATALOG[movingFurnItem.type] : null;
 
     return (
       <section className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 px-2 sm:px-3 safe-bottom flex flex-col items-center gap-2">
-        {/* Touch / Manual Furniture Placement Confirmation Pill */}
+        {/* Move Existing Furniture Active Banner */}
+        {(furnitureMoveMode || movingFurnMeta) && !pendingFurniturePlacement && (
+          <div className="pointer-events-auto glass-panel rounded-2xl px-3.5 py-2 border border-sky-400/55 shadow-xl flex flex-wrap items-center justify-center gap-2 max-w-2xl">
+            <div className="flex items-center gap-1.5 text-xs text-sky-100">
+              <Move className="w-4 h-4 text-sky-400 shrink-0" />
+              {movingFurnMeta ? (
+                <span>
+                  Moviendo <b className="text-white">{movingFurnMeta.name}</b> · Haz clic en un sitio libre para soltarlo (<kbd className="px-1 py-0.5 rounded bg-slate-800 text-amber-300">R</kbd> o clic der. girar)
+                </span>
+              ) : (
+                <span>
+                  <b>Modo Mover muebles:</b> Haz clic en cualquier objeto 3D de tu casa (o pulsa el icono <Move className="w-3 h-3 inline text-sky-300" /> en la lista) para moverlo gratis.
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {movingFurnMeta && (
+                <>
+                  <button
+                    type="button"
+                    onClick={rotateFurnitureTool}
+                    className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    {furnitureRotation * 90}°
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cancelMovingFurniture}
+                    className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+                  >
+                    Soltar selección
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setFurnitureMoveMode(false)}
+                className="px-2.5 py-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-bold cursor-pointer"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Touch / Manual Furniture Placement or Move Confirmation Pill */}
         {pendingFurniturePlacement && pendingFurnMeta && (
           <div className="pointer-events-auto glass-panel rounded-2xl px-3 py-2 border border-amber-400/50 shadow-xl flex flex-wrap items-center justify-center gap-2 max-w-xl">
             <div className="text-xs text-center sm:text-left">
-              <span className="font-display font-bold text-white">{pendingFurnMeta.name}</span>
+              <span className="font-display font-bold text-white">
+                {pendingFurniturePlacement.movingFurnitureId ? `Mover: ${pendingFurnMeta.name}` : pendingFurnMeta.name}
+              </span>
               {!pendingFurniturePlacement.ok && pendingFurniturePlacement.reason && (
                 <span className="ml-2 text-[11px] text-rose-300 font-semibold">
                   · {pendingFurniturePlacement.reason}
@@ -194,7 +250,7 @@ export const BuildMenu: React.FC = () => {
                 className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 text-xs font-extrabold flex items-center gap-1 cursor-pointer transition"
               >
                 <Check className="w-4 h-4" />
-                Colocar (€{pendingFurnMeta.cost})
+                {pendingFurniturePlacement.movingFurnitureId ? 'Mover aquí (Gratis)' : `Colocar (€${pendingFurnMeta.cost})`}
               </button>
               <button
                 type="button"
@@ -248,8 +304,21 @@ export const BuildMenu: React.FC = () => {
               )}
             </div>
 
-            {/* Quick Navigation Out of House (critical on mobile!) + Collapse Toggle */}
+            {/* Quick Navigation Out of House + Move Existing Furniture Mode Toggle */}
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setFurnitureMoveMode(!furnitureMoveMode)}
+                title="Activar modo para mover y girar objetos que ya tienes en casa (gratis)"
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-extrabold transition cursor-pointer ${
+                  furnitureMoveMode
+                    ? 'bg-sky-500 border-sky-300 text-slate-950 shadow-md shadow-sky-500/30'
+                    : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/45 text-sky-200'
+                }`}
+              >
+                <Move className="w-3.5 h-3.5" />
+                <span>{furnitureMoveMode ? 'Moviendo...' : 'Mover muebles'}</span>
+              </button>
               <button
                 type="button"
                 onClick={exitInterior}
@@ -263,12 +332,12 @@ export const BuildMenu: React.FC = () => {
                 type="button"
                 onClick={jumpToIndustry}
                 title="Salir a gestionar el Poblado y la Industria"
-                className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[11px] font-bold cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/60 text-slate-200 text-[11px] font-bold cursor-pointer"
               >
-                <Factory className="w-3 h-3" />
-                <span>Industria</span>
+                <Factory className="w-3 h-3 text-sky-400" />
+                <span>Poblado</span>
               </button>
-              {furnitureToolType && (
+              {(furnitureToolType || movingFurnitureId) && (
                 <button
                   type="button"
                   onClick={rotateFurnitureTool}
@@ -389,10 +458,15 @@ export const BuildMenu: React.FC = () => {
                   </span>
                   {b.furniture.map((f) => {
                     const cat = FURNITURE_CATALOG[f.type];
+                    const isMovingThis = movingFurnitureId === f.id;
                     return (
                       <span
                         key={f.id}
-                        className="inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded-lg bg-slate-800/90 border border-slate-700/60 text-[11px] text-slate-200 shrink-0"
+                        className={`inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded-lg border text-[11px] shrink-0 transition ${
+                          isMovingThis
+                            ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                            : 'bg-slate-800/90 border-slate-700/60 text-slate-200'
+                        }`}
                       >
                         {activeSim && (
                           <button
@@ -405,6 +479,22 @@ export const BuildMenu: React.FC = () => {
                           </button>
                         )}
                         <span className="text-slate-400">· {cat.name.split(' ')[0]}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isMovingThis) cancelMovingFurniture();
+                            else {
+                              startMovingFurniture(b.id, f.id);
+                              if (window.innerWidth < 640) setDrawerCollapsed(true);
+                            }
+                          }}
+                          title={`Mover o girar ${cat.name} (gratis)`}
+                          className={`cursor-pointer ml-0.5 transition ${
+                            isMovingThis ? 'text-sky-300' : 'text-slate-400 hover:text-sky-300'
+                          }`}
+                        >
+                          <Move className="w-3 h-3" />
+                        </button>
                         <button
                           onClick={() => removeFurniture(b.id, f.id)}
                           title="Vender objeto (50% reembolso)"

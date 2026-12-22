@@ -371,11 +371,15 @@ export class WorldEngine {
     const store = useGameStore.getState();
     if (k === 'r' && store.mode === 'build') {
       store.rotateBuildTool();
-    } else if (k === 'r' && store.mode === 'interior' && store.furnitureToolType) {
+    } else if (k === 'r' && store.mode === 'interior' && (store.furnitureToolType || store.movingFurnitureId)) {
       store.rotateFurnitureTool();
     } else if (k === 'escape') {
-      if (store.mode === 'interior') store.exitInterior();
-      else if (store.mode === 'build') store.setBuildTool(null);
+      if (store.mode === 'interior') {
+        if (store.movingFurnitureId) store.cancelMovingFurniture();
+        else if (store.furnitureMoveMode) store.setFurnitureMoveMode(false);
+        else if (store.furnitureToolType) store.setFurnitureTool(null);
+        else store.exitInterior();
+      } else if (store.mode === 'build') store.setBuildTool(null);
       else {
         store.selectBuilding(null);
       }
@@ -533,6 +537,21 @@ export class WorldEngine {
           this.hoverCell = { gx, gz };
           this.updateBuildGhost(store.buildToolType, gx, gz);
         }
+      } else if (store.mode === 'interior' && store.interiorBuildingId && store.movingFurnitureId) {
+        const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
+        const movingItem = b?.furniture.find((f) => f.id === store.movingFurnitureId);
+        const hit = this.raycastGround();
+        if (b && movingItem && hit) {
+          const local = this.worldToLocal(b, hit.x, hit.z);
+          this.updateFurnitureGhost(
+            b,
+            movingItem.type,
+            local.localX,
+            local.localZ,
+            (store.furnitureRotation * Math.PI) / 2,
+            movingItem.id,
+          );
+        }
       } else if (store.mode === 'interior' && store.interiorBuildingId && store.furnitureToolType) {
         const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
         const hit = this.raycastGround();
@@ -585,7 +604,7 @@ export class WorldEngine {
         if (!isTouch && wasButton === 2) {
           const st = useGameStore.getState();
           if (st.mode === 'build') st.rotateBuildTool();
-          else if (st.mode === 'interior' && st.furnitureToolType) st.rotateFurnitureTool();
+          else if (st.mode === 'interior' && (st.furnitureToolType || st.movingFurnitureId)) st.rotateFurnitureTool();
           return;
         }
         if (isTouch || wasButton === 0) {
@@ -650,9 +669,10 @@ export class WorldEngine {
     localX: number,
     localZ: number,
     localRot: number,
+    ignoreFurnitureId?: string,
   ) {
     const cat = FURNITURE_CATALOG[type];
-    const check = canPlaceFurnitureAt(b, type, localX, localZ, localRot);
+    const check = canPlaceFurnitureAt(b, type, localX, localZ, localRot, ignoreFurnitureId);
     const worldPt = this.localToWorld(b, localX, localZ);
     const h = 1.05;
 
@@ -703,9 +723,54 @@ export class WorldEngine {
       return;
     }
 
-    // 2. INTERIOR MODE: PLACE FURNITURE (NO OVERLAP), USE 3D OBJECT, OR WALK INSIDE ROOM!
+    // 2. INTERIOR MODE: MOVE EXISTING FURNITURE, PLACE NEW FURNITURE (NO OVERLAP), USE 3D OBJECT, OR WALK!
     if (store.mode === 'interior' && store.interiorBuildingId) {
       const openBuilding = store.buildings.find((item) => item.id === store.interiorBuildingId);
+
+      // 2A. Currently holding an existing furniture item -> drop it at the clicked spot!
+      if (store.movingFurnitureId && openBuilding) {
+        const movingItem = openBuilding.furniture.find((f) => f.id === store.movingFurnitureId);
+        if (movingItem) {
+          const hit = this.raycastGround();
+          if (hit) {
+            const { localX, localZ } = this.worldToLocal(openBuilding, hit.x, hit.z);
+            const rotRad = (store.furnitureRotation * Math.PI) / 2;
+
+            if (isTouch) {
+              const pending = store.pendingFurniturePlacement;
+              if (
+                pending &&
+                pending.buildingId === openBuilding.id &&
+                pending.movingFurnitureId === movingItem.id &&
+                pending.ok &&
+                Math.hypot(pending.localX - localX, pending.localZ - localZ) < 0.75
+              ) {
+                store.confirmPendingFurniturePlacement();
+                return;
+              }
+              const check = this.updateFurnitureGhost(openBuilding, movingItem.type, localX, localZ, rotRad, movingItem.id);
+              store.setPendingFurniturePlacement({
+                buildingId: openBuilding.id,
+                type: movingItem.type,
+                localX: Number(localX.toFixed(2)),
+                localZ: Number(localZ.toFixed(2)),
+                ok: check.ok,
+                reason: check.reason,
+                movingFurnitureId: movingItem.id,
+              });
+              return;
+            }
+
+            const moved = store.moveFurniture(openBuilding.id, movingItem.id, localX, localZ, rotRad);
+            if (moved) {
+              store.cancelMovingFurniture();
+            }
+          }
+          return;
+        }
+      }
+
+      // 2B. Buying & placing a new furniture item
       if (store.furnitureToolType && openBuilding) {
         const hit = this.raycastGround();
         if (hit) {
@@ -744,15 +809,21 @@ export class WorldEngine {
         return;
       }
 
-      // Raycast 3D furniture inside the open house so clicking an object commands your Baski to use it!
+      // 2C. Raycast 3D furniture inside the open house: in Move Mode -> pick it up; otherwise -> command Baski to use it!
       this.raycaster.setFromCamera(this.pointer, this.camera);
       const furnHits = this.raycaster.intersectObjects(this.buildingsGroup.children, true);
       const furnHit = furnHits.find((h) => h.object.userData?.entityType === 'furniture');
-      if (furnHit && store.selectedSimId) {
+      if (furnHit) {
         const bId = furnHit.object.userData.buildingId as string;
         const fId = furnHit.object.userData.furnitureId as string;
-        store.useFurniture(store.selectedSimId, bId, fId);
-        return;
+        if (store.furnitureMoveMode && bId === store.interiorBuildingId) {
+          store.startMovingFurniture(bId, fId);
+          return;
+        }
+        if (store.selectedSimId) {
+          store.useFurniture(store.selectedSimId, bId, fId);
+          return;
+        }
       }
 
       // Clicking empty floor inside the open residential house walks your Baski there around all objects!
@@ -1099,11 +1170,12 @@ export class WorldEngine {
           pf.localX,
           pf.localZ,
           (freshState.furnitureRotation * Math.PI) / 2,
+          pf.movingFurnitureId,
         );
       }
     } else if (
       !(freshState.mode === 'build' && freshState.buildToolType) &&
-      !(freshState.mode === 'interior' && freshState.furnitureToolType)
+      !(freshState.mode === 'interior' && (freshState.furnitureToolType || freshState.movingFurnitureId))
     ) {
       this.buildGhost.visible = false;
     }
@@ -1176,6 +1248,15 @@ export class WorldEngine {
       }
       if (handle.interiorGroup) {
         handle.interiorGroup.visible = handle.alwaysShowInterior || isCutawayOpen;
+        // Gently hover/bob the specific furniture item currently picked up in Move Mode!
+        if (isExplicitInterior) {
+          for (const child of handle.interiorGroup.children) {
+            if (child.userData?.entityType === 'furniture') {
+              const isMoving = freshState.movingFurnitureId === child.userData.furnitureId;
+              child.position.y = isMoving ? 0.52 + Math.sin(this.elapsed * 6.5) * 0.08 : 0.24;
+            }
+          }
+        }
       }
       if (handle.interiorLight) {
         handle.interiorLight.intensity = isCutawayOpen ? 10.5 : handle.alwaysShowInterior ? 2.8 : 0;

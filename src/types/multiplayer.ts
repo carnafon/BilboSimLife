@@ -79,6 +79,14 @@ export type ClientAction =
       rotation?: number;
       payerSimId?: string;
     }
+  | {
+      type: 'moveFurniture';
+      buildingId: string;
+      furnitureId: string;
+      localX: number;
+      localZ: number;
+      rotation: number;
+    }
   | { type: 'removeFurniture'; buildingId: string; furnitureId: string; payerSimId?: string }
   | { type: 'spawnNewSim'; homeBuildingId: string; customBaski?: BaskiCustomProfile }
   | { type: 'createPlayerBaski'; baski: BaskiCustomProfile; homeBuildingId?: string }

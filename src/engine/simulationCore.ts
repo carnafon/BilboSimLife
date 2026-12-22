@@ -1387,6 +1387,50 @@ export class AuthoritativeWorldSim {
         return { ok: true, meshChanged: true };
       }
 
+      case 'moveFurniture': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b) return { ok: false, error: 'Casa no encontrada.' };
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const hasResidents = this.state.sims.some((s) => s.homeBuildingId === b.id);
+        if (actor && actor.playerId !== 'ai_mayor') {
+          const isOwnHome = Boolean(actorSim && actorSim.homeBuildingId === b.id);
+          const isAdminEmptyHouse = this.isTownAdminAllowed(actor) && !hasResidents;
+          if (!isOwnHome && !isAdminEmptyHouse) {
+            return { ok: false, error: 'Solo puedes mover muebles dentro de la casa de tu propio Baski.' };
+          }
+        }
+        const furn = b.furniture.find((f) => f.id === action.furnitureId);
+        if (!furn) return { ok: false, error: 'Objeto no encontrado.' };
+        const check = canPlaceFurnitureAt(b, furn.type, action.localX, action.localZ, action.rotation, furn.id);
+        if (!check.ok) {
+          return { ok: false, error: check.reason ?? 'No se puede mover el objeto a esa posición.' };
+        }
+        // Cleanly dismount any Baski currently using this furniture item before moving it
+        for (const sim of this.state.sims) {
+          if (sim.insideHomeSlot === furn.id) {
+            this.dismountSimIfMounted(sim);
+            sim.activity = 'idle';
+            sim.activityLabel = 'Libre';
+          }
+        }
+        furn.localX = Number(action.localX.toFixed(2));
+        furn.localZ = Number(action.localZ.toFixed(2));
+        furn.rotation = action.rotation;
+        // Gently push any unmounted Baski out of the moved furniture footprint
+        for (const sim of this.state.sims) {
+          if (sim.currentBuildingId === b.id && !sim.mountedFurnitureType) {
+            const safe = resolveIndoorCollision(b, sim.x, sim.z);
+            sim.x = safe.x;
+            sim.z = safe.z;
+          }
+        }
+        this.worldRevision += 1;
+        return {
+          ok: true,
+          meshChanged: true,
+        };
+      }
+
       case 'createPlayerBaski': {
         if (!actor) return { ok: false, error: 'Jugador no identificado.' };
         const existing = this.state.sims.find((s) => s.ownerPlayerId === actor.playerId);

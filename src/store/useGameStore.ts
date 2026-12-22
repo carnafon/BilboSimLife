@@ -84,6 +84,7 @@ export interface PendingFurniturePlacement {
   localZ: number;
   ok: boolean;
   reason?: string;
+  movingFurnitureId?: string;
 }
 
 function detectTouchControlsDefault(): boolean {
@@ -172,6 +173,8 @@ export interface GameStore extends GameStateData {
   pendingBuildPlacement: PendingBuildPlacement | null;
   furnitureToolType: FurnitureType | null;
   furnitureRotation: 0 | 1 | 2 | 3;
+  furnitureMoveMode: boolean;
+  movingFurnitureId: string | null;
   pendingFurniturePlacement: PendingFurniturePlacement | null;
   followSelectedSim: boolean;
   touchControlsVisible: boolean;
@@ -225,6 +228,9 @@ export interface GameStore extends GameStateData {
   setPendingBuildPlacement: (pending: PendingBuildPlacement | null) => void;
   confirmPendingBuildPlacement: () => boolean;
   setFurnitureTool: (type: FurnitureType | null) => void;
+  setFurnitureMoveMode: (active: boolean) => void;
+  startMovingFurniture: (buildingId: string, furnitureId: string) => void;
+  cancelMovingFurniture: () => void;
   rotateFurnitureTool: () => void;
   setPendingFurniturePlacement: (pending: PendingFurniturePlacement | null) => void;
   confirmPendingFurniturePlacement: () => boolean;
@@ -266,6 +272,7 @@ export interface GameStore extends GameStateData {
   adjustNpcWorkers: (buildingId: string, delta: number) => void;
   toggleBuildingOpen: (buildingId: string) => void;
   buyFurniture: (buildingId: string, type: FurnitureType, localX?: number, localZ?: number, rotation?: number) => boolean;
+  moveFurniture: (buildingId: string, furnitureId: string, localX: number, localZ: number, rotation: number) => boolean;
   removeFurniture: (buildingId: string, furnitureId: string) => void;
   spawnNewSim: (homeBuildingId: string, customBaski?: BaskiCustomProfile) => boolean;
   commandSimMove: (simId: string, worldX: number, worldZ: number, silent?: boolean, insideBuildingId?: string | null) => void;
@@ -426,6 +433,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     pendingBuildPlacement: null,
     furnitureToolType: null,
     furnitureRotation: 0,
+    furnitureMoveMode: false,
+    movingFurnitureId: null,
     pendingFurniturePlacement: null,
     followSelectedSim: false,
     touchControlsVisible: detectTouchControlsDefault(),
@@ -488,6 +497,8 @@ export const useGameStore = create<GameStore>((set, get) => {
           buildToolType: mode === 'build' ? state.buildToolType ?? 'basque_townhouse' : null,
           pendingBuildPlacement: null,
           furnitureToolType: mode === 'interior' ? state.furnitureToolType : null,
+          furnitureMoveMode: mode === 'interior' ? state.furnitureMoveMode : false,
+          movingFurnitureId: mode === 'interior' ? state.movingFurnitureId : null,
           pendingFurniturePlacement: mode === 'interior' ? state.pendingFurniturePlacement : null,
         };
         if (mode !== 'interior') patch.interiorBuildingId = null;
@@ -582,6 +593,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         selectedBuildingId: buildingId,
         buildToolType: null,
         pendingBuildPlacement: null,
+        furnitureToolType: null,
+        furnitureMoveMode: false,
+        movingFurnitureId: null,
         pendingFurniturePlacement: null,
         followSelectedSim: false,
         cameraRequest: {
@@ -602,6 +616,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         mode: 'life',
         interiorBuildingId: null,
         furnitureToolType: null,
+        furnitureMoveMode: false,
+        movingFurnitureId: null,
         pendingBuildPlacement: null,
         pendingFurniturePlacement: null,
       });
@@ -648,7 +664,42 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     setFurnitureTool: (furnitureToolType) => {
       soundManager.playClick();
-      set({ furnitureToolType, pendingFurniturePlacement: null });
+      set({
+        furnitureToolType,
+        furnitureMoveMode: furnitureToolType ? false : get().furnitureMoveMode,
+        movingFurnitureId: null,
+        pendingFurniturePlacement: null,
+      });
+    },
+
+    setFurnitureMoveMode: (furnitureMoveMode) => {
+      soundManager.playClick();
+      set({
+        furnitureMoveMode,
+        furnitureToolType: furnitureMoveMode ? null : get().furnitureToolType,
+        movingFurnitureId: null,
+        pendingFurniturePlacement: null,
+      });
+    },
+
+    startMovingFurniture: (buildingId, furnitureId) => {
+      const b = get().buildings.find((x) => x.id === buildingId);
+      const furn = b?.furniture.find((f) => f.id === furnitureId);
+      if (!b || !furn) return;
+      soundManager.playClick();
+      const rotSteps = ((((Math.round(furn.rotation / (Math.PI / 2)) % 4) + 4) % 4) as 0 | 1 | 2 | 3);
+      set({
+        furnitureMoveMode: true,
+        furnitureToolType: null,
+        movingFurnitureId: furnitureId,
+        furnitureRotation: rotSteps,
+        pendingFurniturePlacement: null,
+      });
+    },
+
+    cancelMovingFurniture: () => {
+      soundManager.playClick();
+      set({ movingFurnitureId: null, pendingFurniturePlacement: null });
     },
 
     rotateFurnitureTool: () => {
@@ -665,6 +716,7 @@ export const useGameStore = create<GameStore>((set, get) => {
               nextPending.localX,
               nextPending.localZ,
               (nextRot * Math.PI) / 2,
+              nextPending.movingFurnitureId,
             );
             nextPending = { ...nextPending, ok: check.ok, reason: check.reason };
           }
@@ -684,12 +736,26 @@ export const useGameStore = create<GameStore>((set, get) => {
       const b = state.buildings.find((x) => x.id === pending.buildingId);
       if (!b) return false;
       const rotRad = (state.furnitureRotation * Math.PI) / 2;
-      const check = canPlaceFurnitureAt(b, pending.type, pending.localX, pending.localZ, rotRad);
+      const check = canPlaceFurnitureAt(
+        b,
+        pending.type,
+        pending.localX,
+        pending.localZ,
+        rotRad,
+        pending.movingFurnitureId,
+      );
       if (!check.ok) {
         soundManager.playError();
         if (check.reason) state.pushNotification('No se puede colocar aquí', check.reason, 'warning');
         set({ pendingFurniturePlacement: { ...pending, ok: false, reason: check.reason } });
         return false;
+      }
+      if (pending.movingFurnitureId) {
+        const ok = state.moveFurniture(b.id, pending.movingFurnitureId, pending.localX, pending.localZ, rotRad);
+        if (ok) {
+          set({ pendingFurniturePlacement: null, movingFurnitureId: null });
+        }
+        return ok;
       }
       const ok = state.buyFurniture(b.id, pending.type, pending.localX, pending.localZ, rotRad);
       if (ok) {
@@ -1054,6 +1120,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         'build',
       );
     },
+
+    moveFurniture: (buildingId, furnitureId, localX, localZ, rotation) =>
+      runAction({ type: 'moveFurniture', buildingId, furnitureId, localX, localZ, rotation }, 'build'),
 
     removeFurniture: (buildingId, furnitureId) => {
       const payerSimId = get().selectedSimId ?? undefined;
