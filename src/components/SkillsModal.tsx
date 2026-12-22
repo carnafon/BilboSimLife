@@ -25,11 +25,13 @@ export const SkillsModal: React.FC = () => {
   const show = useGameStore((s) => s.showSkillsModal);
   const setShow = useGameStore((s) => s.setShowSkillsModal);
   const sims = useGameStore((s) => s.sims);
-  const selectedSimId = useGameStore((s) => s.selectedSimId);
+  const authUser = useGameStore((s) => s.authUser);
+  const mpProfile = useGameStore((s) => s.mpProfile);
 
   if (!show) return null;
 
-  const activeSim = sims.find((s) => s.id === selectedSimId) ?? sims[0];
+  const myPlayerId = authUser?.id ?? mpProfile.playerId;
+  const activeSim = sims.find((s) => s.ownerPlayerId === myPlayerId) ?? null;
   if (!activeSim) return null;
 
   const totalLevels = SKILL_KEYS.reduce(

@@ -361,9 +361,9 @@ export const BaskiCreatorModal: React.FC = () => {
 
   const titleLabel =
     mode === 'spawn'
-      ? 'Creador de Baskis · Nuevo Vecino'
+      ? 'Añadir Vecino IA (Habilidades Nv.0)'
       : mode === 'edit_sim'
-        ? `Editar Baski: ${draft.name}`
+        ? `Personalizar tu Baski: ${draft.name}`
         : 'Creador de Baskis 3D · Tu Personaje';
 
   return (
@@ -486,18 +486,28 @@ export const BaskiCreatorModal: React.FC = () => {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Edad ({draft.age} años)
+                        Edad ({draft.age} años){mode === 'edit_sim' ? ' · Natural' : ''}
                       </label>
                       <input
                         type="range"
                         min={18}
-                        max={65}
+                        max={80}
+                        disabled={mode === 'edit_sim'}
                         value={draft.age}
                         onChange={(e) => setDraft({ ...draft, age: Number(e.target.value) })}
-                        className="w-full accent-amber-400 mt-2 cursor-pointer"
+                        className="w-full accent-amber-400 mt-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       />
                     </div>
                   </div>
+
+                  {mode !== 'edit_sim' && (
+                    <div className="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-[11px] text-emerald-200 flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>
+                        Todo Baski nuevo comienza con <b>todas las habilidades en Nivel 0</b> (Lógica, Físico, Mecánica, Cocina, Carisma y Comercio) para entrenarlas viviendo en la ciudad.
+                      </span>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">

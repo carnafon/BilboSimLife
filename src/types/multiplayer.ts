@@ -81,6 +81,7 @@ export type ClientAction =
     }
   | { type: 'removeFurniture'; buildingId: string; furnitureId: string; payerSimId?: string }
   | { type: 'spawnNewSim'; homeBuildingId: string; customBaski?: BaskiCustomProfile }
+  | { type: 'createPlayerBaski'; baski: BaskiCustomProfile; homeBuildingId?: string }
   | { type: 'updateBaski'; simId: string; baski: BaskiCustomProfile }
   | { type: 'commandSimMove'; simId: string; worldX: number; worldZ: number; insideBuildingId?: string | null }
   | {

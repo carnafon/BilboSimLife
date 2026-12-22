@@ -415,14 +415,25 @@ export function animateSimRig(
   }
 
   const stage = sim.lifeStage ?? (sim.age <= 12 ? 'child' : sim.age <= 18 ? 'teen' : sim.age >= 63 ? 'elder' : 'adult');
-  const stageHeightMult = stage === 'child' ? 0.62 : stage === 'teen' ? 0.86 : stage === 'elder' ? 0.94 : 1.0;
+  const stageHeightMult =
+    stage === 'child'
+      ? 0.62
+      : stage === 'teen'
+        ? 0.86
+        : stage === 'elder'
+          ? sim.age >= 75
+            ? 0.9
+            : 0.94
+          : 1.0;
   const hScale = (sim.appearance.heightScale || 1) * stageHeightMult;
-  const bScale = (sim.appearance.buildScale || 1) * (stage === 'child' ? 0.78 : 1.0);
+  const bScale = (sim.appearance.buildScale || 1) * (stage === 'child' ? 0.78 : stage === 'elder' && sim.age >= 75 ? 0.95 : 1.0);
   const baseY = sim.mountY ?? (sim.currentBuildingId ? 0.24 : 0);
   const mountedType = sim.mountedFurnitureType ?? null;
   rig.bodyPivot.scale.set(bScale, hScale, bScale);
   rig.bodyPivot.position.set(0, baseY, 0);
-  rig.bodyPivot.rotation.set(0, 0, 0);
+  // Subtle aged posture stoop for senior elders (72+) when standing/walking
+  const elderStoop = stage === 'elder' && sim.age >= 72 ? 0.08 : 0;
+  rig.bodyPivot.rotation.set(elderStoop, 0, 0);
   rig.head.rotation.set(0, 0, 0);
 
   if (sim.activity === 'walking') {

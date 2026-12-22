@@ -92,21 +92,34 @@ export const SKILL_META: Record<
 
 export const SKILL_KEYS: SkillKey[] = ['logic', 'fitness', 'mechanics', 'culinary', 'charisma', 'commerce'];
 
+/** All newly created Baskis start strictly with every skill at level 0 */
+export function createZeroSkills(): SimSkills {
+  return {
+    logic: 0,
+    fitness: 0,
+    mechanics: 0,
+    culinary: 0,
+    charisma: 0,
+    commerce: 0,
+    engineering: 0,
+  };
+}
+
 export function getSimSkillValue(skills: SimSkills | undefined, key: SkillKey): number {
-  if (!skills) return 1;
+  if (!skills) return 0;
   switch (key) {
     case 'logic':
-      return skills.logic ?? Math.max(1, Math.round(((skills.engineering ?? 2) + (skills.commerce ?? 2)) / 2));
+      return skills.logic ?? 0;
     case 'fitness':
-      return skills.fitness ?? 2;
+      return skills.fitness ?? 0;
     case 'mechanics':
-      return skills.mechanics ?? skills.engineering ?? 2;
+      return skills.mechanics ?? skills.engineering ?? 0;
     case 'culinary':
-      return skills.culinary ?? 2;
+      return skills.culinary ?? 0;
     case 'charisma':
-      return skills.charisma ?? 2;
+      return skills.charisma ?? 0;
     case 'commerce':
-      return skills.commerce ?? 2;
+      return skills.commerce ?? 0;
   }
 }
 

@@ -3,6 +3,7 @@ import {
   Award,
   Bed,
   Briefcase,
+  Cake,
   ChevronDown,
   ChevronUp,
   Coffee,
@@ -17,12 +18,14 @@ import {
   Smile,
   Sofa,
   Sparkles,
+  UserPlus,
+  Users,
   Utensils,
   Zap,
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { BUILDING_CATALOG, SKILL_KEYS, SKILL_META, getSimSkillValue } from '../data/catalog';
-import { BuildingVisionMode, SimNeeds } from '../types/game';
+import { BuildingVisionMode, LifeStage, SimNeeds } from '../types/game';
 
 const NEED_CONFIG: Array<{ key: keyof SimNeeds; label: string; icon: React.ReactNode }> = [
   { key: 'energy', label: 'Energía', icon: <Zap className="w-3 h-3" /> },
@@ -39,6 +42,13 @@ const VISION_OPTIONS: Array<{ id: BuildingVisionMode; label: string; title: stri
   { id: 'cutaway', label: 'Interiores', title: 'Ver el interior de todos los edificios del poblado' },
 ];
 
+const STAGE_BADGE: Record<LifeStage, string> = {
+  child: 'Niño/a',
+  teen: 'Joven',
+  adult: 'Adulto/a',
+  elder: 'Mayor',
+};
+
 function barColor(val: number): string {
   if (val >= 65) return 'bg-emerald-400';
   if (val >= 35) return 'bg-amber-400';
@@ -49,12 +59,15 @@ export const SimPanel: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const sims = useGameStore((s) => s.sims);
   const buildings = useGameStore((s) => s.buildings);
-  const selectedSimId = useGameStore((s) => s.selectedSimId);
+  const memorials = useGameStore((s) => s.memorials ?? []);
+  const authUser = useGameStore((s) => s.authUser);
+  const mpProfile = useGameStore((s) => s.mpProfile);
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
   const followSelectedSim = useGameStore((s) => s.followSelectedSim);
   const buildingVision = useGameStore((s) => s.buildingVision);
 
   const selectSim = useGameStore((s) => s.selectSim);
+  const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
   const setFollowSelectedSim = useGameStore((s) => s.setFollowSelectedSim);
   const setBuildingVision = useGameStore((s) => s.setBuildingVision);
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
@@ -70,9 +83,49 @@ export const SimPanel: React.FC = () => {
   // SimPanel is exclusively for Modo Vida (Modo Poblado renders dedicated MayorBar!)
   if (mode !== 'life') return null;
 
-  const activeSim = sims.find((s) => s.id === selectedSimId) ?? sims[0];
-  if (!activeSim) return null;
+  const myPlayerId = authUser?.id ?? mpProfile.playerId;
+  // Strict single-Baski control: only YOUR owned Baski is controllable!
+  const activeSim = sims.find((s) => s.ownerPlayerId === myPlayerId) ?? null;
 
+  // If the player's Baski passed away of old age without a living heir -> show respectful Memorial + New Baski button!
+  if (!activeSim) {
+    const lastOwnedMemorial = memorials.find((m) => m.ownerPlayerId === myPlayerId) ?? memorials[0];
+    return (
+      <section className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 px-2 sm:px-3 safe-bottom flex justify-center">
+        <div className="pointer-events-auto glass-panel rounded-2xl p-4 w-full max-w-2xl border border-slate-600/60 shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="text-center sm:text-left">
+            <div className="font-display font-extrabold text-sm sm:text-base text-white">
+              🕊️ {lastOwnedMemorial ? `${lastOwnedMemorial.name} descansó en paz (${lastOwnedMemorial.ageAtDeath} años)` : 'Aún no tienes un Baski activo'}
+            </div>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Crea un nuevo Baski personalizado en 3D para comenzar una nueva vida desde <b>Nivel 0</b> en todas las habilidades.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {memorials.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSocialModal(true)}
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Memorial ({memorials.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openBaskiCreator({ mode: 'account' })}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-emerald-400 hover:from-amber-300 hover:to-emerald-300 text-slate-950 text-xs font-extrabold cursor-pointer shadow-lg"
+            >
+              <UserPlus className="w-4 h-4" />
+              Crear Nuevo Baski
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const neighbors = sims.filter((s) => s.id !== activeSim.id);
   const home = buildings.find((b) => b.id === activeSim.homeBuildingId);
   const work = buildings.find((b) => b.id === activeSim.workBuildingId);
   const nearestFoodShop = buildings.find(
@@ -80,15 +133,12 @@ export const SimPanel: React.FC = () => {
   );
   const plaza = buildings.find((b) => BUILDING_CATALOG[b.typeId].category === 'civic');
 
+  const activeStage: LifeStage =
+    activeSim.lifeStage ??
+    (activeSim.age <= 12 ? 'child' : activeSim.age <= 18 ? 'teen' : activeSim.age >= 63 ? 'elder' : 'adult');
   const activeMoodDot =
     activeSim.mood >= 65 ? 'bg-emerald-400' : activeSim.mood >= 38 ? 'bg-amber-400' : 'bg-rose-500';
-
-  const cycleNextSim = () => {
-    if (sims.length <= 1) return;
-    const idx = sims.findIndex((s) => s.id === activeSim.id);
-    const next = sims[(idx + 1) % sims.length];
-    if (next) selectSim(next.id, true);
-  };
+  const birthdayPct = Math.min(100, Math.round((activeSim.ageProgress ?? 0) * 100));
 
   const cycleVision = () => {
     const order: BuildingVisionMode[] = ['auto', 'cutaway', 'exterior'];
@@ -106,12 +156,12 @@ export const SimPanel: React.FC = () => {
         <div className="pointer-events-auto lg:hidden glass-panel rounded-2xl px-2.5 py-2 w-full max-w-2xl flex items-center justify-between gap-2 border border-emerald-500/25">
           <button
             type="button"
-            onClick={cycleNextSim}
-            title="Cambiar al siguiente Baski"
+            onClick={() => selectSim(activeSim.id, true)}
+            title="Centrar cámara en tu Baski"
             className="relative shrink-0 cursor-pointer"
           >
             <div
-              className="w-10 h-10 rounded-full flex items-center justify-center font-display font-bold text-xs text-white shadow-inner border-2 border-white/25"
+              className="w-10 h-10 rounded-full flex items-center justify-center font-display font-bold text-xs text-white shadow-inner border-2 border-emerald-400/70"
               style={{ background: activeSim.appearance.shirtColor }}
             >
               {activeSim.name
@@ -132,6 +182,7 @@ export const SimPanel: React.FC = () => {
               <span className="font-display font-bold text-xs sm:text-sm text-white truncate">
                 {activeSim.name}
               </span>
+              <span className="text-[10px] font-semibold text-sky-300 shrink-0">{activeSim.age}a</span>
               <span className="text-[10px] font-bold text-emerald-400 shrink-0">
                 €{Math.round(activeSim.wallet).toLocaleString('es-ES')}
               </span>
@@ -165,7 +216,7 @@ export const SimPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowSkillsModal(true)}
-              title="Habilidades del Baski"
+              title="Habilidades de tu Baski"
               className="p-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 cursor-pointer"
             >
               <Award className="w-4 h-4" />
@@ -173,7 +224,7 @@ export const SimPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowSocialModal(true)}
-              title="Relaciones y familia"
+              title="Relaciones, familia y memorial"
               className="p-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 cursor-pointer"
             >
               <Heart className="w-4 h-4" />
@@ -181,7 +232,7 @@ export const SimPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => setMobileExpanded(true)}
-              title="Expandir panel del Baski"
+              title="Expandir panel de tu Baski"
               className="p-2 rounded-xl bg-slate-800/90 border border-slate-700/70 text-slate-200 cursor-pointer"
             >
               <ChevronUp className="w-4 h-4" />
@@ -190,7 +241,7 @@ export const SimPanel: React.FC = () => {
         </div>
       )}
 
-      {/* FULL PC & EXPANDED PANEL — Two-tier layout so ANY number of Baskis NEVER squishes stats! */}
+      {/* FULL PC & EXPANDED PANEL — Strict Single-Baski Control + Read-Only Neighbors Strip */}
       <div
         className={`pointer-events-auto glass-panel rounded-2xl p-2.5 sm:p-3 w-full max-w-5xl border border-emerald-500/25 flex-col gap-2.5 ${
           mobileExpanded ? 'flex max-h-[68dvh] overflow-y-auto' : 'hidden lg:flex'
@@ -199,7 +250,7 @@ export const SimPanel: React.FC = () => {
         {/* Mobile Drawer Collapse Header */}
         <div className="flex lg:hidden items-center justify-between pb-1 border-b border-slate-800">
           <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-            Modo Vida · Baskis ({sims.length})
+            Modo Vida · Tu Baski ({activeSim.name})
           </span>
           <button
             type="button"
@@ -211,45 +262,66 @@ export const SimPanel: React.FC = () => {
           </button>
         </div>
 
-        {/* TIER 1: Scrollable Baski Roster Ribbon + Building Vision 3-Way Toggle */}
+        {/* TIER 1: Your Controlled Baski Badge + Read-Only Neighbors Camera Peek + Building Vision */}
         <div className="flex items-center justify-between gap-2.5 pb-2 border-b border-slate-700/60 min-w-0">
-          <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            {sims.map((sim) => {
-              const selected = sim.id === activeSim.id;
-              const moodDot =
-                sim.mood >= 65 ? 'bg-emerald-400' : sim.mood >= 38 ? 'bg-amber-400' : 'bg-rose-500';
-              return (
-                <button
-                  key={sim.id}
-                  type="button"
-                  onClick={() => selectSim(sim.id, true)}
-                  title={`${sim.name} (${sim.roleTitle}) — Cartera €${Math.round(sim.wallet)} · Ánimo ${sim.mood}%`}
-                  className={`relative flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl transition cursor-pointer shrink-0 border ${
-                    selected
-                      ? 'bg-emerald-500/20 border-emerald-400/65 shadow-md shadow-emerald-500/10'
-                      : 'bg-slate-900/65 border-slate-700/45 hover:bg-slate-800/80'
-                  }`}
+          <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+            {/* Your Personal Baski (Locked Control) */}
+            <button
+              type="button"
+              onClick={() => selectSim(activeSim.id, true)}
+              title={`Tu Baski: ${activeSim.name} (${activeSim.age}a) — Clic para centrar cámara`}
+              className="flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/65 shadow-md shadow-emerald-500/10 cursor-pointer shrink-0"
+            >
+              <div
+                className="w-6 h-6 rounded-full flex items-center justify-center font-display font-bold text-[10px] text-white shadow-inner border border-white/30 shrink-0"
+                style={{ background: activeSim.appearance.shirtColor }}
+              >
+                {activeSim.name
+                  .split(' ')
+                  .map((n) => n[0])
+                  .join('')
+                  .slice(0, 2)}
+              </div>
+              <span className="text-[11px] font-extrabold text-emerald-200 whitespace-nowrap">
+                Tu Baski: {activeSim.name.split(' ')[0]}
+              </span>
+              <span className={`w-2 h-2 rounded-full shrink-0 ${activeMoodDot}`} />
+            </button>
+
+            <span className="h-5 w-px bg-slate-700/70 shrink-0" />
+
+            {/* Neighbors (Read-only autonomous residents — clicking only views them in 3D, NEVER switches control) */}
+            <span className="text-[10px] font-semibold text-slate-400 flex items-center gap-1 shrink-0">
+              <Users className="w-3 h-3 text-slate-400" />
+              Vecinos ({neighbors.length}):
+            </span>
+            {neighbors.map((sim) => (
+              <button
+                key={sim.id}
+                type="button"
+                onClick={() => requestCameraFocus(sim.x, sim.z, 22, 0.9)}
+                title={`${sim.name} (${sim.age}a · ${sim.roleTitle}) — Vecino autónomo (clic para mirar dónde está)`}
+                className="flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-xl bg-slate-900/60 hover:bg-slate-800/80 border border-slate-700/45 transition cursor-pointer shrink-0 opacity-85 hover:opacity-100"
+              >
+                <div
+                  className="w-5 h-5 rounded-full flex items-center justify-center font-display font-bold text-[9px] text-white border border-white/20 shrink-0"
+                  style={{ background: sim.appearance.shirtColor }}
                 >
-                  <div
-                    className="w-6 h-6 rounded-full flex items-center justify-center font-display font-bold text-[10px] text-white shadow-inner border border-white/25 shrink-0"
-                    style={{ background: sim.appearance.shirtColor }}
-                  >
-                    {sim.name
-                      .split(' ')
-                      .map((n) => n[0])
-                      .join('')
-                      .slice(0, 2)}
-                  </div>
-                  <span className="text-[11px] font-semibold text-slate-100 max-w-[74px] truncate">
-                    {sim.name.split(' ')[0]}
-                  </span>
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${moodDot}`} />
-                </button>
-              );
-            })}
+                  {sim.name
+                    .split(' ')
+                    .map((n) => n[0])
+                    .join('')
+                    .slice(0, 2)}
+                </div>
+                <span className="text-[10px] font-medium text-slate-300 max-w-[64px] truncate">
+                  {sim.name.split(' ')[0]}
+                </span>
+                <span className="text-[9px] text-slate-500 font-mono">{sim.age}a</span>
+              </button>
+            ))}
           </div>
 
-          {/* Building Vision Cutaway Selector (always reachable while living!) */}
+          {/* Building Vision Cutaway Selector */}
           <div className="flex items-center gap-1 bg-slate-900/85 p-0.5 rounded-xl border border-slate-700/60 shrink-0">
             <span className="hidden xl:flex items-center gap-1 text-[10px] font-semibold text-slate-400 px-1.5">
               <Layers className="w-3 h-3 text-sky-400" />
@@ -273,9 +345,8 @@ export const SimPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* TIER 2: Active Baski Stats/Needs/Skills (flex-1) + Quick Life Commands (fixed right col) */}
+        {/* TIER 2: Active Baski Stats/Needs/Skills + Quick Life Commands */}
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3 min-w-0">
-          {/* Left/Center: Full roomy Baski info + 6 Needs / 6 Skills toggle */}
           <div className="flex-1 min-w-0 flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 flex-1">
@@ -283,11 +354,18 @@ export const SimPanel: React.FC = () => {
                   <h3 className="font-display font-extrabold text-sm text-white truncate">
                     {activeSim.name}
                   </h3>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-sky-300 border border-slate-700/70">
-                    {activeSim.age}a{activeSim.spouseId ? ' · 💍' : ''} · {activeSim.roleTitle}
+                  <span
+                    title={`Etapa: ${STAGE_BADGE[activeStage]} · Progreso al próximo cumpleaños: ${birthdayPct}%`}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-sky-300 border border-slate-700/70"
+                  >
+                    <Cake className="w-2.5 h-2.5 text-amber-300" />
+                    {activeSim.age}a ({STAGE_BADGE[activeStage]}){activeSim.spouseId ? ' · 💍' : ''}
+                  </span>
+                  <span className="hidden sm:inline text-[11px] text-slate-400 truncate max-w-[160px]">
+                    {activeSim.roleTitle}
                   </span>
                   <span
-                    title="Economía personal del Baski (paga sus muebles, ampliaciones e impuestos)"
+                    title="Economía personal de tu Baski (paga muebles, ampliaciones e impuestos)"
                     className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 border border-emerald-400/35 text-emerald-300"
                   >
                     Cartera €{Math.round(activeSim.wallet).toLocaleString('es-ES')}
@@ -301,7 +379,6 @@ export const SimPanel: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-1 flex-wrap shrink-0">
-                {/* Inline Needs vs Skills pill */}
                 <div className="flex items-center bg-slate-900/80 p-0.5 rounded-lg border border-slate-700/60 mr-0.5">
                   <button
                     type="button"
@@ -326,7 +403,7 @@ export const SimPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowSkillsModal(true)}
-                  title="Ver detalles y bonificaciones de las 6 habilidades"
+                  title="Ver detalles y bonificaciones de tus 6 habilidades"
                   className="flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold transition cursor-pointer"
                 >
                   <Award className="w-3 h-3" />
@@ -335,7 +412,7 @@ export const SimPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowSocialModal(true)}
-                  title="Amistades, amores, bodas e hijos Baskis"
+                  title="Amistades, amores, bodas, hijos y Memorial"
                   className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[11px] font-bold transition cursor-pointer"
                 >
                   <Heart className="w-3 h-3" />
@@ -344,7 +421,7 @@ export const SimPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openBaskiCreator({ mode: 'edit_sim', simId: activeSim.id })}
-                  title="Personalizar apariencia, ropa y Txapela en 3D"
+                  title="Personalizar apariencia, ropa y Txapela de tu Baski en 3D"
                   className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-bold transition cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3" />
@@ -353,7 +430,7 @@ export const SimPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFollowSelectedSim(!followSelectedSim)}
-                  title="Seguir cámara a este Baski"
+                  title="Seguir cámara a tu Baski"
                   className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                     followSelectedSim
                       ? 'bg-sky-500 text-slate-950'
@@ -366,7 +443,7 @@ export const SimPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => toggleSimAutonomous(activeSim.id)}
-                  title="Activar o pausar la libre voluntad de este Baski"
+                  title="Activar o pausar la libre voluntad de tu Baski"
                   className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
                     activeSim.autonomous
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
@@ -382,7 +459,6 @@ export const SimPanel: React.FC = () => {
               </div>
             </div>
 
-            {/* 6 Needs OR 6 Skills Grid */}
             {statTab === 'needs' ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
                 {NEED_CONFIG.map(({ key, label, icon }) => {
@@ -442,7 +518,6 @@ export const SimPanel: React.FC = () => {
             )}
           </div>
 
-          {/* Right: Quick Direct Life Commands */}
           <div className="grid grid-cols-2 gap-1.5 lg:w-56 shrink-0 lg:border-l lg:border-slate-700/60 lg:pl-3">
             {home && (
               <button

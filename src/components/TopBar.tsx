@@ -81,7 +81,11 @@ export const TopBar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const power = computePowerSummary(buildings);
-  const activeSim = sims.find((s) => s.id === selectedSimId) ?? sims[0];
+  const myPlayerId = authUser?.id ?? useGameStore.getState().mpProfile.playerId;
+  const activeSim =
+    sims.find((s) => s.id === selectedSimId && s.ownerPlayerId === myPlayerId) ??
+    sims.find((s) => s.ownerPlayerId === myPlayerId) ??
+    null;
   const sectorsCount = normalizeUnlockedSectors(unlockedSectors).length;
   const avgMood =
     sims.length > 0 ? Math.round(sims.reduce((sum, sim) => sum + sim.mood, 0) / sims.length) : 80;

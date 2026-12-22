@@ -781,7 +781,13 @@ export class WorldEngine {
     if (simHits.length > 0) {
       const simId = simHits[0].object.userData?.simId as string | undefined;
       if (simId) {
-        store.selectSim(simId, false);
+        const mySim = store.sims.find((s) => s.id === store.selectedSimId) ?? null;
+        if (mySim && simId === mySim.id) {
+          store.selectSim(simId, false);
+        } else if (mySim && store.mode === 'life') {
+          // Clicking another Baski never transfers control -> send YOUR Baski to chat with them!
+          store.commandSimSocialize(mySim.id, simId);
+        }
         return;
       }
     }

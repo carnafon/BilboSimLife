@@ -307,6 +307,11 @@ export class PersistentWorldManager {
       return { serverId: room.meta.id, ok: false, error: res.error };
     }
 
+    // Keep player.ownedSimId synced (e.g. after creating a replacement Baski)
+    for (const p of room.players.values()) {
+      p.ownedSimId = room.engine.state.sims.find((s) => s.ownerPlayerId === p.playerId)?.id ?? null;
+    }
+
     room.dirty = true;
     room.meta.updatedAt = new Date().toISOString();
     if (res.popups) {
@@ -390,6 +395,11 @@ export class PersistentWorldManager {
       // Empty 24/7 servers run smoothly at 0.35x speed so the town keeps living gently without draining finances too fast
       const effectiveDt = hasPlayers ? dtSeconds : dtSeconds * 0.35;
       const tickRes = room.engine.tick(effectiveDt);
+
+      // Sync ownedSimId in case a player's Baski passed away of old age or passed legacy to an heir!
+      for (const p of room.players.values()) {
+        p.ownedSimId = room.engine.state.sims.find((s) => s.ownerPlayerId === p.playerId)?.id ?? null;
+      }
 
       if (tickRes.popups.length > 0) {
         room.pendingPopups.push(...tickRes.popups);

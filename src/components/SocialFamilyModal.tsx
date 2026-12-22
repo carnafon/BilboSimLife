@@ -33,14 +33,57 @@ export const SocialFamilyModal: React.FC = () => {
   const show = useGameStore((s) => s.showSocialModal);
   const setShow = useGameStore((s) => s.setShowSocialModal);
   const sims = useGameStore((s) => s.sims);
-  const selectedSimId = useGameStore((s) => s.selectedSimId);
+  const memorials = useGameStore((s) => s.memorials ?? []);
+  const authUser = useGameStore((s) => s.authUser);
+  const mpProfile = useGameStore((s) => s.mpProfile);
   const socialInteract = useGameStore((s) => s.socialInteract);
-  const selectSim = useGameStore((s) => s.selectSim);
+  const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
 
   if (!show) return null;
 
-  const active = sims.find((s) => s.id === selectedSimId) ?? sims[0];
-  if (!active) return null;
+  const myPlayerId = authUser?.id ?? mpProfile.playerId;
+  const active = sims.find((s) => s.ownerPlayerId === myPlayerId) ?? null;
+
+  if (!active) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-2.5 sm:p-4">
+        <div className="glass-panel rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[85dvh] flex flex-col overflow-hidden border border-slate-700/70">
+          <div className="flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-700/60">
+            <h2 className="font-display font-extrabold text-base sm:text-xl text-white">
+              🕊️ Memorial del Poblado
+            </h2>
+            <button
+              onClick={() => setShow(false)}
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="p-4 sm:p-5 overflow-y-auto flex flex-col gap-2">
+            {memorials.length === 0 ? (
+              <p className="text-xs text-slate-400">Aún no ha fallecido ningún Baski en el poblado.</p>
+            ) : (
+              memorials.map((m) => (
+                <div
+                  key={m.id}
+                  className="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-center justify-between text-xs"
+                >
+                  <div>
+                    <div className="font-bold text-white">🕊️ {m.name}</div>
+                    <div className="text-[11px] text-slate-400">{m.roleTitle} · Falleció de vejez</div>
+                  </div>
+                  <div className="text-right text-[11px] text-slate-300">
+                    <div className="font-bold">{m.ageAtDeath} años</div>
+                    <div className="text-slate-500">Día {m.diedOnDay}</div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const activeStage: LifeStage =
     active.lifeStage ?? (active.age <= 12 ? 'child' : active.age <= 18 ? 'teen' : active.age >= 63 ? 'elder' : 'adult');
@@ -69,7 +112,7 @@ export const SocialFamilyModal: React.FC = () => {
               <span className="truncate">Relaciones y Familia · {active.name}</span>
             </h2>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 hidden sm:block">
-              Los Baskis envejecen cada 2 días, hacen amistades, se enamoran, se casan y pueden tener hijos Baskis.
+              Los Baskis envejecen 1 año cada día, encanecen con la edad, forman familias y fallecen de vejez natural (Físico alarga su esperanza de vida).
             </p>
           </div>
           <button
@@ -168,10 +211,10 @@ export const SocialFamilyModal: React.FC = () => {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <button
                       onClick={() => {
-                        selectSim(other.id, true);
+                        requestCameraFocus(other.x, other.z, 22, 0.9);
                         setShow(false);
                       }}
-                      title="Ir a ver a este Baski en 3D"
+                      title="Centrar cámara en este vecino (no cambia tu Baski)"
                       className="w-10 h-10 rounded-full flex items-center justify-center font-display font-bold text-xs text-white shrink-0 border-2 border-white/20 cursor-pointer hover:scale-105 transition"
                       style={{ backgroundColor: other.appearance.shirtColor }}
                     >
@@ -286,6 +329,30 @@ export const SocialFamilyModal: React.FC = () => {
               </div>
             );
           })}
+
+          {memorials.length > 0 && (
+            <div className="md:col-span-2 mt-2 pt-3 border-t border-slate-800 flex flex-col gap-2">
+              <div className="text-xs font-display font-bold text-slate-300 flex items-center gap-1.5">
+                <span>🕊️ Memorial del Poblado ({memorials.length})</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {memorials.slice(0, 8).map((m) => (
+                  <div
+                    key={m.id}
+                    className="px-3 py-2 rounded-xl bg-slate-900/60 border border-slate-800/90 flex items-center justify-between text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-200 truncate">{m.name}</div>
+                      <div className="text-[10px] text-slate-500 truncate">{m.roleTitle} · Vejez</div>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                      {m.ageAtDeath}a · D{m.diedOnDay}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

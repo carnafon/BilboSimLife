@@ -31,7 +31,8 @@ import { GoodType } from '../types/game';
 
 export const InspectorPanel: React.FC = () => {
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
-  const selectedSimId = useGameStore((s) => s.selectedSimId);
+  const authUser = useGameStore((s) => s.authUser);
+  const mpProfile = useGameStore((s) => s.mpProfile);
   const buildings = useGameStore((s) => s.buildings);
   const sims = useGameStore((s) => s.sims);
   const deliveries = useGameStore((s) => s.deliveries);
@@ -59,7 +60,9 @@ export const InspectorPanel: React.FC = () => {
   if (!building) return null;
 
   const def = BUILDING_CATALOG[building.typeId];
-  const activeSim = sims.find((s) => s.id === selectedSimId);
+  const myPlayerId = authUser?.id ?? mpProfile.playerId;
+  const activeSim = sims.find((s) => s.ownerPlayerId === myPlayerId) ?? null;
+  const isOwnHome = Boolean(activeSim && activeSim.homeBuildingId === building.id);
   const residents = sims.filter((s) => s.homeBuildingId === building.id);
   const workers = sims.filter((s) => s.workBuildingId === building.id);
   const activeDeliveries = deliveries.filter(
@@ -260,22 +263,26 @@ export const InspectorPanel: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 pt-1">
-            <button
-              onClick={() => enterInterior(building.id)}
-              className="flex items-center justify-center gap-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition cursor-pointer"
-            >
-              <Sofa className="w-3.5 h-3.5" />
-              Interior 3D
-            </button>
-            <button
-              onClick={() => openBaskiCreator({ mode: 'spawn', homeBuildingId: building.id })}
-              disabled={residents.length >= maxResidents}
-              className="flex items-center justify-center gap-1 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-400/30 text-sky-200 text-xs font-semibold transition cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              Crear Baski
-            </button>
-            {nextExpansion && (
+            {(isOwnHome || (isTownMode && residents.length === 0)) && (
+              <button
+                onClick={() => enterInterior(building.id)}
+                className="flex items-center justify-center gap-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition cursor-pointer"
+              >
+                <Sofa className="w-3.5 h-3.5" />
+                {isOwnHome ? 'Amueblar Casa' : 'Interior 3D'}
+              </button>
+            )}
+            {isTownMode && (
+              <button
+                onClick={() => openBaskiCreator({ mode: 'spawn', homeBuildingId: building.id })}
+                disabled={residents.length >= maxResidents}
+                className="flex items-center justify-center gap-1 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-400/30 text-sky-200 text-xs font-semibold transition cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Vecino IA
+              </button>
+            )}
+            {nextExpansion && (isOwnHome || (isTownMode && residents.length === 0)) && (
               <button
                 onClick={() => expandHouse(building.id)}
                 disabled={householdBudget < nextExpansion.cost}

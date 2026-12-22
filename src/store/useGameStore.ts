@@ -117,6 +117,7 @@ function cloneState(s: GameStateData): GameStateData {
     townControlMode: s.townControlMode ?? 'ai',
     townAdminName: s.townAdminName ?? null,
     unlockedSectors: [...(s.unlockedSectors ?? ['0,0'])],
+    memorials: [...(s.memorials ?? [])],
     buildings: s.buildings.map((b) => ({ ...b, stock: { ...b.stock }, furniture: [...b.furniture] })),
     sims: s.sims.map((sim) => ({
       ...sim,
@@ -131,7 +132,29 @@ function cloneState(s: GameStateData): GameStateData {
   };
 }
 
-let soloEngine = new AuthoritativeWorldSim(loadInitialOrAutosave());
+const initialProfile = loadOrCreatePlayerProfile();
+const initialLocalBaski = loadLocalBaski(initialProfile.name);
+
+function initSoloEngineWithOwner(
+  rawState: GameStateData,
+  profile: PlayerProfile,
+  baski: BaskiCustomProfile,
+  autoSpawnIfMissing = true,
+): { engine: AuthoritativeWorldSim; ownedSimId: string | null } {
+  const engine = new AuthoritativeWorldSim(rawState);
+  let owned = engine.state.sims.find((s) => s.ownerPlayerId === profile.playerId) ?? null;
+  if (!owned && autoSpawnIfMissing) {
+    // Only auto-spawn if this player doesn't already have a deceased Baski waiting for manual recreation
+    const hadDeceased = (engine.state.memorials ?? []).some((m) => m.ownerPlayerId === profile.playerId);
+    if (!hadDeceased) {
+      owned = engine.ensurePlayerSim(profile.playerId, baski.name || profile.name, profile.color, baski);
+    }
+  }
+  return { engine, ownedSimId: owned?.id ?? null };
+}
+
+const bootedSolo = initSoloEngineWithOwner(loadInitialOrAutosave(), initialProfile, initialLocalBaski, true);
+let soloEngine = bootedSolo.engine;
 let lastSoloWorldRevision = soloEngine.worldRevision;
 let cameraReqCounter = 1;
 let mpInitialized = false;
@@ -293,11 +316,30 @@ export interface GameStore extends GameStateData {
   dismissNotification: (id: string) => void;
 }
 
-const initialProfile = loadOrCreatePlayerProfile();
-const initialLocalBaski = loadLocalBaski(initialProfile.name);
 const initialSnapshot = cloneState(soloEngine.state);
 
 export const useGameStore = create<GameStore>((set, get) => {
+  /** Re-associates a solo player's existing owned Baski when their playerId changes on account login */
+  const syncSoloOwnerId = (oldPlayerId: string, newProfile: PlayerProfile, baski: BaskiCustomProfile) => {
+    if (get().mpConnectedServer) return;
+    const existingNew = soloEngine.state.sims.find((s) => s.ownerPlayerId === newProfile.playerId);
+    const existingOld = soloEngine.state.sims.find((s) => s.ownerPlayerId === oldPlayerId);
+    let owned = existingNew ?? existingOld ?? null;
+    if (owned) {
+      owned.ownerPlayerId = newProfile.playerId;
+      owned.ownerPlayerName = newProfile.name;
+      owned.ownerColor = newProfile.color;
+      owned.isPlayable = true;
+    } else {
+      owned = soloEngine.ensurePlayerSim(newProfile.playerId, baski.name || newProfile.name, newProfile.color, baski);
+    }
+    set((s) => ({
+      ...cloneState(soloEngine.state),
+      selectedSimId: owned?.id ?? null,
+      worldRevision: s.worldRevision + 1,
+    }));
+  };
+
   /** Shared dispatcher: sends action to persistent server when online, or runs locally in solo mode */
   const runAction = (action: ClientAction, soundKind: 'click' | 'build' | 'none' = 'click'): boolean => {
     const state = get();
@@ -324,9 +366,12 @@ export const useGameStore = create<GameStore>((set, get) => {
     if (soundKind === 'build') soundManager.playBuild();
     else if (soundKind === 'click') soundManager.playClick();
 
+    const myOwned = soloEngine.state.sims.find((sim) => sim.ownerPlayerId === state.mpProfile.playerId);
+    lastSoloWorldRevision = soloEngine.worldRevision;
     set((s) => ({
       ...cloneState(soloEngine.state),
       simSpeed: soloEngine.simSpeed,
+      selectedSimId: myOwned?.id ?? null,
       worldRevision: res.meshChanged ? s.worldRevision + 1 : s.worldRevision,
       popups: res.popups ? [...s.popups.slice(-14), ...res.popups] : s.popups,
     }));
@@ -339,14 +384,18 @@ export const useGameStore = create<GameStore>((set, get) => {
 
   const applyJoinedRoom = (payload: RoomJoinedPayload) => {
     soundManager.playBuild();
+    const mySim =
+      payload.state.sims.find((x) => x.id === payload.yourSimId) ??
+      payload.state.sims.find((x) => x.ownerPlayerId === payload.yourPlayerId) ??
+      null;
     set((s) => ({
       ...cloneState(payload.state),
       simSpeed: payload.simSpeed,
       mpConnectedServer: payload.server,
       mpPlayers: payload.players,
       mpChat: payload.chat,
-      mpYourSimId: payload.yourSimId,
-      selectedSimId: payload.yourSimId ?? payload.state.sims[0]?.id ?? null,
+      mpYourSimId: mySim?.id ?? null,
+      selectedSimId: mySim?.id ?? null,
       selectedBuildingId: null,
       interiorBuildingId: null,
       pendingBuildPlacement: null,
@@ -358,7 +407,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     }));
     get().pushNotification(
       `Conectado a ${payload.server.name}`,
-      `${payload.players.length} jugador(es) online · Mundo persistente sincronizado.`,
+      `${payload.players.length} jugador(es) online · Solo controlas a tu Baski.`,
       'success',
     );
   };
@@ -369,7 +418,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     mode: 'life',
     buildingVision: 'auto',
     simSpeed: 1,
-    selectedSimId: initialSnapshot.sims[0]?.id ?? null,
+    selectedSimId: bootedSolo.ownedSimId,
     selectedBuildingId: null,
     interiorBuildingId: null,
     buildToolType: null,
@@ -484,22 +533,27 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     selectSim: (simId, focusCamera = false) => {
       soundManager.playClick();
-      const sim = get().sims.find((s) => s.id === simId);
-      set((state) => ({
-        selectedSimId: simId,
-        selectedBuildingId: simId ? null : state.selectedBuildingId,
+      const state = get();
+      const target = state.sims.find((s) => s.id === simId);
+      const mySim = state.sims.find((s) => s.ownerPlayerId === state.mpProfile.playerId) ?? null;
+      // Strict single-Baski control: never switch active control away from your own Baski!
+      const isMine = Boolean(target && mySim && target.id === mySim.id);
+      set((s) => ({
+        selectedSimId: mySim?.id ?? null,
+        selectedBuildingId: isMine ? null : s.selectedBuildingId,
+        followSelectedSim: isMine ? s.followSelectedSim : false,
         cameraRequest:
-          focusCamera && sim
+          focusCamera && target
             ? {
                 id: ++cameraReqCounter,
-                x: sim.x,
+                x: target.x,
                 y: 1,
-                z: sim.z,
+                z: target.z,
                 distance: 22,
                 polar: 0.92,
-                followSimId: state.followSelectedSim ? sim.id : null,
+                followSimId: isMine && s.followSelectedSim ? target.id : null,
               }
-            : state.cameraRequest,
+            : s.cameraRequest,
       }));
     },
 
@@ -755,6 +809,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!token) return;
       const user = await fetchCurrentUser(token);
       if (user) {
+        const oldPlayerId = get().mpProfile.playerId;
         const syncedProfile: PlayerProfile = {
           playerId: user.id,
           name: user.baski.name || user.displayName,
@@ -767,6 +822,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           customBaski: user.baski,
           mpProfile: syncedProfile,
         });
+        syncSoloOwnerId(oldPlayerId, syncedProfile, user.baski);
       } else {
         saveStoredToken(null);
         set({ authToken: null, authUser: null });
@@ -782,6 +838,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const res = await apiRegister({ email, password, displayName, baski: baskiPayload });
       if (!res.ok) return { ok: false, error: res.error };
 
+      const oldPlayerId = get().mpProfile.playerId;
       saveStoredToken(res.token);
       saveLocalBaski(res.user.baski);
       const profile: PlayerProfile = {
@@ -797,6 +854,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         customBaski: res.user.baski,
         mpProfile: profile,
       });
+      syncSoloOwnerId(oldPlayerId, profile, res.user.baski);
       get().pushNotification(
         `¡Cuenta creada, ${res.user.displayName}!`,
         'Ahora puedes personalizar tu Baski 3D y jugar en cualquier servidor.',
@@ -809,6 +867,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const res = await apiLogin({ email, password });
       if (!res.ok) return { ok: false, error: res.error };
 
+      const oldPlayerId = get().mpProfile.playerId;
       saveStoredToken(res.token);
       saveLocalBaski(res.user.baski);
       const profile: PlayerProfile = {
@@ -824,6 +883,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         customBaski: res.user.baski,
         mpProfile: profile,
       });
+      syncSoloOwnerId(oldPlayerId, profile, res.user.baski);
       get().pushNotification(
         `¡Hola de nuevo, ${res.user.displayName}!`,
         'Tu Baski guardado en la nube está listo.',
@@ -836,6 +896,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const res = await apiLoginWithGoogle(credential);
       if (!res.ok) return { ok: false, error: res.error };
 
+      const oldPlayerId = get().mpProfile.playerId;
       saveStoredToken(res.token);
       saveLocalBaski(res.user.baski);
       const profile: PlayerProfile = {
@@ -851,6 +912,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         customBaski: res.user.baski,
         mpProfile: profile,
       });
+      syncSoloOwnerId(oldPlayerId, profile, res.user.baski);
       get().pushNotification(
         `Conectado con Gmail (${res.user.displayName})`,
         res.isNew ? 'Cuenta creada con Google. ¡Diseña tu Baski 3D!' : 'Sesión restaurada con tu Baski.',
@@ -870,20 +932,13 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       const mode = state.baskiCreatorMode;
 
-      // Case 1: Spawning a brand-new customized Baski into a residential home
+      // Case 1: Admin spawning a brand-new autonomous NPC neighbor into a residential home (all skills = 0)
       if (mode === 'spawn' && state.baskiCreatorSpawnHomeId) {
         runAction({ type: 'spawnNewSim', homeBuildingId: state.baskiCreatorSpawnHomeId, customBaski: baski }, 'build');
         return;
       }
 
-      // Case 2: Editing a specific existing Baski in-world
-      if (mode === 'edit_sim' && state.baskiCreatorTargetSimId) {
-        runAction({ type: 'updateBaski', simId: state.baskiCreatorTargetSimId, baski }, 'build');
-        // If it's also the player's own Baski, persist to account too
-        if (state.baskiCreatorTargetSimId !== state.mpYourSimId) return;
-      }
-
-      // Case 3: Saving main player Baski (local + cloud account + live in-world sync!)
+      // Case 2 & 3: Saving/creating player's own personal Baski (local + cloud account + live world sync!)
       saveLocalBaski(baski);
       const updatedProfile: PlayerProfile = {
         ...state.mpProfile,
@@ -900,13 +955,12 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
       }
 
-      // Apply live to currently controlled personal Baski in Multiplayer OR selected Baski in Solo!
-      const liveTargetId = state.mpConnectedServer ? state.mpYourSimId : state.selectedSimId;
-      if (liveTargetId) {
-        runAction({ type: 'updateBaski', simId: liveTargetId, baski }, 'build');
+      const mySim = state.sims.find((s) => s.ownerPlayerId === updatedProfile.playerId);
+      if (mySim) {
+        runAction({ type: 'updateBaski', simId: mySim.id, baski }, 'build');
       } else {
-        soundManager.playBuild();
-        get().pushNotification('¡Baski guardado!', `${baski.name} listo para entrar al poblado.`, 'success');
+        // Player's previous Baski passed away (or starting fresh) -> spawn brand-new owned Baski with ALL skills at 0!
+        runAction({ type: 'createPlayerBaski', baski }, 'build');
       }
     },
 
@@ -1061,9 +1115,11 @@ export const useGameStore = create<GameStore>((set, get) => {
       const now = Date.now();
       const meshDirty = soloEngine.worldRevision !== lastSoloWorldRevision;
       lastSoloWorldRevision = soloEngine.worldRevision;
+      const myOwned = soloEngine.state.sims.find((s) => s.ownerPlayerId === state.mpProfile.playerId) ?? null;
 
       set((prev) => ({
         ...cloneState(soloEngine.state),
+        selectedSimId: myOwned?.id ?? null,
         worldRevision: meshDirty ? prev.worldRevision + 1 : prev.worldRevision,
         popups: [...prev.popups.filter((p) => now - p.createdAt < 2200), ...res.popups].slice(-18),
         notifications:
@@ -1110,11 +1166,15 @@ export const useGameStore = create<GameStore>((set, get) => {
           const now = Date.now();
           const meshDirty = payload.worldRevision !== lastServerRev;
           lastServerRev = payload.worldRevision;
+          const myPlayerId = state.authUser?.id ?? state.mpProfile.playerId;
+          const myOwned = payload.state.sims.find((s) => s.ownerPlayerId === myPlayerId) ?? null;
 
           set((prev) => ({
             ...cloneState(payload.state),
             simSpeed: payload.simSpeed,
             mpPlayers: payload.players,
+            mpYourSimId: myOwned?.id ?? null,
+            selectedSimId: myOwned?.id ?? null,
             worldRevision: meshDirty ? prev.worldRevision + 1 : prev.worldRevision,
             popups: [
               ...prev.popups.filter((p) => now - p.createdAt < 2200),
@@ -1175,7 +1235,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     leaveMultiplayerServer: () => {
       mpClient.leaveServer();
       soundManager.playClick();
-      soloEngine = new AuthoritativeWorldSim(loadInitialOrAutosave());
+      const state = get();
+      const booted = initSoloEngineWithOwner(loadInitialOrAutosave(), state.mpProfile, state.customBaski, true);
+      soloEngine = booted.engine;
       lastSoloWorldRevision = soloEngine.worldRevision;
       const snap = cloneState(soloEngine.state);
       set((s) => ({
@@ -1185,7 +1247,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         mpPlayers: [],
         mpChat: [],
         mpYourSimId: null,
-        selectedSimId: snap.sims[0]?.id ?? null,
+        selectedSimId: booted.ownedSimId,
         selectedBuildingId: null,
         interiorBuildingId: null,
         mode: 'life',
@@ -1220,6 +1282,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           townControlMode: s.townControlMode,
           townAdminName: s.townAdminName,
           unlockedSectors: s.unlockedSectors,
+          memorials: s.memorials,
           dailyStats: s.dailyStats,
         };
         localStorage.setItem(`${STORAGE_PREFIX}${slotName}`, JSON.stringify({ ...data, savedAt: new Date().toISOString() }));
@@ -1240,7 +1303,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         if (!raw) return false;
         const parsed = JSON.parse(raw) as GameStateData;
         if (!parsed || !Array.isArray(parsed.buildings) || !Array.isArray(parsed.sims)) return false;
-        soloEngine = new AuthoritativeWorldSim(parsed);
+        const curState = get();
+        const booted = initSoloEngineWithOwner(parsed, curState.mpProfile, curState.customBaski, true);
+        soloEngine = booted.engine;
         lastSoloWorldRevision = soloEngine.worldRevision;
         soundManager.playBuild();
         set((s) => ({
@@ -1248,7 +1313,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           mpConnectedServer: null,
           mpPlayers: [],
           mpChat: [],
-          selectedSimId: parsed.sims[0]?.id ?? null,
+          selectedSimId: booted.ownedSimId,
           selectedBuildingId: null,
           interiorBuildingId: null,
           mode: 'life',
@@ -1306,6 +1371,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           townControlMode: s.townControlMode,
           townAdminName: s.townAdminName,
           unlockedSectors: s.unlockedSectors,
+          memorials: s.memorials,
           dailyStats: s.dailyStats,
         },
         null,
@@ -1320,7 +1386,9 @@ export const useGameStore = create<GameStore>((set, get) => {
           return { ok: false, error: 'Formato JSON inválido o versión incompatible.' };
         }
         if (get().mpConnectedServer) mpClient.leaveServer();
-        soloEngine = new AuthoritativeWorldSim(parsed);
+        const curState = get();
+        const booted = initSoloEngineWithOwner(parsed, curState.mpProfile, curState.customBaski, true);
+        soloEngine = booted.engine;
         lastSoloWorldRevision = soloEngine.worldRevision;
         soundManager.playBuild();
         set((s) => ({
@@ -1328,7 +1396,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           mpConnectedServer: null,
           mpPlayers: [],
           mpChat: [],
-          selectedSimId: parsed.sims[0]?.id ?? null,
+          selectedSimId: booted.ownedSimId,
           selectedBuildingId: null,
           interiorBuildingId: null,
           mode: 'life',
@@ -1343,7 +1411,9 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     resetWorld: () => {
       if (get().mpConnectedServer) mpClient.leaveServer();
-      soloEngine = new AuthoritativeWorldSim(createInitialGameState());
+      const curState = get();
+      const booted = initSoloEngineWithOwner(createInitialGameState(), curState.mpProfile, curState.customBaski, true);
+      soloEngine = booted.engine;
       lastSoloWorldRevision = soloEngine.worldRevision;
       soundManager.playBuild();
       set((s) => ({
@@ -1351,14 +1421,14 @@ export const useGameStore = create<GameStore>((set, get) => {
         mpConnectedServer: null,
         mpPlayers: [],
         mpChat: [],
-        selectedSimId: soloEngine.state.sims[0]?.id ?? null,
+        selectedSimId: booted.ownedSimId,
         selectedBuildingId: null,
         interiorBuildingId: null,
         mode: 'life',
         worldRevision: s.worldRevision + 1,
       }));
       get().saveToSlot('autosave');
-      get().pushNotification('Nueva ciudad iniciada', 'BilboSim ha sido reiniciada con éxito.', 'info');
+      get().pushNotification('Nueva ciudad iniciada', 'BilboSim ha sido reiniciada con tu Baski en Nv.0.', 'info');
     },
   };
 });

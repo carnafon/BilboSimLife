@@ -26,6 +26,7 @@ import {
   MAP_SECTORS,
   SKILL_META,
   canPlaceFurnitureAt,
+  createZeroSkills,
   findFreeFurnitureSpot,
   getActiveBridgeXs,
   getBuildingEntranceWorld,
@@ -159,6 +160,29 @@ function getLifeStage(age: number): LifeStage {
   if (age <= 18) return 'teen';
   if (age >= 63) return 'elder';
   return 'adult';
+}
+
+function rollNaturalLifespan(currentAge: number): number {
+  return Math.max(currentAge + 2, 78 + Math.floor(Math.random() * 13)); // 78..90 base years
+}
+
+function applyAgeHairGreying(sim: Sim): boolean {
+  if (!sim.originalHairColor) {
+    sim.originalHairColor = sim.appearance.hairColor;
+  }
+  let nextHair = sim.appearance.hairColor;
+  if (sim.age >= 75) {
+    nextHair = '#e2e8f0'; // distinguished snow-white
+  } else if (sim.age >= 64) {
+    nextHair = '#94a3b8'; // silver-grey elder
+  } else if (sim.age >= 56 && sim.appearance.hairColor === sim.originalHairColor) {
+    nextHair = '#64748b'; // beginning salt-and-pepper greying
+  }
+  if (nextHair !== sim.appearance.hairColor) {
+    sim.appearance.hairColor = nextHair;
+    return true;
+  }
+  return false;
 }
 
 function localToBuildingWorld(
@@ -713,24 +737,40 @@ export class AuthoritativeWorldSim {
     this.state.unlockedSectors = normalizeUnlockedSectors(this.state.unlockedSectors);
     this.state.townControlMode = this.state.townControlMode ?? 'ai';
     if (this.state.townAdminName === undefined) this.state.townAdminName = null;
+    if (!Array.isArray(this.state.memorials)) this.state.memorials = [];
     if (this.state.dailyStats.baskiTaxIncome === undefined) this.state.dailyStats.baskiTaxIncome = 0;
     if (this.state.dailyStats.sectorTaxPaid === undefined) this.state.dailyStats.sectorTaxPaid = 0;
 
     for (const sim of this.state.sims) {
-      const sk = sim.skills ?? { culinary: 2, commerce: 2, engineering: 2, charisma: 2 };
-      const mech = sk.mechanics ?? sk.engineering ?? 2;
-      const logic = sk.logic ?? Math.max(1, Math.round((mech + (sk.commerce ?? 2)) / 2));
-      const fit = sk.fitness ?? 2;
+      const sk = sim.skills ?? createZeroSkills();
+      const mech = sk.mechanics ?? sk.engineering ?? 0;
       sim.skills = {
-        culinary: sk.culinary ?? 2,
-        commerce: sk.commerce ?? 2,
+        culinary: sk.culinary ?? 0,
+        commerce: sk.commerce ?? 0,
         engineering: mech,
-        charisma: sk.charisma ?? 2,
-        logic,
-        fitness: fit,
+        charisma: sk.charisma ?? 0,
+        logic: sk.logic ?? 0,
+        fitness: sk.fitness ?? 0,
         mechanics: mech,
       };
+      sim.lifeStage = sim.lifeStage ?? getLifeStage(sim.age);
+      sim.maxLifespan = sim.maxLifespan ?? rollNaturalLifespan(sim.age);
+      sim.originalHairColor = sim.originalHairColor ?? sim.appearance.hairColor;
+      applyAgeHairGreying(sim);
+      // Enforce single-Baski ownership: only player-owned Baskis are controllable; unowned residents are autonomous NPCs
+      if (!sim.ownerPlayerId) {
+        sim.isPlayable = false;
+        sim.autonomous = true;
+      } else {
+        sim.isPlayable = true;
+      }
     }
+  }
+
+  /** Strict ownership check: human players can ONLY control their own Baski */
+  private canActorControlSim(sim: Sim, actor?: { playerId: string }): boolean {
+    if (!actor) return true; // internal AI / system call
+    return Boolean(sim.ownerPlayerId && sim.ownerPlayerId === actor.playerId);
   }
 
   /** Smoothly steps a Baski off a mounted object (treadmill, bed, sofa, jacuzzi, shower) before walking */
@@ -997,11 +1037,30 @@ export class AuthoritativeWorldSim {
       : { x: 0, z: -4 };
 
     const styles: Sim['appearance']['hairStyle'][] = ['short', 'bob', 'bun', 'wavy'];
+    const initAge = clamp(customBaski?.age || 26, 18, 82);
+    const appearance = customBaski?.appearance
+      ? { ...customBaski.appearance }
+      : {
+          skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
+          hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
+          shirtColor: playerColor,
+          pantsColor: '#1e293b',
+          accentColor: '#ffffff',
+          heightScale: 1.0,
+          buildScale: 1.0,
+          hairStyle: styles[Math.floor(Math.random() * styles.length)],
+          hat: 'txapela' as const,
+          hatColor: '#111827',
+        };
     const sim: Sim = {
       id: uid('baski'),
       name: customBaski?.name?.trim().slice(0, 24) || playerName,
-      roleTitle: customBaski?.roleTitle || 'Baski Online',
-      age: customBaski?.age || 28,
+      roleTitle: customBaski?.roleTitle || 'Nuevo Baski',
+      age: initAge,
+      lifeStage: getLifeStage(initAge),
+      ageProgress: 0,
+      maxLifespan: rollNaturalLifespan(initAge),
+      originalHairColor: appearance.hairColor,
       isPlayable: true,
       wallet: 1500,
       homeBuildingId: home?.id ?? null,
@@ -1014,33 +1073,22 @@ export class AuthoritativeWorldSim {
       facing: 0,
       currentBuildingId: null,
       activity: 'idle',
-      activityLabel: 'Recién conectado al servidor',
+      activityLabel: 'Recién llegado al poblado',
       activityTimer: 0,
       needs: { energy: 92, hunger: 85, hygiene: 92, fun: 86, social: 82, comfort: 88 },
-      skills: { culinary: 3, commerce: 3, engineering: 3, charisma: 4, logic: 3, fitness: 3, mechanics: 3 },
-      appearance: customBaski?.appearance
-        ? { ...customBaski.appearance }
-        : {
-            skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
-            hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
-            shirtColor: playerColor,
-            pantsColor: '#1e293b',
-            accentColor: '#ffffff',
-            heightScale: 1.0,
-            buildScale: 1.0,
-            hairStyle: styles[Math.floor(Math.random() * styles.length)],
-            hat: 'txapela',
-            hatColor: '#111827',
-          },
+      // Brand new Baski always starts with ALL skills strictly at level 0!
+      skills: createZeroSkills(),
+      appearance,
       trait: customBaski?.trait || 'emprendedor',
       relationships: {},
-      thought: `¡Kaixo! ¡Qué buen día en ${this.state.townName}!`,
+      thought: `¡Kaixo! Empiezo mi vida en ${this.state.townName} desde cero.`,
       mood: 88,
       autonomous: false,
       ownerPlayerId: playerId,
       ownerPlayerName: playerName,
       ownerColor: playerColor,
     };
+    applyAgeHairGreying(sim);
 
     this.state.sims.push(sim);
     this.worldRevision += 1;
@@ -1148,9 +1196,18 @@ export class AuthoritativeWorldSim {
         if (def.category !== 'residential') {
           return { ok: false, error: 'Solo se pueden ampliar viviendas.' };
         }
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const hasResidents = this.state.sims.some((s) => s.homeBuildingId === b.id);
+        if (actor && actor.playerId !== 'ai_mayor') {
+          const isOwnHome = Boolean(actorSim && actorSim.homeBuildingId === b.id);
+          const isAdminEmptyHouse = this.isTownAdminAllowed(actor) && !hasResidents;
+          if (!isOwnHome && !isAdminEmptyHouse) {
+            return { ok: false, error: 'Solo puedes ampliar la vivienda donde vive tu propio Baski.' };
+          }
+        }
         const next = getHouseNextExpansion(b);
         if (!next) return { ok: false, error: 'Esta casa ya alcanzó su ampliación máxima.' };
-        const charge = this.chargeHouseholdOrSim(b, next.cost, action.payerSimId);
+        const charge = this.chargeHouseholdOrSim(b, next.cost, actorSim?.id ?? action.payerSimId);
         if (!charge.ok) return { ok: false, error: charge.error };
         b.expansionLevel = next.nextLevel;
         b.condition = 100;
@@ -1228,6 +1285,15 @@ export class AuthoritativeWorldSim {
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         const cat = FURNITURE_CATALOG[action.furnitureType];
         if (!b || !cat) return { ok: false };
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const hasResidents = this.state.sims.some((s) => s.homeBuildingId === b.id);
+        if (actor && actor.playerId !== 'ai_mayor') {
+          const isOwnHome = Boolean(actorSim && actorSim.homeBuildingId === b.id);
+          const isAdminEmptyHouse = this.isTownAdminAllowed(actor) && !hasResidents;
+          if (!isOwnHome && !isAdminEmptyHouse) {
+            return { ok: false, error: 'Solo puedes comprar muebles para la casa de tu propio Baski.' };
+          }
+        }
 
         let rot = action.rotation ?? 0;
         let fx = action.localX;
@@ -1254,7 +1320,7 @@ export class AuthoritativeWorldSim {
         }
 
         // Baskis pay out of their personal/household wallet for home objects!
-        const charge = this.chargeHouseholdOrSim(b, cat.cost, action.payerSimId);
+        const charge = this.chargeHouseholdOrSim(b, cat.cost, actorSim?.id ?? action.payerSimId);
         if (!charge.ok) return { ok: false, error: charge.error };
 
         b.furniture.push({
@@ -1295,6 +1361,15 @@ export class AuthoritativeWorldSim {
       case 'removeFurniture': {
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         if (!b) return { ok: false };
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const hasResidents = this.state.sims.some((s) => s.homeBuildingId === b.id);
+        if (actor && actor.playerId !== 'ai_mayor') {
+          const isOwnHome = Boolean(actorSim && actorSim.homeBuildingId === b.id);
+          const isAdminEmptyHouse = this.isTownAdminAllowed(actor) && !hasResidents;
+          if (!isOwnHome && !isAdminEmptyHouse) {
+            return { ok: false, error: 'Solo puedes vender muebles de la casa de tu propio Baski.' };
+          }
+        }
         const idx = b.furniture.findIndex((f) => f.id === action.furnitureId);
         if (idx === -1) return { ok: false };
         const f = b.furniture[idx];
@@ -1306,13 +1381,51 @@ export class AuthoritativeWorldSim {
             sim.activityLabel = 'Libre';
           }
         }
-        this.refundHouseholdOrSim(b, Math.round(FURNITURE_CATALOG[f.type].cost * 0.5), action.payerSimId);
+        this.refundHouseholdOrSim(b, Math.round(FURNITURE_CATALOG[f.type].cost * 0.5), actorSim?.id ?? action.payerSimId);
         b.furniture.splice(idx, 1);
         this.worldRevision += 1;
         return { ok: true, meshChanged: true };
       }
 
+      case 'createPlayerBaski': {
+        if (!actor) return { ok: false, error: 'Jugador no identificado.' };
+        const existing = this.state.sims.find((s) => s.ownerPlayerId === actor.playerId);
+        if (existing) {
+          // Player already has a living Baski -> update their look/identity without resetting earned skills!
+          existing.name = action.baski.name.trim().slice(0, 24) || existing.name;
+          existing.roleTitle = action.baski.roleTitle;
+          existing.trait = action.baski.trait;
+          existing.appearance = { ...action.baski.appearance };
+          existing.originalHairColor = action.baski.appearance.hairColor;
+          applyAgeHairGreying(existing);
+          existing.ownerPlayerName = existing.name;
+          existing.ownerColor = existing.appearance.shirtColor;
+          this.worldRevision += 1;
+          return {
+            ok: true,
+            meshChanged: true,
+            announcement: `${existing.name} estrenó nuevo look de Baski`,
+          };
+        }
+        // Spawn a fresh player-owned Baski starting with ALL skills at level 0!
+        const created = this.ensurePlayerSim(actor.playerId, actor.name, actor.color, action.baski);
+        if (action.homeBuildingId) {
+          const targetHome = this.state.buildings.find((b) => b.id === action.homeBuildingId);
+          if (targetHome && BUILDING_CATALOG[targetHome.typeId].category === 'residential') {
+            created.homeBuildingId = targetHome.id;
+          }
+        }
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `✨ ${created.name} comenzó una nueva vida en ${this.state.townName} (todas las habilidades en Nv.0)`,
+        };
+      }
+
       case 'spawnNewSim': {
+        if (!this.isTownAdminAllowed(actor)) {
+          return { ok: false, error: 'Solo el Admin en Modo Poblado puede añadir nuevos vecinos IA.' };
+        }
         const home = this.state.buildings.find((b) => b.id === action.homeBuildingId);
         if (!home) return { ok: false };
         const def = BUILDING_CATALOG[home.typeId];
@@ -1328,12 +1441,28 @@ export class AuthoritativeWorldSim {
         const styles: Sim['appearance']['hairStyle'][] = ['short', 'bob', 'bun', 'wavy'];
         const first = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
         const last = LAST_NAMES[Math.floor(Math.random() * LAST_NAMES.length)];
+        const initAge = clamp(action.customBaski?.age || 22 + Math.floor(Math.random() * 18), 18, 82);
+        const appearance = action.customBaski?.appearance
+          ? { ...action.customBaski.appearance }
+          : {
+              skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
+              hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
+              shirtColor: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
+              pantsColor: '#1e293b',
+              accentColor: '#38bdf8',
+              heightScale: 0.96 + Math.random() * 0.08,
+              hairStyle: styles[Math.floor(Math.random() * styles.length)],
+            };
         const newSim: Sim = {
           id: uid('baski'),
           name: action.customBaski?.name?.trim().slice(0, 24) || `${first} ${last}`,
-          roleTitle: action.customBaski?.roleTitle || (openWork ? `Empleado en ${openWork.name}` : 'Nuevo Baski'),
-          age: action.customBaski?.age || 22 + Math.floor(Math.random() * 20),
-          isPlayable: true,
+          roleTitle: action.customBaski?.roleTitle || (openWork ? `Empleado en ${openWork.name}` : 'Vecino Baski'),
+          age: initAge,
+          lifeStage: getLifeStage(initAge),
+          ageProgress: 0,
+          maxLifespan: rollNaturalLifespan(initAge),
+          originalHairColor: appearance.hairColor,
+          isPlayable: false,
           wallet: 950,
           homeBuildingId: home.id,
           workBuildingId: openWork?.id ?? null,
@@ -1348,41 +1477,40 @@ export class AuthoritativeWorldSim {
           activityLabel: 'Recién mudado',
           activityTimer: 0,
           needs: { energy: 90, hunger: 85, hygiene: 90, fun: 80, social: 75, comfort: 85 },
-          skills: { culinary: 2, commerce: 2, engineering: 2, charisma: 3, logic: 2, fitness: 3, mechanics: 2 },
-          appearance: action.customBaski?.appearance
-            ? { ...action.customBaski.appearance }
-            : {
-                skinColor: SKINS[Math.floor(Math.random() * SKINS.length)],
-                hairColor: HAIRS[Math.floor(Math.random() * HAIRS.length)],
-                shirtColor: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
-                pantsColor: '#1e293b',
-                accentColor: '#38bdf8',
-                heightScale: 0.96 + Math.random() * 0.08,
-                hairStyle: styles[Math.floor(Math.random() * styles.length)],
-              },
+          // Every newly created Baski starts strictly with ALL skills at level 0!
+          skills: createZeroSkills(),
+          appearance,
           trait: action.customBaski?.trait || 'sociable',
           relationships: {},
           thought: '¡Qué gran poblado de Baskis!',
           mood: 84,
           autonomous: true,
         };
+        applyAgeHairGreying(newSim);
         this.state.sims.push(newSim);
         this.worldRevision += 1;
         return {
           ok: true,
           meshChanged: true,
-          announcement: `${newSim.name} se mudó a ${home.name}`,
+          announcement: `${newSim.name} se mudó como vecino a ${home.name}`,
         };
       }
 
       case 'updateBaski': {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         if (!sim) return { ok: false, error: 'Baski no encontrado' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes editar a tu propio Baski.' };
+        }
         sim.name = action.baski.name.trim().slice(0, 24) || sim.name;
-        sim.age = action.baski.age;
+        sim.age = clamp(action.baski.age, 18, 82);
+        sim.lifeStage = getLifeStage(sim.age);
+        sim.maxLifespan = Math.max(sim.age + 2, sim.maxLifespan ?? rollNaturalLifespan(sim.age));
         sim.roleTitle = action.baski.roleTitle;
         sim.trait = action.baski.trait;
         sim.appearance = { ...action.baski.appearance };
+        sim.originalHairColor = action.baski.appearance.hairColor;
+        applyAgeHairGreying(sim);
         if (sim.ownerPlayerId) {
           sim.ownerPlayerName = sim.name;
           sim.ownerColor = sim.appearance.shirtColor;
@@ -1398,6 +1526,9 @@ export class AuthoritativeWorldSim {
       case 'commandSimMove': {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         if (!sim) return { ok: false };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes controlar a tu propio Baski.' };
+        }
         this.dismountSimIfMounted(sim);
 
         // Walking inside a residential house (around furniture, never clipping!)
@@ -1494,6 +1625,9 @@ export class AuthoritativeWorldSim {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         if (!sim || !b) return { ok: false };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes controlar a tu propio Baski.' };
+        }
         this.dismountSimIfMounted(sim);
         const def = BUILDING_CATALOG[b.typeId];
         const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
@@ -1573,6 +1707,9 @@ export class AuthoritativeWorldSim {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         const target = this.state.sims.find((s) => s.id === action.targetSimId);
         if (!sim || !target || sim.id === target.id) return { ok: false };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes controlar a tu propio Baski.' };
+        }
         this.dismountSimIfMounted(sim);
         if (sim.currentBuildingId) {
           const curB = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
@@ -1607,6 +1744,9 @@ export class AuthoritativeWorldSim {
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         const furn = b?.furniture.find((f) => f.id === action.furnitureId);
         if (!sim || !b || !furn) return { ok: false, error: 'Objeto no disponible' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes controlar a tu propio Baski.' };
+        }
         this.dismountSimIfMounted(sim);
         const cat = FURNITURE_CATALOG[furn.type];
         const def = BUILDING_CATALOG[b.typeId];
@@ -1691,6 +1831,9 @@ export class AuthoritativeWorldSim {
         const a = this.state.sims.find((s) => s.id === action.simId);
         const b = this.state.sims.find((s) => s.id === action.targetSimId);
         if (!a || !b || a.id === b.id) return { ok: false, error: 'Baski no encontrado' };
+        if (!this.canActorControlSim(a, actor)) {
+          return { ok: false, error: 'Solo puedes controlar a tu propio Baski.' };
+        }
         const [linkA, linkB] = ensureSocialLink(a, b);
         const stageA = a.lifeStage ?? getLifeStage(a.age);
         const stageB = b.lifeStage ?? getLifeStage(b.age);
@@ -1850,6 +1993,9 @@ export class AuthoritativeWorldSim {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         if (!sim || !b) return { ok: false };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes mudar a tu propio Baski.' };
+        }
         sim.homeBuildingId = b.id;
         return { ok: true };
       }
@@ -1858,6 +2004,9 @@ export class AuthoritativeWorldSim {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         if (!sim || !b) return { ok: false };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes cambiar el empleo de tu propio Baski.' };
+        }
         const def = BUILDING_CATALOG[b.typeId];
         sim.workBuildingId = b.id;
         sim.roleTitle = def.category === 'industry' ? `Especialista en ${b.name}` : `Comerciante en ${b.name}`;
@@ -1868,6 +2017,9 @@ export class AuthoritativeWorldSim {
       case 'toggleSimAutonomous': {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         if (!sim) return { ok: false };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes ajustar la autonomía de tu propio Baski.' };
+        }
         sim.autonomous = !sim.autonomous;
         return { ok: true };
       }
@@ -2049,51 +2201,26 @@ export class AuthoritativeWorldSim {
         goodsProduced: 0,
       };
 
-      // NATURAL BASKI AGING (1 year every 2 in-game days!)
-      for (const sim of st.sims) {
-        sim.ageProgress = (sim.ageProgress ?? 0) + 0.5;
-        if (sim.ageProgress >= 1) {
-          sim.ageProgress -= 1;
-          const prevStage = sim.lifeStage ?? getLifeStage(sim.age);
-          sim.age += 1;
-          const nextStage = getLifeStage(sim.age);
-          sim.lifeStage = nextStage;
-
-          popups.push({
-            id: uid('pop'),
-            x: sim.x,
-            y: 2.9,
-            z: sim.z,
-            text: `🎂 ${sim.name.split(' ')[0]} (${sim.age}a)`,
-            color: '#fbbf24',
-            createdAt: Date.now(),
-          });
-
-          if (prevStage !== nextStage) {
-            this.worldRevision += 1;
-            if (nextStage === 'teen') {
-              sim.roleTitle = 'Estudiante Joven';
-              announcements.push({
-                title: `🎂 ¡${sim.name} ahora es Joven!`,
-                message: `Ha crecido y cumple ${sim.age} años.`,
-                tone: 'info',
-              });
-            } else if (nextStage === 'adult') {
-              sim.roleTitle = 'Joven Emprendedor';
-              announcements.push({
-                title: `🎓 ¡${sim.name} ya es Adulto!`,
-                message: `Ya puede trabajar en tiendas/fábricas, casarse y formar familia.`,
-                tone: 'success',
-              });
-            } else if (nextStage === 'elder') {
-              sim.appearance.hairColor = '#cbd5e1'; // distinguished silver hair!
-              sim.roleTitle = 'Sabio del Casco Viejo';
-              announcements.push({
-                title: `✨ Etapa dorada de ${sim.name}`,
-                message: `Cumple ${sim.age} años tras una gran vida en ${st.townName}.`,
-                tone: 'info',
-              });
-            }
+      // Natural NPC renewal: keep the town lively across generations as elder NPCs pass away
+      const npcCount = st.sims.filter((s) => !s.ownerPlayerId).length;
+      if (npcCount < 4) {
+        const freeHome = st.buildings.find((b) => {
+          const def = BUILDING_CATALOG[b.typeId];
+          if (def.category !== 'residential') return false;
+          const cap = def.residentCapacity + (b.level - 1) + getHouseInteriorSize(b).extraResidents;
+          return st.sims.filter((s) => s.homeBuildingId === b.id).length < cap;
+        });
+        if (freeHome) {
+          const res = this.applyAction(
+            { type: 'spawnNewSim', homeBuildingId: freeHome.id },
+            { playerId: 'ai_mayor', name: 'IA Alcaldesa', color: '#38bdf8' },
+          );
+          if (res.ok && res.announcement) {
+            announcements.push({
+              title: '🏡 Nuevo vecino en el poblado',
+              message: res.announcement,
+              tone: 'info',
+            });
           }
         }
       }
@@ -2239,9 +2366,73 @@ export class AuthoritativeWorldSim {
       }
     }
 
-    // Sims movement, needs, skills, object mounting, and autonomous AI
-    const walkSpeed = 3.8;
+    // Sims continuous aging, movement, needs, skills, object mounting, and autonomous AI
+    const deceasedSims: Sim[] = [];
     for (const sim of st.sims) {
+      // Smooth continuous aging: +1 full year every in-game day!
+      sim.ageProgress = (sim.ageProgress ?? 0) + gameHours / 24;
+      if (sim.ageProgress >= 1) {
+        sim.ageProgress -= 1;
+        const prevStage = sim.lifeStage ?? getLifeStage(sim.age);
+        sim.age += 1;
+        const nextStage = getLifeStage(sim.age);
+        sim.lifeStage = nextStage;
+
+        if (applyAgeHairGreying(sim)) {
+          this.worldRevision += 1;
+        }
+
+        popups.push({
+          id: uid('pop'),
+          x: sim.x,
+          y: 2.9,
+          z: sim.z,
+          text: `🎂 ${sim.name.split(' ')[0]} (${sim.age}a)`,
+          color: '#fbbf24',
+          createdAt: Date.now(),
+        });
+
+        if (prevStage !== nextStage) {
+          this.worldRevision += 1;
+          if (nextStage === 'teen') {
+            sim.roleTitle = 'Estudiante Joven';
+            announcements.push({
+              title: `🎂 ¡${sim.name} ahora es Joven!`,
+              message: `Ha crecido y cumple ${sim.age} años.`,
+              tone: 'info',
+            });
+          } else if (nextStage === 'adult') {
+            sim.roleTitle = 'Joven Emprendedor';
+            announcements.push({
+              title: `🎓 ¡${sim.name} ya es Adulto!`,
+              message: `Ya puede trabajar en tiendas/fábricas, casarse y formar familia.`,
+              tone: 'success',
+            });
+          } else if (nextStage === 'elder') {
+            sim.roleTitle = 'Sabio del Casco Viejo';
+            announcements.push({
+              title: `✨ Etapa dorada de ${sim.name}`,
+              message: `Cumple ${sim.age} años y entra en su etapa mayor en ${st.townName}.`,
+              tone: 'info',
+            });
+          }
+        }
+
+        // Natural passing of old age (fitness extends healthy lifespan by +1.2y/level!)
+        const effectiveMaxAge =
+          (sim.maxLifespan ?? 82) + Math.round(getSimSkillValue(sim.skills, 'fitness') * 1.2);
+        const reachedMax = sim.age >= effectiveMaxAge;
+        const naturalElderChance = sim.age >= 75 && Math.random() < (sim.age - 74) * 0.085;
+        if (reachedMax || naturalElderChance) {
+          deceasedSims.push(sim);
+          continue;
+        }
+      }
+
+      const simStage = sim.lifeStage ?? getLifeStage(sim.age);
+      const walkSpeed =
+        simStage === 'elder' ? (sim.age >= 75 ? 2.6 : 3.15) : simStage === 'child' ? 3.2 : 3.8;
+
       const comfortDecay = sim.currentBuildingId ? 0.75 : 1.0;
       const fitnessVal = getSimSkillValue(sim.skills, 'fitness');
       const energyDrainMult = 1 - Math.min(0.35, fitnessVal * 0.035);
@@ -2711,6 +2902,11 @@ export class AuthoritativeWorldSim {
       sim.mood = computeMood(sim.needs);
     }
 
+    // Process natural old-age passing cleanly after simulation loop
+    for (const deceased of deceasedSims) {
+      this.handleOldAgeDeath(deceased, popups, announcements);
+    }
+
     // Autonomous AI Mayor expands the town unless a human Admin has taken control!
     if ((st.townControlMode ?? 'ai') === 'ai') {
       this.tickAiMayor(dt, power, popups, announcements);
@@ -2872,6 +3068,101 @@ export class AuthoritativeWorldSim {
     }
   }
 
+  /** Handles respectful natural old-age death, wallet inheritance, memorial record, and player heir continuity */
+  private handleOldAgeDeath(
+    sim: Sim,
+    popups: FloatingPopup[],
+    announcements: TickResult['announcements'],
+  ) {
+    const st = this.state;
+    const idx = st.sims.findIndex((s) => s.id === sim.id);
+    if (idx === -1) return;
+
+    this.walkQueues.delete(sim.id);
+    st.sims.splice(idx, 1);
+
+    // Record in town memorial log
+    if (!Array.isArray(st.memorials)) st.memorials = [];
+    st.memorials.unshift({
+      id: uid('mem'),
+      name: sim.name,
+      ageAtDeath: sim.age,
+      diedOnDay: st.day,
+      roleTitle: sim.roleTitle,
+      cause: 'vejez',
+      ownerPlayerId: sim.ownerPlayerId,
+    });
+    if (st.memorials.length > 40) st.memorials.length = 40;
+
+    // Clear spouse reference on surviving partner
+    const spouse = sim.spouseId ? st.sims.find((s) => s.id === sim.spouseId) : undefined;
+    if (spouse && spouse.spouseId === sim.id) {
+      spouse.spouseId = null;
+    }
+
+    // Collect living family beneficiaries (children & spouse) for personal wallet inheritance
+    const livingChildren = st.sims
+      .filter((s) => sim.childrenIds?.includes(s.id) || s.parentIds?.includes(sim.id))
+      .sort((a, b) => b.age - a.age);
+    const heirs = [...livingChildren];
+    if (spouse) heirs.push(spouse);
+
+    const savings = Math.max(0, Math.round(sim.wallet));
+    if (savings > 0) {
+      if (heirs.length > 0) {
+        const share = Math.floor(savings / heirs.length);
+        for (const h of heirs) {
+          h.wallet = Math.round((h.wallet + share) * 100) / 100;
+        }
+      } else {
+        st.treasury += savings;
+      }
+    }
+
+    popups.push({
+      id: uid('pop'),
+      x: sim.x,
+      y: 3.1,
+      z: sim.z,
+      text: `🕊️ ${sim.name} (${sim.age}a)`,
+      color: '#cbd5e1',
+      createdAt: Date.now(),
+    });
+
+    // If this was a human player's Baski, transfer legacy to an eligible living descendant/spouse if one exists!
+    if (sim.ownerPlayerId) {
+      const eligibleHeir =
+        livingChildren.find((c) => !c.ownerPlayerId) ??
+        (spouse && !spouse.ownerPlayerId ? spouse : undefined);
+      if (eligibleHeir) {
+        eligibleHeir.ownerPlayerId = sim.ownerPlayerId;
+        eligibleHeir.ownerPlayerName = sim.ownerPlayerName;
+        eligibleHeir.ownerColor = sim.ownerColor;
+        eligibleHeir.isPlayable = true;
+        eligibleHeir.autonomous = false;
+        announcements.push({
+          title: `🕊️ Descansa en paz ${sim.name}`,
+          message: `Falleció de vejez a los ${sim.age} años. Continúas su legado con ${eligibleHeir.name} (${eligibleHeir.age}a).`,
+          tone: 'info',
+        });
+      } else {
+        announcements.push({
+          title: `🕊️ Descansa en paz ${sim.name}`,
+          message: `Falleció de vejez a los ${sim.age} años tras una gran vida. Crea un nuevo Baski en el Creador 3D para continuar.`,
+          tone: 'warning',
+        });
+      }
+    } else {
+      announcements.push({
+        title: `🕊️ Despedida en ${st.townName}`,
+        message: `${sim.name} falleció de vejez a los ${sim.age} años.`,
+        tone: 'info',
+      });
+    }
+
+    this.worldRevision += 1;
+  }
+
   private spawnChildBaski(parentA: Sim, parentB: Sim, homeBuildingId: string | null): Sim {
     const childFirstNames = ['Naia', 'Markel', 'June', 'Danel', 'Izaro', 'Luka', 'Nahia', 'Julen', 'Maddi', 'Ekaitz'];
     const first = childFirstNames[Math.floor(Math.random() * childFirstNames.length)];
@@ -2886,6 +3177,7 @@ export class AuthoritativeWorldSim {
       : { x: parentA.x + 0.8, z: parentA.z + 0.8 };
 
     const styles: Sim['appearance']['hairStyle'][] = ['short', 'bob', 'curly', 'wavy'];
+    const childHair = Math.random() < 0.5 ? parentA.originalHairColor ?? parentA.appearance.hairColor : parentB.originalHairColor ?? parentB.appearance.hairColor;
     const baby: Sim = {
       id: uid('child'),
       name: fullName,
@@ -2893,7 +3185,9 @@ export class AuthoritativeWorldSim {
       age: 1,
       lifeStage: 'child',
       ageProgress: 0,
-      isPlayable: true,
+      maxLifespan: rollNaturalLifespan(1),
+      originalHairColor: childHair,
+      isPlayable: false,
       wallet: 50,
       homeBuildingId,
       workBuildingId: null,
@@ -2915,10 +3209,11 @@ export class AuthoritativeWorldSim {
         social: 95,
         comfort: hasCrib ? 100 : 88,
       },
-      skills: { culinary: 0, commerce: 0, engineering: 0, charisma: 1, logic: 1, fitness: 1, mechanics: 0 },
+      // Newborn Baskis always start with ALL skills strictly at level 0!
+      skills: createZeroSkills(),
       appearance: {
         skinColor: Math.random() < 0.5 ? parentA.appearance.skinColor : parentB.appearance.skinColor,
-        hairColor: Math.random() < 0.5 ? parentA.appearance.hairColor : parentB.appearance.hairColor,
+        hairColor: childHair,
         eyeColor: Math.random() < 0.5 ? parentA.appearance.eyeColor : parentB.appearance.eyeColor,
         shirtColor: SHIRTS[Math.floor(Math.random() * SHIRTS.length)],
         pantsColor: '#334155',

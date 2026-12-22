@@ -129,6 +129,8 @@ export interface Sim {
   socialLinks?: Record<string, RelationshipLink>; // full friendship + romance + status
   lifeStage?: LifeStage;
   ageProgress?: number; // 0..1 fraction toward next birthday
+  maxLifespan?: number; // natural base lifespan in years (extended by Físico skill)
+  originalHairColor?: string; // saved so hair grays gradually with age
   spouseId?: string | null;
   parentIds?: string[];
   childrenIds?: string[];
@@ -295,6 +297,16 @@ export interface FloatingPopup {
   createdAt: number;
 }
 
+export interface MemorialRecord {
+  id: string;
+  name: string;
+  ageAtDeath: number;
+  diedOnDay: number;
+  roleTitle: string;
+  cause: 'vejez';
+  ownerPlayerId?: string;
+}
+
 export interface GameStateData {
   version: number;
   townName: string;
@@ -313,6 +325,8 @@ export interface GameStateData {
   townAdminName?: string | null;
   /** Unlocked map grid sectors ("sx,sz"), starting with ["0,0"] */
   unlockedSectors?: string[];
+  /** Baskis who passed away of old age in this town */
+  memorials?: MemorialRecord[];
   dailyStats: {
     shopRevenue: number;
     industryExportRevenue: number;
