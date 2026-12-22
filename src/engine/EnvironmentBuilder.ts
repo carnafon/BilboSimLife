@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
-import { CELL_SIZE, isBuiltInRoadCell } from '../data/catalog';
+import {
+  CELL_SIZE,
+  SECTOR_WORLD_D,
+  SECTOR_WORLD_W,
+  getSectorGridBounds,
+  getUnlockedWorldBounds,
+  isBuiltInRoadCell,
+  normalizeUnlockedSectors,
+  parseSectorKey,
+} from '../data/catalog';
 import { GraphicsQuality, WeatherType } from '../types/game';
 import { TextureLibrary } from './textures';
 import { createDetailedTree } from './BuildingMeshFactory';
@@ -16,6 +25,7 @@ export interface EnvironmentRig {
   lampLights: THREE.PointLight[];
   lampBulbMats: THREE.MeshStandardMaterial[];
   rainLines: THREE.LineSegments;
+  syncUnlockedSectors: (unlockedSectors: string[], tex: TextureLibrary) => void;
   update: (
     timeOfDay: number,
     weather: WeatherType,
@@ -95,15 +105,15 @@ export function buildBilbaoEnvironment(
 
   // Riverbed beneath water so translucent areas look realistically deep teal-slate
   const riverBed = new THREE.Mesh(
-    new THREE.PlaneGeometry(360, 26),
+    new THREE.PlaneGeometry(520, 26),
     new THREE.MeshStandardMaterial({ color: '#0f2532', roughness: 0.95 }),
   );
   riverBed.rotation.x = -Math.PI / 2;
   riverBed.position.set(0, -2.4, 8);
   group.add(riverBed);
 
-  // Surrounding Basque green rolling hills (Monte Artxanda & Pagasarri backdrop!)
-  const hillsGeo = new THREE.PlaneGeometry(440, 440, 84, 84);
+  // Surrounding Basque green rolling hills (Monte Artxanda & Pagasarri backdrop — dynamically sculpts around unlocked sectors!)
+  const hillsGeo = new THREE.PlaneGeometry(760, 760, 96, 96);
   hillsGeo.rotateX(-Math.PI / 2);
   const posAttr = hillsGeo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
@@ -112,40 +122,44 @@ export function buildBilbaoEnvironment(
   const ridgeColor = new THREE.Color('#5a6856');
   const tmpColor = new THREE.Color();
 
-  for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const z = posAttr.getZ(i);
-    // Keep urban valley & river corridor flat (-68..+68 in X, -58..+58 in Z)
-    const distX = Math.max(0, Math.abs(x) - 62);
-    const distZ = Math.max(0, Math.abs(z) - 56);
-    const dist = Math.hypot(distX, distZ);
-    // Leave river valley opening to east & west
-    const riverNotch = Math.abs(z - 8) < 16 ? Math.min(1, Math.abs(z - 8) / 16) : 1;
+  const sculptHillsAroundBounds = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+    const padX = 10;
+    const padZ = 10;
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i);
+      const distX = x < minX - padX ? (minX - padX) - x : x > maxX + padX ? x - (maxX + padX) : 0;
+      const distZ = z < minZ - padZ ? (minZ - padZ) - z : z > maxZ + padZ ? z - (maxZ + padZ) : 0;
+      const dist = Math.hypot(distX, distZ);
+      const riverNotch = Math.abs(z - 8) < 16 ? Math.min(1, Math.abs(z - 8) / 16) : 1;
 
-    let y = -0.95;
-    if (z > 0.5 && z < 15.5) {
-      // Carve deep river channel for La Ría del Nervión
-      y = -2.8;
-    } else if (dist > 0) {
-      const wave1 = Math.sin(x * 0.025 + 0.7) * Math.cos(z * 0.022) * 14;
-      const wave2 = Math.sin(x * 0.06 - z * 0.05) * 5.5;
-      const rise = Math.pow(Math.min(dist / 95, 1.4), 1.45) * 44;
-      y = Math.max(-0.95, (rise + Math.abs(wave1) + wave2) * (0.35 + 0.65 * riverNotch));
-    }
-    posAttr.setY(i, y);
+      let y = -0.95;
+      if (z > 0.5 && z < 15.5) {
+        y = -2.8;
+      } else if (dist > 0) {
+        const wave1 = Math.sin(x * 0.025 + 0.7) * Math.cos(z * 0.022) * 14;
+        const wave2 = Math.sin(x * 0.06 - z * 0.05) * 5.5;
+        const rise = Math.pow(Math.min(dist / 95, 1.45), 1.45) * 44;
+        y = Math.max(-0.95, (rise + Math.abs(wave1) + wave2) * (0.35 + 0.65 * riverNotch));
+      }
+      posAttr.setY(i, y);
 
-    const t = Math.min(1, Math.max(0, y / 42));
-    if (t < 0.6) {
-      tmpColor.lerpColors(lowColor, midColor, t / 0.6);
-    } else {
-      tmpColor.lerpColors(midColor, ridgeColor, (t - 0.6) / 0.4);
+      const t = Math.min(1, Math.max(0, y / 42));
+      if (t < 0.6) {
+        tmpColor.lerpColors(lowColor, midColor, t / 0.6);
+      } else {
+        tmpColor.lerpColors(midColor, ridgeColor, (t - 0.6) / 0.4);
+      }
+      colors[i * 3] = tmpColor.r;
+      colors[i * 3 + 1] = tmpColor.g;
+      colors[i * 3 + 2] = tmpColor.b;
     }
-    colors[i * 3] = tmpColor.r;
-    colors[i * 3 + 1] = tmpColor.g;
-    colors[i * 3 + 2] = tmpColor.b;
-  }
-  hillsGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  hillsGeo.computeVertexNormals();
+    posAttr.needsUpdate = true;
+    hillsGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    hillsGeo.computeVertexNormals();
+  };
+
+  sculptHillsAroundBounds(-54, 54, -50, 50);
 
   const hillsMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -159,7 +173,7 @@ export function buildBilbaoEnvironment(
   // =========================================================================
   // 3. LA RÍA DEL NERVIÓN (REALISTIC ANIMATED REFLECTIVE WATER + QUAYS)
   // =========================================================================
-  const waterGeo = new THREE.PlaneGeometry(340, 14.2);
+  const waterGeo = new THREE.PlaneGeometry(500, 14.2);
   let water: Water | THREE.Mesh;
   if (quality === 'low') {
     water = new THREE.Mesh(
@@ -447,32 +461,189 @@ export function buildBilbaoEnvironment(
   const forestMat = new THREE.MeshStandardMaterial({ color: '#264f2d', roughness: 0.9 });
   const forestInst = new THREE.InstancedMesh(coneGeo, forestMat, forestCount);
   const dummy = new THREE.Object3D();
-  let placed = 0;
-  for (let i = 0; i < 600 && placed < forestCount; i++) {
-    const angle = (i * 2.39996) % (Math.PI * 2);
-    const radius = 78 + ((i * 37) % 105);
-    const fx = Math.cos(angle) * radius;
-    const fz = Math.sin(angle) * radius;
-    if (Math.abs(fz - 8) < 16) continue; // keep river valley clear
+  const populateHillsideForest = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+    const padX = 10;
+    const padZ = 10;
+    const baseRad = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minZ), Math.abs(maxZ)) + 22;
+    let placed = 0;
+    for (let i = 0; i < 750 && placed < forestCount; i++) {
+      const angle = (i * 2.39996) % (Math.PI * 2);
+      const radius = baseRad + ((i * 37) % 115);
+      const fx = Math.cos(angle) * radius;
+      const fz = Math.sin(angle) * radius;
+      if (Math.abs(fz - 8) < 16) continue;
+      if (fx > minX - 14 && fx < maxX + 14 && fz > minZ - 14 && fz < maxZ + 14) continue;
 
-    const distX = Math.max(0, Math.abs(fx) - 62);
-    const distZ = Math.max(0, Math.abs(fz) - 56);
-    const dist = Math.hypot(distX, distZ);
-    const wave1 = Math.sin(fx * 0.025 + 0.7) * Math.cos(fz * 0.022) * 14;
-    const wave2 = Math.sin(fx * 0.06 - fz * 0.05) * 5.5;
-    const rise = Math.pow(Math.min(dist / 95, 1.4), 1.45) * 44;
-    const fy = Math.max(0, rise + Math.abs(wave1) + wave2);
+      const distX = fx < minX - padX ? (minX - padX) - fx : fx > maxX + padX ? fx - (maxX + padX) : 0;
+      const distZ = fz < minZ - padZ ? (minZ - padZ) - fz : fz > maxZ + padZ ? fz - (maxZ + padZ) : 0;
+      const dist = Math.hypot(distX, distZ);
+      const wave1 = Math.sin(fx * 0.025 + 0.7) * Math.cos(fz * 0.022) * 14;
+      const wave2 = Math.sin(fx * 0.06 - fz * 0.05) * 5.5;
+      const rise = Math.pow(Math.min(dist / 95, 1.45), 1.45) * 44;
+      const fy = Math.max(0, rise + Math.abs(wave1) + wave2);
 
-    const sc = 0.75 + ((i * 19) % 10) * 0.09;
-    dummy.position.set(fx, fy + 3.2 * sc, fz);
-    dummy.scale.set(sc, sc, sc);
-    dummy.rotation.y = i * 1.1;
-    dummy.updateMatrix();
-    forestInst.setMatrixAt(placed++, dummy.matrix);
-  }
-  forestInst.count = placed;
-  forestInst.instanceMatrix.needsUpdate = true;
+      const sc = 0.75 + ((i * 19) % 10) * 0.09;
+      dummy.position.set(fx, fy + 3.2 * sc, fz);
+      dummy.scale.set(sc, sc, sc);
+      dummy.rotation.y = i * 1.1;
+      dummy.updateMatrix();
+      forestInst.setMatrixAt(placed++, dummy.matrix);
+    }
+    forestInst.count = placed;
+    forestInst.instanceMatrix.needsUpdate = true;
+  };
+  populateHillsideForest(-54, 54, -50, 50);
   group.add(forestInst);
+
+  // =========================================================================
+  // 6B. DYNAMIC EXPANDABLE MAP SECTORS (GROUND, QUAYS, BRIDGES & AVENUES)
+  // =========================================================================
+  const sectorExtensionGroup = new THREE.Group();
+  group.add(sectorExtensionGroup);
+
+  const syncUnlockedSectors = (rawSectors: string[], textures: TextureLibrary) => {
+    const unlocked = normalizeUnlockedSectors(rawSectors);
+    while (sectorExtensionGroup.children.length > 0) {
+      sectorExtensionGroup.remove(sectorExtensionGroup.children[0]);
+    }
+
+    const wb = getUnlockedWorldBounds(unlocked);
+    sculptHillsAroundBounds(wb.minX, wb.maxX, wb.minZ, wb.maxZ);
+    populateHillsideForest(wb.minX, wb.maxX, wb.minZ, wb.maxZ);
+
+    // Adjust directional shadow frustum cleanly for expanded cities
+    const span = Math.min(165, Math.max(78, Math.max(wb.maxX - wb.minX, wb.maxZ - wb.minZ) * 0.58));
+    sunLight.shadow.camera.left = -span;
+    sunLight.shadow.camera.right = span;
+    sunLight.shadow.camera.top = span;
+    sunLight.shadow.camera.bottom = -span;
+    sunLight.shadow.camera.updateProjectionMatrix();
+
+    const borderMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.35,
+    });
+
+    for (const key of unlocked) {
+      const { sx, sz } = parseSectorKey(key);
+      const b = getSectorGridBounds(sx, sz);
+      const centerX = ((b.minGx + b.maxGx) / 2) * CELL_SIZE;
+      const centerZ = ((b.minGz + b.maxGz) / 2) * CELL_SIZE;
+
+      if (key !== '0,0') {
+        if (sz === 0) {
+          // River-row sector (-1,0) or (1,0): split north & south banks + quays + extra bridge over La Ría!
+          const nGround = new THREE.Mesh(new THREE.PlaneGeometry(SECTOR_WORLD_W + 4, 52), textures.mats.grass);
+          nGround.rotation.x = -Math.PI / 2;
+          nGround.position.set(centerX, 0.005, -26);
+          nGround.receiveShadow = true;
+          nGround.userData = { entityType: 'ground' };
+          sectorExtensionGroup.add(nGround);
+
+          const sGround = new THREE.Mesh(new THREE.PlaneGeometry(SECTOR_WORLD_W + 4, 42), textures.mats.grass);
+          sGround.rotation.x = -Math.PI / 2;
+          sGround.position.set(centerX, 0.005, 36);
+          sGround.receiveShadow = true;
+          sGround.userData = { entityType: 'ground' };
+          sectorExtensionGroup.add(sGround);
+
+          const nQuay = new THREE.Mesh(new THREE.BoxGeometry(SECTOR_WORLD_W, 2.2, 4.4), textures.mats.concrete);
+          nQuay.position.set(centerX, -0.96, 0);
+          const nWalk = new THREE.Mesh(new THREE.BoxGeometry(SECTOR_WORLD_W, 0.14, 4.1), quayCobbleMat);
+          nWalk.position.set(centerX, 0.09, 0);
+          nWalk.userData = { entityType: 'ground' };
+
+          const sQuay = new THREE.Mesh(new THREE.BoxGeometry(SECTOR_WORLD_W, 2.2, 4.4), textures.mats.concrete);
+          sQuay.position.set(centerX, -0.96, 16);
+          const sWalk = new THREE.Mesh(new THREE.BoxGeometry(SECTOR_WORLD_W, 0.14, 4.1), textures.mats.darkConcrete);
+          sWalk.position.set(centerX, 0.09, 16);
+          sWalk.userData = { entityType: 'ground' };
+          sectorExtensionGroup.add(nQuay, nWalk, sQuay, sWalk);
+
+          // Add extra steel-arch bridge in this river sector at centerX!
+          const bridgeGroup = new THREE.Group();
+          bridgeGroup.position.set(centerX, 0, 8);
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.42, 16.4), textures.mats.asphalt);
+          deck.position.y = 0.25;
+          deck.receiveShadow = true;
+          deck.userData = { entityType: 'ground' };
+          bridgeGroup.add(deck);
+          [-2.4, 2.4].forEach((offsetX) => {
+            const sw = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.48, 16.4), textures.mats.cobble);
+            sw.position.set(offsetX, 0.3, 0);
+            bridgeGroup.add(sw);
+          });
+          const archCurve = new THREE.QuadraticBezierCurve3(
+            new THREE.Vector3(0, 0.4, -8.2),
+            new THREE.Vector3(0, 8.8, 0),
+            new THREE.Vector3(0, 0.4, 8.2),
+          );
+          const archGeo = new THREE.TubeGeometry(archCurve, 24, 0.28, 8, false);
+          [-2.8, 2.8].forEach((ax) => {
+            const arch = new THREE.Mesh(archGeo, textures.mats.whiteSteel);
+            arch.position.x = ax;
+            bridgeGroup.add(arch);
+          });
+          sectorExtensionGroup.add(bridgeGroup);
+        } else {
+          // North or South full buildable valley plateau
+          const slab = new THREE.Mesh(
+            new THREE.PlaneGeometry(SECTOR_WORLD_W + 4, SECTOR_WORLD_D + 4),
+            textures.mats.grass,
+          );
+          slab.rotation.x = -Math.PI / 2;
+          slab.position.set(centerX, 0.004, centerZ);
+          slab.receiveShadow = true;
+          slab.userData = { entityType: 'ground' };
+          sectorExtensionGroup.add(slab);
+        }
+
+        // Pre-built avenues inside the newly unlocked sector
+        for (let gx = b.minGx; gx <= b.maxGx; gx++) {
+          for (let gz = b.minGz; gz <= b.maxGz; gz++) {
+            if (!isBuiltInRoadCell(gx, gz, unlocked)) continue;
+            if (gz >= 1 && gz <= 3) continue;
+            const tile = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, 0.08, CELL_SIZE), textures.mats.asphalt);
+            tile.position.set(gx * CELL_SIZE, 0.04, gz * CELL_SIZE);
+            tile.receiveShadow = true;
+            tile.userData = { entityType: 'ground' };
+            sectorExtensionGroup.add(tile);
+          }
+        }
+      } else {
+        // Add boundary road connector tiles on (0,0) edges when adjacent sectors are unlocked
+        for (let gx = b.minGx; gx <= b.maxGx; gx++) {
+          for (let gz = b.minGz; gz <= b.maxGz; gz++) {
+            const isEdge = gx === b.minGx || gx === b.maxGx || gz === b.minGz || gz >= b.maxGz - 1;
+            if (!isEdge) continue;
+            if (!isBuiltInRoadCell(gx, gz, unlocked)) continue;
+            if (gz >= 1 && gz <= 3) continue;
+            const tile = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, 0.08, CELL_SIZE), textures.mats.asphalt);
+            tile.position.set(gx * CELL_SIZE, 0.04, gz * CELL_SIZE);
+            tile.receiveShadow = true;
+            tile.userData = { entityType: 'ground' };
+            sectorExtensionGroup.add(tile);
+          }
+        }
+      }
+
+      // Subtle territorial boundary marker strips on extra sectors
+      if (key !== '0,0') {
+        const w = SECTOR_WORLD_W;
+        const d = SECTOR_WORLD_D;
+        const northStrip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.07, 0.25), borderMat);
+        northStrip.position.set(centerX, 0.08, centerZ - d / 2);
+        const southStrip = northStrip.clone();
+        southStrip.position.z = centerZ + d / 2;
+        const westStrip = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.07, d), borderMat);
+        westStrip.position.set(centerX - w / 2, 0.08, centerZ);
+        const eastStrip = westStrip.clone();
+        eastStrip.position.x = centerX + w / 2;
+        sectorExtensionGroup.add(northStrip, southStrip, westStrip, eastStrip);
+      }
+    }
+  };
 
   // =========================================================================
   // 7. BILBAO RAIN WEATHER PARTICLE SYSTEM
@@ -642,6 +813,7 @@ export function buildBilbaoEnvironment(
     lampLights,
     lampBulbMats,
     rainLines,
+    syncUnlockedSectors,
     update,
     setQuality,
     dispose,

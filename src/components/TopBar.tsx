@@ -1,16 +1,20 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Bot,
   Building2,
   Cloud,
   CloudRain,
   Coins,
+  Crown,
+  Eye,
   FastForward,
   Gamepad2,
   Globe,
   Hammer,
   Heart,
   Home,
+  Map,
   Menu,
   Moon,
   Pause,
@@ -24,11 +28,13 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react';
 import { useGameStore, computePowerSummary } from '../store/useGameStore';
-import { GraphicsQuality, WeatherType } from '../types/game';
+import { BuildingVisionMode, GraphicsQuality, WeatherType } from '../types/game';
+import { MAP_SECTORS, normalizeUnlockedSectors } from '../data/catalog';
 
 function formatClock(hours: number): string {
   const h = Math.floor(hours) % 24;
@@ -38,6 +44,7 @@ function formatClock(hours: number): string {
 
 export const TopBar: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
+  const buildingVision = useGameStore((s) => s.buildingVision);
   const day = useGameStore((s) => s.day);
   const timeOfDay = useGameStore((s) => s.timeOfDay);
   const simSpeed = useGameStore((s) => s.simSpeed);
@@ -45,11 +52,15 @@ export const TopBar: React.FC = () => {
   const weather = useGameStore((s) => s.weather);
   const buildings = useGameStore((s) => s.buildings);
   const sims = useGameStore((s) => s.sims);
+  const selectedSimId = useGameStore((s) => s.selectedSimId);
+  const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
+  const unlockedSectors = useGameStore((s) => s.unlockedSectors);
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const soundEnabled = useGameStore((s) => s.soundEnabled);
   const touchControlsVisible = useGameStore((s) => s.touchControlsVisible);
 
   const setMode = useGameStore((s) => s.setMode);
+  const setBuildingVision = useGameStore((s) => s.setBuildingVision);
   const exitInterior = useGameStore((s) => s.exitInterior);
   const setSimSpeed = useGameStore((s) => s.setSimSpeed);
   const setWeather = useGameStore((s) => s.setWeather);
@@ -58,6 +69,7 @@ export const TopBar: React.FC = () => {
   const toggleSound = useGameStore((s) => s.toggleSound);
   const setTouchControlsVisible = useGameStore((s) => s.setTouchControlsVisible);
   const setShowEconomyModal = useGameStore((s) => s.setShowEconomyModal);
+  const setShowMapModal = useGameStore((s) => s.setShowMapModal);
   const setShowSaveModal = useGameStore((s) => s.setShowSaveModal);
   const setShowServerModal = useGameStore((s) => s.setShowServerModal);
   const setShowAuthModal = useGameStore((s) => s.setShowAuthModal);
@@ -69,8 +81,17 @@ export const TopBar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const power = computePowerSummary(buildings);
+  const activeSim = sims.find((s) => s.id === selectedSimId) ?? sims[0];
+  const sectorsCount = normalizeUnlockedSectors(unlockedSectors).length;
   const avgMood =
     sims.length > 0 ? Math.round(sims.reduce((sum, sim) => sum + sim.mood, 0) / sims.length) : 80;
+
+  const cycleBuildingVision = () => {
+    const order: BuildingVisionMode[] = ['auto', 'cutaway', 'exterior'];
+    setBuildingVision(order[(order.indexOf(buildingVision) + 1) % order.length]);
+  };
+  const visionLabel =
+    buildingVision === 'auto' ? 'Auto' : buildingVision === 'cutaway' ? 'Interiores' : 'Tejados';
 
   const cycleWeather = () => {
     const order: WeatherType[] = ['sunny', 'cloudy', 'rain'];
@@ -170,7 +191,7 @@ export const TopBar: React.FC = () => {
             </button>
           </div>
 
-          {mode === 'interior' && (
+          {mode === 'interior' ? (
             <button
               onClick={exitInterior}
               title="Salir de la Vista Interior"
@@ -178,6 +199,21 @@ export const TopBar: React.FC = () => {
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Salir Interior
+            </button>
+          ) : (
+            <button
+              onClick={cycleBuildingVision}
+              title="Cambiar visión de edificios: Auto (abre al entrar tu Baski) · Interiores · Tejados"
+              className={`hidden xl:flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${
+                buildingVision === 'cutaway'
+                  ? 'bg-sky-500/25 border-sky-400/50 text-sky-200'
+                  : buildingVision === 'auto'
+                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                    : 'bg-slate-800/80 border-slate-700/60 text-slate-300'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span>{visionLabel}</span>
             </button>
           )}
         </div>
@@ -288,17 +324,45 @@ export const TopBar: React.FC = () => {
             )}
           </button>
 
+          {mode === 'life' && activeSim ? (
+            <div
+              title={`Cartera personal de ${activeSim.name} (paga sus muebles, ampliaciones e impuestos)`}
+              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 font-bold text-[11px] sm:text-xs whitespace-nowrap"
+            >
+              <Wallet className="w-3.5 h-3.5 text-amber-400" />
+              €{Math.round(activeSim.wallet).toLocaleString('es-ES')}
+            </div>
+          ) : (
+            <button
+              onClick={() => setShowMapModal(true)}
+              title="Ampliar Mapa por Cuadrículas"
+              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 font-bold text-[11px] sm:text-xs transition cursor-pointer whitespace-nowrap"
+            >
+              <Map className="w-3.5 h-3.5 text-sky-400" />
+              {sectorsCount}/{MAP_SECTORS.length}
+            </button>
+          )}
+
           <button
             onClick={() => setShowEconomyModal(true)}
-            title="Abrir Panel de Economía, Tiendas e Industria"
+            title={
+              townControlMode === 'ai'
+                ? 'Tesorería Municipal (dirigida por IA Alcaldesa)'
+                : 'Tesorería Municipal (Control Admin Manual)'
+            }
             className="flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-300 font-bold text-[11px] sm:text-xs transition cursor-pointer whitespace-nowrap"
           >
+            {townControlMode === 'ai' ? (
+              <Bot className="w-3.5 h-3.5 text-sky-400 hidden sm:inline" />
+            ) : (
+              <Crown className="w-3.5 h-3.5 text-amber-400 hidden sm:inline" />
+            )}
             <Coins className="w-3.5 h-3.5 text-emerald-400" />€{Math.round(treasury).toLocaleString('es-ES')}
           </button>
 
           <div
             title={`Energía generada: ${power.generated} kW / Consumo: ${power.consumed} kW`}
-            className={`hidden lg:flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-semibold border whitespace-nowrap ${
+            className={`hidden xl:flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-semibold border whitespace-nowrap ${
               power.net >= 0
                 ? 'bg-slate-800/60 border-slate-700/50 text-emerald-300'
                 : 'bg-rose-500/20 border-rose-400/40 text-rose-300 animate-pulse'
@@ -322,16 +386,16 @@ export const TopBar: React.FC = () => {
           <button
             onClick={() => setShowEconomyModal(true)}
             title="Economía e Industria"
-            className="hidden md:flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer whitespace-nowrap"
+            className="hidden 2xl:flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-xs font-medium text-slate-200 transition cursor-pointer whitespace-nowrap"
           >
             <TrendingUp className="w-3.5 h-3.5 text-sky-400" />
-            <span className="hidden xl:inline">Economía</span>
+            <span>Economía</span>
           </button>
 
           <button
             onClick={() => setShowSaveModal(true)}
             title="Guardar / Cargar / Exportar JSON"
-            className="hidden md:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+            className="hidden xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
           </button>
@@ -339,16 +403,16 @@ export const TopBar: React.FC = () => {
           <button
             onClick={cycleQuality}
             title={`Calidad de gráficos: ${qualityLabel}`}
-            className="hidden lg:flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-[11px] font-medium text-slate-300 transition cursor-pointer whitespace-nowrap"
+            className="hidden 2xl:flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-[11px] font-medium text-slate-300 transition cursor-pointer whitespace-nowrap"
           >
             <Sliders className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden xl:inline">{qualityLabel}</span>
+            <span>{qualityLabel}</span>
           </button>
 
           <button
             onClick={() => setTouchControlsVisible(!touchControlsVisible)}
             title={touchControlsVisible ? 'Ocultar controles táctiles' : 'Mostrar controles táctiles'}
-            className={`hidden md:flex p-1.5 rounded-xl transition cursor-pointer border ${
+            className={`hidden xl:flex p-1.5 rounded-xl transition cursor-pointer border ${
               touchControlsVisible
                 ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
                 : 'bg-slate-800/70 border-transparent hover:bg-slate-700 text-slate-400'
@@ -360,16 +424,17 @@ export const TopBar: React.FC = () => {
           <button
             onClick={toggleSound}
             title={soundEnabled ? 'Silenciar efectos' : 'Activar efectos'}
-            className="hidden md:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+            className="hidden xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
           >
             {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5 text-slate-500" />}
           </button>
 
-          {/* Mobile Menu Toggle (< md) */}
+          {/* Compact Overflow Menu Toggle (< xl) so TopBar NEVER clips horizontally */}
           <button
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label="Más opciones"
-            className={`md:hidden p-1.5 rounded-xl transition cursor-pointer border ${
+            title="Más opciones (Guardar, Calidad, Sonido, Táctil)"
+            className={`xl:hidden p-1.5 rounded-xl transition cursor-pointer border ${
               mobileMenuOpen
                 ? 'bg-sky-500 text-slate-950 border-sky-400'
                 : 'bg-slate-800/80 border-slate-700/50 text-slate-200'
@@ -456,9 +521,9 @@ export const TopBar: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile Overflow Dropdown Drawer (< md) */}
+      {/* Compact Overflow Dropdown Drawer (< xl) */}
       {mobileMenuOpen && (
-        <div className="pointer-events-auto md:hidden self-end glass-panel rounded-2xl p-2.5 w-64 border border-slate-700/70 flex flex-col gap-2 shadow-2xl">
+        <div className="pointer-events-auto xl:hidden self-end glass-panel rounded-2xl p-2.5 w-64 border border-slate-700/70 flex flex-col gap-2 shadow-2xl">
           <div className="flex items-center justify-between px-1 pb-1.5 border-b border-slate-800 text-[11px] text-slate-300">
             <span className="flex items-center gap-1">
               <Users className="w-3.5 h-3.5 text-sky-400" /> {sims.length} Baskis

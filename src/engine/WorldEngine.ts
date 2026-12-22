@@ -6,6 +6,8 @@ import {
   canPlaceFurnitureAt,
   getBuildingWorldCenter,
   getHouseInteriorSize,
+  getUnlockedWorldBounds,
+  normalizeUnlockedSectors,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { Building, BuildingTypeId, FurnitureType, GraphicsQuality } from '../types/game';
@@ -112,6 +114,8 @@ export class WorldEngine {
   private lastCameraRequestId = -1;
   private lastQuality: GraphicsQuality = 'high';
   private lastPopupCount = 0;
+  private lastUnlockedSectorsKey = '';
+  private openCutawayIds = new Set<string>();
   private disposed = false;
 
   constructor(container: HTMLElement, onPopupsUpdate?: (items: ScreenPopupItem[]) => void) {
@@ -278,6 +282,25 @@ export class WorldEngine {
         this.simRigs.set(sim.id, rig);
       }
     }
+
+    // Dynamically expand terrain, La Ría quays/bridges, and build grid when map sectors unlock!
+    const sectors = normalizeUnlockedSectors(state.unlockedSectors);
+    const sectorsKey = [...sectors].sort().join('|');
+    if (sectorsKey !== this.lastUnlockedSectorsKey) {
+      this.lastUnlockedSectorsKey = sectorsKey;
+      this.env.syncUnlockedSectors(sectors, this.textures);
+      const wb = getUnlockedWorldBounds(sectors);
+      const maxSpan = Math.max(wb.maxX - wb.minX, wb.maxZ - wb.minZ);
+      const gridSize = Math.ceil(maxSpan / CELL_SIZE) * CELL_SIZE;
+      const divisions = Math.max(28, Math.round(gridSize / CELL_SIZE));
+      this.scene.remove(this.buildGridHelper);
+      this.buildGridHelper = new THREE.GridHelper(gridSize, divisions, '#38bdf8', '#475569');
+      this.buildGridHelper.position.set((wb.minX + wb.maxX) / 2, 0.14, (wb.minZ + wb.maxZ) / 2);
+      (this.buildGridHelper.material as THREE.Material).transparent = true;
+      (this.buildGridHelper.material as THREE.Material).opacity = 0.25;
+      this.buildGridHelper.visible = state.mode === 'build';
+      this.scene.add(this.buildGridHelper);
+    }
   }
 
   private syncDeliveries(nightFactor: number) {
@@ -439,7 +462,8 @@ export class WorldEngine {
       const m = this.getTwoPointerMetrics();
       if (this.lastPinchDist > 12 && m.dist > 12) {
         const ratio = Math.max(0.85, Math.min(1.18, this.lastPinchDist / m.dist));
-        this.desiredDistance = Math.max(10, Math.min(96, this.desiredDistance * ratio));
+        const maxZoom = (useGameStore.getState().unlockedSectors?.length ?? 1) > 1 ? 142 : 96;
+        this.desiredDistance = Math.max(10, Math.min(maxZoom, this.desiredDistance * ratio));
       }
 
       let dAngle = m.angle - this.lastPinchAngle;
@@ -574,7 +598,8 @@ export class WorldEngine {
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
     const factor = 1 + Math.sign(e.deltaY) * 0.12;
-    this.desiredDistance = Math.max(10, Math.min(96, this.desiredDistance * factor));
+    const maxZoom = (useGameStore.getState().unlockedSectors?.length ?? 1) > 1 ? 142 : 96;
+    this.desiredDistance = Math.max(10, Math.min(maxZoom, this.desiredDistance * factor));
   };
 
   private worldToLocal(b: Building, worldX: number, worldZ: number) {
@@ -749,7 +774,7 @@ export class WorldEngine {
       }
     }
 
-    // 3. RAYCAST SIMS AND BUILDINGS
+    // 3. RAYCAST SIMS, VISIBLE CUTAWAY FURNITURE (EVEN IN LIFE MODE!) AND BUILDINGS
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
     const simHits = this.raycaster.intersectObjects(this.simsGroup.children, true);
@@ -763,9 +788,43 @@ export class WorldEngine {
 
     const buildingHits = this.raycaster.intersectObjects(this.buildingsGroup.children, true);
     if (buildingHits.length > 0) {
-      const bId = buildingHits[0].object.userData?.buildingId as string | undefined;
-      if (bId && bId !== store.interiorBuildingId) {
-        store.selectBuilding(bId, false);
+      // In Life Mode, if a building's interior is open (Auto on entry or Cutaway), clicking 3D furniture immediately uses it!
+      if (store.mode === 'life' && store.selectedSimId) {
+        const furnHit = buildingHits.find(
+          (h) => h.object.userData?.entityType === 'furniture' && this.openCutawayIds.has(h.object.userData.buildingId),
+        );
+        if (furnHit) {
+          store.useFurniture(
+            store.selectedSimId,
+            furnHit.object.userData.buildingId as string,
+            furnHit.object.userData.furnitureId as string,
+          );
+          return;
+        }
+      }
+
+      // Clicking inside the floor of an open cutaway house in Life Mode walks the Baski right into/around that room!
+      const hitBId = buildingHits[0].object.userData?.buildingId as string | undefined;
+      if (store.mode === 'life' && hitBId && this.openCutawayIds.has(hitBId) && store.selectedSimId) {
+        const hitB = store.buildings.find((x) => x.id === hitBId);
+        const activeSim = store.sims.find((s) => s.id === store.selectedSimId);
+        if (hitB && BUILDING_CATALOG[hitB.typeId].category === 'residential' && activeSim?.isPlayable) {
+          const gHit = this.raycastGround();
+          if (gHit) {
+            const { localX, localZ } = this.worldToLocal(hitB, gHit.x, gHit.z);
+            const { innerW, innerD } = getHouseInteriorSize(hitB);
+            if (Math.abs(localX) <= innerW / 2 - 0.15 && Math.abs(localZ) <= innerD / 2 - 0.15) {
+              store.commandSimMove(activeSim.id, gHit.x, gHit.z, false, hitB.id);
+              this.clickRipple.position.set(gHit.x, 0.3, gHit.z);
+              this.clickRippleAge = 0;
+              return;
+            }
+          }
+        }
+      }
+
+      if (hitBId && hitBId !== store.interiorBuildingId) {
+        store.selectBuilding(hitBId, false);
         return;
       }
     }
@@ -788,8 +847,9 @@ export class WorldEngine {
   }
 
   private clampCameraTarget() {
-    this.desiredTarget.x = Math.max(-56, Math.min(56, this.desiredTarget.x));
-    this.desiredTarget.z = Math.max(-52, Math.min(52, this.desiredTarget.z));
+    const wb = getUnlockedWorldBounds(useGameStore.getState().unlockedSectors);
+    this.desiredTarget.x = Math.max(wb.minX - 4, Math.min(wb.maxX + 4, this.desiredTarget.x));
+    this.desiredTarget.z = Math.max(wb.minZ - 4, Math.min(wb.maxZ + 4, this.desiredTarget.z));
   }
 
   private updateCameraTransform(lerpAlpha: number) {
@@ -844,7 +904,8 @@ export class WorldEngine {
     // Continuous hold-button zoom & orbit
     if (touchInput.zoomDir !== 0) {
       const factor = 1 + touchInput.zoomDir * 1.15 * dt;
-      this.desiredDistance = Math.max(10, Math.min(96, this.desiredDistance * factor));
+      const maxZoom = (useGameStore.getState().unlockedSectors?.length ?? 1) > 1 ? 142 : 96;
+      this.desiredDistance = Math.max(10, Math.min(maxZoom, this.desiredDistance * factor));
     }
     if (touchInput.orbitDir !== 0) {
       this.desiredAzimuth += touchInput.orbitDir * 1.75 * dt;
@@ -899,8 +960,9 @@ export class WorldEngine {
               .addScaledVector(right, touchInput.joyX)
               .addScaledVector(forward, -touchInput.joyY)
               .normalize();
-            const tx = Math.max(-52, Math.min(52, activeSim.x + moveVec.x * step));
-            const tz = Math.max(-48, Math.min(48, activeSim.z + moveVec.z * step));
+            const wb = getUnlockedWorldBounds(store.unlockedSectors);
+            const tx = Math.max(wb.minX + 2, Math.min(wb.maxX - 2, activeSim.x + moveVec.x * step));
+            const tz = Math.max(wb.minZ + 2, Math.min(wb.maxZ - 2, activeSim.z + moveVec.z * step));
             store.commandSimMove(activeSim.id, tx, tz, true, insideHome);
           }
         }
@@ -1058,14 +1120,34 @@ export class WorldEngine {
       }
     }
 
-    // Update buildings (selection outline, interior cutaway mode, animated smoke/fountains)
+    // Update buildings: switchable Building Vision (Tejados / Auto / Interiores) + automatic cutaway the instant a Baski enters ANY building!
+    this.openCutawayIds.clear();
+    const vision = freshState.buildingVision;
+    const activeSim = freshState.sims.find((s) => s.id === freshState.selectedSimId);
+    const activeSimBuildingId = activeSim?.currentBuildingId ?? null;
+
     for (const [id, handle] of this.buildingHandles.entries()) {
       const isSelected = freshState.selectedBuildingId === id;
-      const isInteriorOpen = freshState.mode === 'interior' && freshState.interiorBuildingId === id;
+      const isExplicitInterior = freshState.mode === 'interior' && freshState.interiorBuildingId === id;
+      const hasInterior = Boolean(handle.interiorGroup);
+      const isAutoCutaway =
+        vision === 'auto' &&
+        freshState.mode === 'life' &&
+        hasInterior &&
+        activeSimBuildingId === id;
+      const isAllCutaway =
+        vision === 'cutaway' &&
+        hasInterior &&
+        freshState.mode !== 'build';
+      const isCutawayOpen = isExplicitInterior || isAutoCutaway || isAllCutaway;
+
+      if (isCutawayOpen) {
+        this.openCutawayIds.add(id);
+      }
 
       // Temporarily hide adjacent buildings that overlap an expanded open interior
       let hideForExpandedInterior = false;
-      if (openHouseBounds && !isInteriorOpen) {
+      if (openHouseBounds && !isExplicitInterior) {
         const other = freshState.buildings.find((x) => x.id === id);
         if (other && other.typeId !== 'road_tile') {
           const oDef = BUILDING_CATALOG[other.typeId];
@@ -1082,15 +1164,15 @@ export class WorldEngine {
       }
       handle.root.visible = !hideForExpandedInterior;
 
-      handle.selectionOutline.visible = isSelected && !isInteriorOpen;
+      handle.selectionOutline.visible = isSelected && !isExplicitInterior;
       if (handle.exteriorShell) {
-        handle.exteriorShell.visible = !isInteriorOpen;
+        handle.exteriorShell.visible = !isCutawayOpen;
       }
       if (handle.interiorGroup) {
-        handle.interiorGroup.visible = handle.alwaysShowInterior || isInteriorOpen;
+        handle.interiorGroup.visible = handle.alwaysShowInterior || isCutawayOpen;
       }
       if (handle.interiorLight) {
-        handle.interiorLight.intensity = isInteriorOpen ? 10.5 : handle.alwaysShowInterior ? 2.8 : 0;
+        handle.interiorLight.intensity = isCutawayOpen ? 10.5 : handle.alwaysShowInterior ? 2.8 : 0;
       }
 
       for (const part of handle.animatedParts) {
@@ -1115,7 +1197,7 @@ export class WorldEngine {
       }
     }
 
-    // Update Baskis (ALWAYS visible outdoors, ALWAYS visible inside Shops & Factories, and visible inside open Houses!)
+    // Update Baskis (ALWAYS visible outdoors, inside Shops & Factories, and inside ANY open/cutaway building!)
     const simLerp = freshState.mpConnectedServer ? Math.min(1, dt * 10) : 1;
     for (const sim of freshState.sims) {
       const rig = this.simRigs.get(sim.id);
@@ -1125,9 +1207,8 @@ export class WorldEngine {
         const b = freshState.buildings.find((x) => x.id === sim.currentBuildingId);
         const cat = b ? BUILDING_CATALOG[b.typeId].category : 'residential';
         const isShopOrFactory = cat === 'shop' || cat === 'industry';
-        const isOpenInterior =
-          freshState.mode === 'interior' && freshState.interiorBuildingId === sim.currentBuildingId;
-        visible = isShopOrFactory || isOpenInterior;
+        const isOpenCutaway = this.openCutawayIds.has(sim.currentBuildingId);
+        visible = isShopOrFactory || isOpenCutaway;
       }
       animateSimRig(
         rig,

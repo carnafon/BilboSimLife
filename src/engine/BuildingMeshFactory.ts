@@ -346,6 +346,55 @@ function buildFurnitureMesh(
       g.add(addShadow(belt), postL, postR, consoleBox);
       break;
     }
+    case 'workbench': {
+      // Heavy timber tabletop + industrial steel legs + pegboard + red toolbox + vise!
+      const tabletop = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.1, 0.76), woodMat);
+      tabletop.position.set(0, 0.86, 0);
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.06, 0.64), woodMat);
+      shelf.position.set(0, 0.28, 0);
+      g.add(addShadow(tabletop), addShadow(shelf));
+      [
+        [-0.76, -0.32],
+        [0.76, -0.32],
+        [-0.76, 0.32],
+        [0.76, 0.32],
+      ].forEach(([lx, lz]) => {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.86, 0.08), IRON_MAT);
+        leg.position.set(lx, 0.43, lz);
+        g.add(addShadow(leg));
+      });
+      // Back tool pegboard
+      const pegboard = new THREE.Mesh(
+        new THREE.BoxGeometry(1.66, 0.78, 0.06),
+        new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.75, metalness: 0.35 }),
+      );
+      pegboard.position.set(0, 1.3, -0.35);
+      // Red steel toolbox on top left
+      const toolbox = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.24, 0.26),
+        new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, metalness: 0.55 }),
+      );
+      toolbox.position.set(-0.5, 1.03, -0.14);
+      // Bench vise on front-right corner
+      const vise = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.18, 0.24),
+        new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4, metalness: 0.75 }),
+      );
+      vise.position.set(0.54, 0.99, 0.22);
+      // Hanging tools on pegboard + warm desk lamp
+      [-0.35, -0.12, 0.12, 0.35].forEach((tx, idx) => {
+        const tool = new THREE.Mesh(
+          new THREE.BoxGeometry(0.05, idx % 2 === 0 ? 0.32 : 0.24, 0.04),
+          idx === 1 ? new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.5 }) : chromeMat,
+        );
+        tool.position.set(tx, 1.34, -0.3);
+        g.add(tool);
+      });
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), WARM_GLOW_MAT);
+      lamp.position.set(0.66, 1.56, -0.24);
+      g.add(addShadow(pegboard), addShadow(toolbox), addShadow(vise), lamp);
+      break;
+    }
     case 'fireplace': {
       const hearth = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.45, 0.72), tex.mats.limestone);
       hearth.position.y = 0.72;

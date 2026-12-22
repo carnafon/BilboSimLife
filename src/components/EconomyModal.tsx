@@ -3,16 +3,26 @@ import {
   ArrowRight,
   Building2,
   Coins,
+  Crown,
   Factory,
   Heart,
+  Map,
   MapPin,
   ShoppingBag,
   Truck,
   Users,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react';
-import { BUILDING_CATALOG, GOOD_META, getBuildingWorldCenter } from '../data/catalog';
+import {
+  BUILDING_CATALOG,
+  GOOD_META,
+  MAP_SECTORS,
+  getBuildingWorldCenter,
+  getExtraSectorsDailyTax,
+  normalizeUnlockedSectors,
+} from '../data/catalog';
 import { computePowerSummary, useGameStore } from '../store/useGameStore';
 
 export const EconomyModal: React.FC = () => {
@@ -26,12 +36,20 @@ export const EconomyModal: React.FC = () => {
   const deliveries = useGameStore((s) => s.deliveries);
   const dailyStats = useGameStore((s) => s.dailyStats);
   const economyHistory = useGameStore((s) => s.economyHistory);
+  const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
+  const unlockedSectors = useGameStore((s) => s.unlockedSectors);
   const selectBuilding = useGameStore((s) => s.selectBuilding);
   const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
+  const setTownControlMode = useGameStore((s) => s.setTownControlMode);
+  const setShowMapModal = useGameStore((s) => s.setShowMapModal);
 
   if (!show) return null;
 
   const power = computePowerSummary(buildings);
+  const sectors = normalizeUnlockedSectors(unlockedSectors);
+  const extraSectors = Math.max(0, sectors.length - 1);
+  const sectorDailyTax = getExtraSectorsDailyTax(extraSectors);
+  const totalBaskiWealth = Math.round(sims.reduce((sum, s) => sum + Math.max(0, s.wallet), 0));
   const shops = buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'shop');
   const factories = buildings.filter(
     (b) => BUILDING_CATALOG[b.typeId].category === 'industry' && b.typeId !== 'solar_plant',
@@ -220,10 +238,10 @@ export const EconomyModal: React.FC = () => {
                 )}
               </div>
 
-              {/* Tax Policy */}
-              <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/50">
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-slate-200">Tasa Fiscal Municipal</span>
+              {/* Tax Policy & Territorial Upkeep */}
+              <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700/50 flex flex-col gap-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-200">Tasa Fiscal (Baskis y Empresas)</span>
                   <span className="font-bold text-sky-300">{Math.round(taxRate * 100)}%</span>
                 </div>
                 <input
@@ -231,13 +249,48 @@ export const EconomyModal: React.FC = () => {
                   min={0.05}
                   max={0.25}
                   step={0.01}
+                  disabled={townControlMode === 'ai'}
                   value={taxRate}
                   onChange={(e) => setTaxRate(parseFloat(e.target.value))}
-                  className="w-full accent-sky-400 cursor-pointer"
+                  className="w-full accent-sky-400 cursor-pointer disabled:opacity-45"
                 />
-                <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
+                <div className="flex justify-between text-[10px] text-slate-400">
                   <span>5% (Fomento)</span>
                   <span>25% (Recaudación)</span>
+                </div>
+                {townControlMode === 'ai' && (
+                  <button
+                    type="button"
+                    onClick={() => setTownControlMode('admin')}
+                    className="mt-0.5 flex items-center justify-center gap-1 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-200 text-[10px] font-bold cursor-pointer"
+                  >
+                    <Crown className="w-3 h-3" />
+                    Activar Admin para ajustar impuestos
+                  </button>
+                )}
+
+                <div className="pt-2 mt-1 border-t border-slate-700/60 flex flex-col gap-1 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 flex items-center gap-1">
+                      <Wallet className="w-3 h-3 text-amber-400" /> Ahorro total Baskis
+                    </span>
+                    <span className="font-bold text-amber-300">€{totalBaskiWealth.toLocaleString('es-ES')}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 flex items-center gap-1">
+                      <Map className="w-3 h-3 text-sky-400" /> Imp. Mapa ({sectors.length}/{MAP_SECTORS.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShow(false);
+                        setShowMapModal(true);
+                      }}
+                      className="font-bold text-rose-300 hover:underline cursor-pointer"
+                    >
+                      {sectorDailyTax > 0 ? `-€${sectorDailyTax}/día` : '€0/día · Ampliar'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

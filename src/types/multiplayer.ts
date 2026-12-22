@@ -4,6 +4,7 @@ import {
   FloatingPopup,
   FurnitureType,
   GameStateData,
+  TownControlMode,
   WeatherType,
 } from './game';
 
@@ -64,13 +65,21 @@ export interface ServerSummary extends PersistentServerMeta {
 export type ClientAction =
   | { type: 'placeBuilding'; typeId: BuildingTypeId; gx: number; gz: number; rotation: 0 | 1 | 2 | 3 }
   | { type: 'upgradeBuilding'; buildingId: string }
-  | { type: 'expandHouse'; buildingId: string }
+  | { type: 'expandHouse'; buildingId: string; payerSimId?: string }
   | { type: 'demolishBuilding'; buildingId: string }
   | { type: 'setShopPriceMultiplier'; buildingId: string; mult: number }
   | { type: 'adjustNpcWorkers'; buildingId: string; delta: number }
   | { type: 'toggleBuildingOpen'; buildingId: string }
-  | { type: 'buyFurniture'; buildingId: string; furnitureType: FurnitureType; localX?: number; localZ?: number; rotation?: number }
-  | { type: 'removeFurniture'; buildingId: string; furnitureId: string }
+  | {
+      type: 'buyFurniture';
+      buildingId: string;
+      furnitureType: FurnitureType;
+      localX?: number;
+      localZ?: number;
+      rotation?: number;
+      payerSimId?: string;
+    }
+  | { type: 'removeFurniture'; buildingId: string; furnitureId: string; payerSimId?: string }
   | { type: 'spawnNewSim'; homeBuildingId: string; customBaski?: BaskiCustomProfile }
   | { type: 'updateBaski'; simId: string; baski: BaskiCustomProfile }
   | { type: 'commandSimMove'; simId: string; worldX: number; worldZ: number; insideBuildingId?: string | null }
@@ -99,7 +108,9 @@ export type ClientAction =
   | { type: 'setWeather'; weather: WeatherType }
   | { type: 'setTimeOfDay'; hour: number }
   | { type: 'setSimSpeed'; speed: 0 | 1 | 2 | 4 }
-  | { type: 'setTaxRate'; rate: number };
+  | { type: 'setTaxRate'; rate: number }
+  | { type: 'setTownControlMode'; mode: TownControlMode }
+  | { type: 'unlockMapSector'; sx: number; sz: number };
 
 export interface RoomJoinedPayload {
   server: PersistentServerMeta;

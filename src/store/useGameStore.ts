@@ -2,12 +2,14 @@ import { create } from 'zustand';
 import {
   BaskiCustomProfile,
   BuildingTypeId,
+  BuildingVisionMode,
   FloatingPopup,
   FurnitureType,
   GameMode,
   GameNotification,
   GameStateData,
   GraphicsQuality,
+  TownControlMode,
   WeatherType,
 } from '../types/game';
 import {
@@ -112,6 +114,9 @@ function loadInitialOrAutosave(): GameStateData {
 function cloneState(s: GameStateData): GameStateData {
   return {
     ...s,
+    townControlMode: s.townControlMode ?? 'ai',
+    townAdminName: s.townAdminName ?? null,
+    unlockedSectors: [...(s.unlockedSectors ?? ['0,0'])],
     buildings: s.buildings.map((b) => ({ ...b, stock: { ...b.stock }, furniture: [...b.furniture] })),
     sims: s.sims.map((sim) => ({
       ...sim,
@@ -127,12 +132,14 @@ function cloneState(s: GameStateData): GameStateData {
 }
 
 let soloEngine = new AuthoritativeWorldSim(loadInitialOrAutosave());
+let lastSoloWorldRevision = soloEngine.worldRevision;
 let cameraReqCounter = 1;
 let mpInitialized = false;
 
 export interface GameStore extends GameStateData {
   // UI & Runtime state
   mode: GameMode;
+  buildingVision: BuildingVisionMode;
   simSpeed: 0 | 1 | 2 | 4;
   selectedSimId: string | null;
   selectedBuildingId: string | null;
@@ -153,6 +160,8 @@ export interface GameStore extends GameStateData {
   showServerModal: boolean;
   showAuthModal: boolean;
   showSocialModal: boolean;
+  showSkillsModal: boolean;
+  showMapModal: boolean;
   showBaskiCreator: boolean;
   baskiCreatorMode: 'account' | 'edit_sim' | 'spawn';
   baskiCreatorTargetSimId: string | null;
@@ -182,6 +191,7 @@ export interface GameStore extends GameStateData {
 
   // UI & Camera actions
   setMode: (mode: GameMode) => void;
+  setBuildingVision: (vision: BuildingVisionMode) => void;
   setSimSpeed: (speed: 0 | 1 | 2 | 4) => void;
   selectSim: (simId: string | null, focusCamera?: boolean) => void;
   selectBuilding: (buildingId: string | null, focusCamera?: boolean) => void;
@@ -208,6 +218,8 @@ export interface GameStore extends GameStateData {
   setShowServerModal: (open: boolean) => void;
   setShowAuthModal: (open: boolean) => void;
   setShowSocialModal: (open: boolean) => void;
+  setShowSkillsModal: (open: boolean) => void;
+  setShowMapModal: (open: boolean) => void;
   openBaskiCreator: (opts?: { mode?: 'account' | 'edit_sim' | 'spawn'; simId?: string; homeBuildingId?: string }) => void;
   closeBaskiCreator: () => void;
   dismissWelcome: () => void;
@@ -249,6 +261,8 @@ export interface GameStore extends GameStateData {
   assignSimHome: (simId: string, buildingId: string) => void;
   assignSimJob: (simId: string, buildingId: string) => void;
   toggleSimAutonomous: (simId: string) => void;
+  setTownControlMode: (mode: TownControlMode) => boolean;
+  unlockMapSector: (sx: number, sz: number) => boolean;
 
   // Simulation Loop
   tickSimulation: (realDtSeconds: number) => void;
@@ -353,6 +367,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     ...initialSnapshot,
 
     mode: 'life',
+    buildingVision: 'auto',
     simSpeed: 1,
     selectedSimId: initialSnapshot.sims[0]?.id ?? null,
     selectedBuildingId: null,
@@ -373,6 +388,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     showServerModal: false,
     showAuthModal: false,
     showSocialModal: false,
+    showSkillsModal: false,
+    showMapModal: false,
     showBaskiCreator: false,
     baskiCreatorMode: 'account',
     baskiCreatorTargetSimId: null,
@@ -425,9 +442,40 @@ export const useGameStore = create<GameStore>((set, get) => {
           pendingFurniturePlacement: mode === 'interior' ? state.pendingFurniturePlacement : null,
         };
         if (mode !== 'interior') patch.interiorBuildingId = null;
-        if (mode === 'town' || mode === 'build') patch.followSelectedSim = false;
+        if (mode === 'town' || mode === 'build') {
+          patch.followSelectedSim = false;
+          if (state.mode !== 'town' && state.mode !== 'build') {
+            // Panoramic urban planner camera when entering Town / Build mode
+            patch.cameraRequest = {
+              id: ++cameraReqCounter,
+              x: 0,
+              y: 1,
+              z: 2,
+              distance: 64,
+              polar: 0.74,
+            };
+          }
+        } else if (mode === 'life' && state.mode !== 'life') {
+          const active = state.sims.find((s) => s.id === state.selectedSimId) ?? state.sims[0];
+          if (active) {
+            // Personal closer Baski camera when entering Life mode
+            patch.cameraRequest = {
+              id: ++cameraReqCounter,
+              x: active.x,
+              y: 1,
+              z: active.z,
+              distance: 24,
+              polar: 0.9,
+            };
+          }
+        }
         return patch;
       });
+    },
+
+    setBuildingVision: (buildingVision) => {
+      soundManager.playClick();
+      set({ buildingVision });
     },
 
     setSimSpeed: (speed) => {
@@ -670,6 +718,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({ showSocialModal });
     },
 
+    setShowSkillsModal: (showSkillsModal) => {
+      soundManager.playClick();
+      set({ showSkillsModal });
+    },
+
+    setShowMapModal: (showMapModal) => {
+      soundManager.playClick();
+      set({ showMapModal });
+    },
+
     openBaskiCreator: (opts) => {
       soundManager.playClick();
       set({
@@ -876,6 +934,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         deliveries: state.deliveries,
         townStorage: state.townStorage,
         economyHistory: state.economyHistory,
+        townControlMode: state.townControlMode,
+        townAdminName: state.townAdminName,
+        unlockedSectors: state.unlockedSectors,
         dailyStats: state.dailyStats,
       });
       return tempEngine.canPlaceBuilding(typeId, gx, gz);
@@ -889,7 +950,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     upgradeBuilding: (buildingId) => runAction({ type: 'upgradeBuilding', buildingId }, 'build'),
 
     expandHouse: (buildingId) => {
-      const ok = runAction({ type: 'expandHouse', buildingId }, 'build');
+      const payerSimId = get().selectedSimId ?? undefined;
+      const ok = runAction({ type: 'expandHouse', buildingId, payerSimId }, 'build');
       if (ok && get().mode === 'interior' && get().interiorBuildingId === buildingId) {
         const b = get().buildings.find((x) => x.id === buildingId);
         if (b) {
@@ -931,11 +993,17 @@ export const useGameStore = create<GameStore>((set, get) => {
       runAction({ type: 'toggleBuildingOpen', buildingId });
     },
 
-    buyFurniture: (buildingId, furnitureType, localX, localZ, rotation) =>
-      runAction({ type: 'buyFurniture', buildingId, furnitureType, localX, localZ, rotation }, 'build'),
+    buyFurniture: (buildingId, furnitureType, localX, localZ, rotation) => {
+      const payerSimId = get().selectedSimId ?? undefined;
+      return runAction(
+        { type: 'buyFurniture', buildingId, furnitureType, localX, localZ, rotation, payerSimId },
+        'build',
+      );
+    },
 
     removeFurniture: (buildingId, furnitureId) => {
-      runAction({ type: 'removeFurniture', buildingId, furnitureId });
+      const payerSimId = get().selectedSimId ?? undefined;
+      runAction({ type: 'removeFurniture', buildingId, furnitureId, payerSimId });
     },
 
     spawnNewSim: (homeBuildingId, customBaski) =>
@@ -973,6 +1041,10 @@ export const useGameStore = create<GameStore>((set, get) => {
       runAction({ type: 'toggleSimAutonomous', simId });
     },
 
+    setTownControlMode: (mode) => runAction({ type: 'setTownControlMode', mode }, 'build'),
+
+    unlockMapSector: (sx, sz) => runAction({ type: 'unlockMapSector', sx, sz }, 'build'),
+
     tickSimulation: (realDtSeconds) => {
       const state = get();
       // In Multiplayer mode, the authoritative persistent server ticks the world!
@@ -987,9 +1059,12 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (state.simSpeed === 0) return;
       const res = soloEngine.tick(realDtSeconds);
       const now = Date.now();
+      const meshDirty = soloEngine.worldRevision !== lastSoloWorldRevision;
+      lastSoloWorldRevision = soloEngine.worldRevision;
 
       set((prev) => ({
         ...cloneState(soloEngine.state),
+        worldRevision: meshDirty ? prev.worldRevision + 1 : prev.worldRevision,
         popups: [...prev.popups.filter((p) => now - p.createdAt < 2200), ...res.popups].slice(-18),
         notifications:
           res.announcements.length > 0
@@ -1101,6 +1176,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       mpClient.leaveServer();
       soundManager.playClick();
       soloEngine = new AuthoritativeWorldSim(loadInitialOrAutosave());
+      lastSoloWorldRevision = soloEngine.worldRevision;
       const snap = cloneState(soloEngine.state);
       set((s) => ({
         ...snap,
@@ -1141,6 +1217,9 @@ export const useGameStore = create<GameStore>((set, get) => {
           deliveries: s.deliveries,
           townStorage: s.townStorage,
           economyHistory: s.economyHistory,
+          townControlMode: s.townControlMode,
+          townAdminName: s.townAdminName,
+          unlockedSectors: s.unlockedSectors,
           dailyStats: s.dailyStats,
         };
         localStorage.setItem(`${STORAGE_PREFIX}${slotName}`, JSON.stringify({ ...data, savedAt: new Date().toISOString() }));
@@ -1162,6 +1241,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         const parsed = JSON.parse(raw) as GameStateData;
         if (!parsed || !Array.isArray(parsed.buildings) || !Array.isArray(parsed.sims)) return false;
         soloEngine = new AuthoritativeWorldSim(parsed);
+        lastSoloWorldRevision = soloEngine.worldRevision;
         soundManager.playBuild();
         set((s) => ({
           ...cloneState(soloEngine.state),
@@ -1223,6 +1303,9 @@ export const useGameStore = create<GameStore>((set, get) => {
           deliveries: s.deliveries,
           townStorage: s.townStorage,
           economyHistory: s.economyHistory,
+          townControlMode: s.townControlMode,
+          townAdminName: s.townAdminName,
+          unlockedSectors: s.unlockedSectors,
           dailyStats: s.dailyStats,
         },
         null,
@@ -1238,6 +1321,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
         if (get().mpConnectedServer) mpClient.leaveServer();
         soloEngine = new AuthoritativeWorldSim(parsed);
+        lastSoloWorldRevision = soloEngine.worldRevision;
         soundManager.playBuild();
         set((s) => ({
           ...cloneState(soloEngine.state),
@@ -1260,6 +1344,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     resetWorld: () => {
       if (get().mpConnectedServer) mpClient.leaveServer();
       soloEngine = new AuthoritativeWorldSim(createInitialGameState());
+      lastSoloWorldRevision = soloEngine.worldRevision;
       soundManager.playBuild();
       set((s) => ({
         ...cloneState(soloEngine.state),

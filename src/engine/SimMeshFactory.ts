@@ -418,9 +418,12 @@ export function animateSimRig(
   const stageHeightMult = stage === 'child' ? 0.62 : stage === 'teen' ? 0.86 : stage === 'elder' ? 0.94 : 1.0;
   const hScale = (sim.appearance.heightScale || 1) * stageHeightMult;
   const bScale = (sim.appearance.buildScale || 1) * (stage === 'child' ? 0.78 : 1.0);
+  const baseY = sim.mountY ?? (sim.currentBuildingId ? 0.24 : 0);
+  const mountedType = sim.mountedFurnitureType ?? null;
   rig.bodyPivot.scale.set(bScale, hScale, bScale);
-  rig.bodyPivot.position.set(0, 0, 0);
+  rig.bodyPivot.position.set(0, baseY, 0);
   rig.bodyPivot.rotation.set(0, 0, 0);
+  rig.head.rotation.set(0, 0, 0);
 
   if (sim.activity === 'walking') {
     const phase = elapsed * 8.5 + sim.x * 0.4;
@@ -429,42 +432,98 @@ export function animateSimRig(
     rig.rightLeg.rotation.x = -swing;
     rig.leftArm.rotation.x = -swing * 0.72;
     rig.rightArm.rotation.x = swing * 0.72;
-    rig.bodyPivot.position.y = Math.abs(Math.sin(phase)) * 0.05;
+    rig.bodyPivot.position.y = baseY + Math.abs(Math.sin(phase)) * 0.05;
   } else if (sim.activity === 'exercising') {
-    const phase = elapsed * 12.5;
-    const swing = Math.sin(phase) * 0.75;
+    // Running smoothly ON TOP of the treadmill belt!
+    const phase = elapsed * 13.0;
+    const swing = Math.sin(phase) * 0.78;
     rig.leftLeg.rotation.x = swing;
     rig.rightLeg.rotation.x = -swing;
-    rig.leftArm.rotation.x = -0.8 - swing * 0.5;
-    rig.rightArm.rotation.x = -0.8 + swing * 0.5;
-    rig.bodyPivot.position.y = 0.22 + Math.abs(Math.sin(phase)) * 0.08;
+    rig.leftArm.rotation.x = -0.85 - swing * 0.55;
+    rig.rightArm.rotation.x = -0.85 + swing * 0.55;
+    rig.bodyPivot.position.y = baseY + Math.abs(Math.sin(phase)) * 0.07;
   } else if (sim.activity === 'sleeping') {
-    rig.bodyPivot.position.set(0, 0.68, -0.4);
+    // Lying flat ON TOP of the bed mattress with head on pillow
+    rig.bodyPivot.position.set(0, Math.max(0.72, baseY), 0);
     rig.bodyPivot.rotation.x = -Math.PI / 2;
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;
-    rig.leftArm.rotation.x = 0.1;
-    rig.rightArm.rotation.x = -0.1;
-  } else if (sim.activity === 'relaxing' || sim.activity === 'eating' || sim.activity === 'gaming' || sim.activity === 'reading') {
-    rig.bodyPivot.position.y = -0.22;
-    rig.leftLeg.rotation.x = -1.15;
-    rig.rightLeg.rotation.x = -1.15;
-    const motion = sim.activity === 'gaming' ? Math.sin(elapsed * 11) * 0.12 : Math.sin(elapsed * 2.2) * 0.08;
-    rig.leftArm.rotation.x = -0.55 + motion;
-    rig.rightArm.rotation.x = -0.55 - motion;
+    rig.leftArm.rotation.x = 0.08;
+    rig.rightArm.rotation.x = -0.08;
+  } else if (sim.activity === 'showering') {
+    if (mountedType === 'jacuzzi') {
+      // Relaxing seated inside the bubbling jacuzzi water!
+      rig.bodyPivot.position.y = baseY - 0.14;
+      rig.leftLeg.rotation.x = -1.15;
+      rig.rightLeg.rotation.x = -1.15;
+      rig.leftArm.rotation.x = -0.25 + Math.sin(elapsed * 1.6) * 0.08;
+      rig.rightArm.rotation.x = -0.25 - Math.sin(elapsed * 1.6) * 0.08;
+      rig.head.rotation.y = Math.sin(elapsed * 1.1) * 0.2;
+    } else {
+      // Standing inside the glass spa shower cabin washing up!
+      rig.bodyPivot.position.y = baseY;
+      rig.leftLeg.rotation.x = 0;
+      rig.rightLeg.rotation.x = 0;
+      rig.leftArm.rotation.x = -1.15 + Math.sin(elapsed * 5.2) * 0.25;
+      rig.rightArm.rotation.x = -1.15 + Math.cos(elapsed * 5.2) * 0.25;
+      rig.head.rotation.y = Math.sin(elapsed * 2.2) * 0.15;
+    }
+  } else if (
+    mountedType === 'sofa' ||
+    mountedType === 'gaming_pc' ||
+    mountedType === 'dining_table'
+  ) {
+    // Seated naturally ON the sofa cushion / gaming chair / dining chair!
+    rig.bodyPivot.position.y = baseY - 0.18;
+    rig.leftLeg.rotation.x = -1.18;
+    rig.rightLeg.rotation.x = -1.18;
+    const motion =
+      sim.activity === 'gaming'
+        ? Math.sin(elapsed * 12) * 0.14
+        : sim.activity === 'eating'
+          ? Math.sin(elapsed * 4.8) * 0.24
+          : Math.sin(elapsed * 2.0) * 0.07;
+    rig.leftArm.rotation.x = -0.58 + motion;
+    rig.rightArm.rotation.x = -0.58 - motion;
+    rig.head.rotation.y = Math.sin(elapsed * 1.5) * 0.12;
+  } else if (sim.activity === 'tinkering') {
+    // Working hands-on with tools at the mechanics workbench!
+    rig.bodyPivot.position.y = baseY;
+    rig.leftLeg.rotation.x = 0;
+    rig.rightLeg.rotation.x = 0;
+    rig.leftArm.rotation.x = -0.72 + Math.sin(elapsed * 6.5) * 0.25;
+    rig.rightArm.rotation.x = -0.95 + Math.cos(elapsed * 8.5) * 0.35;
+    rig.head.rotation.x = 0.18;
+  } else if (
+    sim.activity === 'relaxing' ||
+    sim.activity === 'eating' ||
+    sim.activity === 'gaming' ||
+    sim.activity === 'reading'
+  ) {
+    // Standing front-facing interaction (kitchen counter, bookshelf, fireplace, tv)
+    rig.bodyPivot.position.y = baseY;
+    rig.leftLeg.rotation.x = 0;
+    rig.rightLeg.rotation.x = 0;
+    const motion = Math.sin(elapsed * 3.2) * 0.16;
+    rig.leftArm.rotation.x = -0.52 + motion;
+    rig.rightArm.rotation.x = -0.52 - motion;
+    rig.head.rotation.y = Math.sin(elapsed * 1.4) * 0.14;
   } else if (sim.activity === 'painting' || sim.activity === 'playing_music' || sim.activity === 'coffee') {
+    rig.bodyPivot.position.y = baseY;
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;
     rig.leftArm.rotation.x = -0.55 + Math.sin(elapsed * 4.5) * 0.22;
     rig.rightArm.rotation.x = -0.75 + Math.cos(elapsed * 5.2) * 0.3;
     rig.head.rotation.y = Math.sin(elapsed * 2.0) * 0.18;
   } else if (sim.activity === 'socializing' || sim.activity === 'flirting' || sim.activity === 'working') {
+    rig.bodyPivot.position.y = baseY;
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;
     rig.leftArm.rotation.x = -0.35 + Math.sin(elapsed * 3.8) * 0.28;
     rig.rightArm.rotation.x = -0.35 + Math.cos(elapsed * 3.4) * 0.28;
     rig.head.rotation.y = Math.sin(elapsed * 1.8) * 0.24;
   } else {
+    rig.bodyPivot.position.y = baseY;
     rig.leftLeg.rotation.x = 0;
     rig.rightLeg.rotation.x = 0;
     rig.leftArm.rotation.x = Math.sin(elapsed * 1.4) * 0.04;
@@ -474,9 +533,10 @@ export function animateSimRig(
 
   rig.plumbob.visible = isSelected;
   rig.selectionRing.visible = isSelected;
+  rig.selectionRing.position.y = Math.max(0.04, baseY + 0.02);
   if (isSelected) {
     rig.plumbob.rotation.y = elapsed * 1.8;
-    rig.plumbob.position.y = 2.4 + Math.sin(elapsed * 3.2) * 0.1;
+    rig.plumbob.position.y = baseY + 2.35 + Math.sin(elapsed * 3.2) * 0.1;
     const mat = rig.plumbob.material as THREE.MeshStandardMaterial;
     const hex = sim.mood >= 65 ? '#10b981' : sim.mood >= 40 ? '#f59e0b' : '#ef4444';
     mat.color.set(hex);

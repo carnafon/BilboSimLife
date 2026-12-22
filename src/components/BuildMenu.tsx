@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpCircle,
+  Bot,
   Building2,
   Check,
   ChevronDown,
   ChevronUp,
+  Crown,
   Factory,
   Home,
   Play,
@@ -15,6 +17,7 @@ import {
   Trash2,
   Trees,
   Users,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react';
@@ -24,6 +27,7 @@ import {
   FURNITURE_CATALOG,
   FURNITURE_LIST,
   GOOD_META,
+  SKILL_META,
   getHouseInteriorSize,
   getHouseNextExpansion,
 } from '../data/catalog';
@@ -40,6 +44,7 @@ const TABS: Array<{ id: BuildingCategory; label: string; shortLabel: string; ico
 export const BuildMenu: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const treasury = useGameStore((s) => s.treasury);
+  const townControlMode = useGameStore((s) => s.townControlMode ?? 'ai');
   const buildToolType = useGameStore((s) => s.buildToolType);
   const buildRotation = useGameStore((s) => s.buildRotation);
   const pendingBuildPlacement = useGameStore((s) => s.pendingBuildPlacement);
@@ -56,6 +61,7 @@ export const BuildMenu: React.FC = () => {
   const setPendingBuildPlacement = useGameStore((s) => s.setPendingBuildPlacement);
   const confirmPendingBuildPlacement = useGameStore((s) => s.confirmPendingBuildPlacement);
   const setMode = useGameStore((s) => s.setMode);
+  const setTownControlMode = useGameStore((s) => s.setTownControlMode);
   const exitInterior = useGameStore((s) => s.exitInterior);
   const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
   const setFurnitureTool = useGameStore((s) => s.setFurnitureTool);
@@ -142,6 +148,17 @@ export const BuildMenu: React.FC = () => {
     );
     const houseSize = getHouseInteriorSize(b);
     const nextExpansion = getHouseNextExpansion(b);
+    const residents = sims.filter((s) => s.homeBuildingId === b.id);
+    const payerPool: typeof sims = [];
+    if (activeSim) payerPool.push(activeSim);
+    for (const r of residents) {
+      if (!payerPool.some((p) => p.id === r.id)) payerPool.push(r);
+    }
+    const householdBudget =
+      payerPool.length > 0
+        ? payerPool.reduce((sum, s) => sum + Math.max(0, s.wallet), 0)
+        : treasury;
+    const payerName = payerPool.length > 0 ? payerPool[0].name.split(' ')[0] : 'Tesorería';
     const visibleFurniture =
       furnTab === 'all' ? FURNITURE_LIST : FURNITURE_LIST.filter((f) => f.category === furnTab);
     const pendingFurnMeta = pendingFurniturePlacement
@@ -205,13 +222,20 @@ export const BuildMenu: React.FC = () => {
               <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 shrink-0">
                 Confort +{totalComfort}
               </span>
+              <span
+                title="Los objetos y ampliaciones de la casa se pagan desde la cartera personal del Baski (o del hogar)"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-extrabold bg-amber-500/20 text-amber-200 border border-amber-400/40 shrink-0"
+              >
+                <Wallet className="w-3 h-3 text-amber-300" />
+                {payerName}: €{Math.round(householdBudget).toLocaleString('es-ES')}
+              </span>
 
               {nextExpansion ? (
                 <button
                   type="button"
                   onClick={() => expandHouse(b.id)}
-                  disabled={treasury < nextExpansion.cost}
-                  title={`${nextExpansion.label}: amplía a ${nextExpansion.newAreaSqm} m² y +1 residente`}
+                  disabled={householdBudget < nextExpansion.cost}
+                  title={`${nextExpansion.label}: amplía a ${nextExpansion.newAreaSqm} m² y +1 residente (paga ${payerName})`}
                   className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-45 border border-emerald-400/50 text-emerald-200 text-[11px] font-extrabold transition cursor-pointer shrink-0"
                 >
                   <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-300" />
@@ -273,10 +297,10 @@ export const BuildMenu: React.FC = () => {
                 <div className="flex items-center gap-1 bg-slate-900/70 p-0.5 rounded-xl border border-slate-800 text-[11px] overflow-x-auto no-scrollbar">
                   {(
                     [
-                      { id: 'all', label: 'Todos (16)' },
+                      { id: 'all', label: `Todos (${FURNITURE_LIST.length})` },
                       { id: 'descanso', label: 'Descanso' },
                       { id: 'cocina_bano', label: 'Cocina/Baño' },
-                      { id: 'ocio', label: 'Ocio' },
+                      { id: 'ocio', label: 'Ocio/Skills' },
                       { id: 'lujo', label: 'Lujo/Fit' },
                     ] as const
                   ).map((c) => (
@@ -299,10 +323,12 @@ export const BuildMenu: React.FC = () => {
               <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                 {visibleFurniture.map((item) => {
                   const active = furnitureToolType === item.type;
+                  const canAfford = householdBudget >= item.cost;
+                  const skillBadge = item.trainsSkill ? SKILL_META[item.trainsSkill] : null;
                   return (
                     <div
                       key={item.type}
-                      className={`shrink-0 w-40 sm:w-44 rounded-xl p-2 border transition flex flex-col justify-between gap-1.5 ${
+                      className={`shrink-0 w-44 sm:w-48 rounded-xl p-2 border transition flex flex-col justify-between gap-1.5 ${
                         active
                           ? 'bg-amber-500/20 border-amber-400 shadow-lg shadow-amber-500/15'
                           : 'bg-slate-900/75 border-slate-700/60 hover:border-slate-500'
@@ -311,9 +337,23 @@ export const BuildMenu: React.FC = () => {
                       <div>
                         <div className="flex items-center justify-between gap-1">
                           <span className="font-semibold text-xs text-white truncate">{item.name}</span>
-                          <span className="text-[11px] font-bold text-emerald-400">€{item.cost}</span>
+                          <span className={`text-[11px] font-bold shrink-0 ${canAfford ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            €{item.cost}
+                          </span>
                         </div>
                         <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-2">{item.description}</p>
+                        {skillBadge && (
+                          <span
+                            className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold border"
+                            style={{
+                              color: skillBadge.color,
+                              borderColor: `${skillBadge.color}45`,
+                              backgroundColor: `${skillBadge.color}15`,
+                            }}
+                          >
+                            {skillBadge.icon} Entrena {skillBadge.label}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-1">
                         <button
@@ -436,6 +476,22 @@ export const BuildMenu: React.FC = () => {
       )}
 
       <div className="pointer-events-auto glass-panel rounded-2xl p-2.5 sm:p-3 w-full max-w-5xl flex flex-col gap-2">
+        {townControlMode === 'ai' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/35 text-xs">
+            <span className="flex items-center gap-1.5 text-sky-200">
+              <Bot className="w-4 h-4 text-emerald-400 shrink-0" />
+              La <b>IA Alcaldesa</b> construye la ciudad automáticamente. Activa <b>Admin Manual</b> para colocar edificios tú mismo.
+            </span>
+            <button
+              type="button"
+              onClick={() => setTownControlMode('admin')}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold cursor-pointer shrink-0"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              Tomar Control Admin
+            </button>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1 bg-slate-900/70 p-1 rounded-xl border border-slate-700/50 overflow-x-auto no-scrollbar">
             {TABS.map((t) => (

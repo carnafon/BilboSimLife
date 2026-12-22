@@ -1,5 +1,9 @@
 export type GameMode = 'life' | 'town' | 'build' | 'interior';
 
+export type BuildingVisionMode = 'auto' | 'cutaway' | 'exterior';
+
+export type TownControlMode = 'ai' | 'admin';
+
 export type BuildingCategory = 'residential' | 'shop' | 'industry' | 'civic' | 'infrastructure';
 
 export type GoodType = 'food' | 'goods' | 'tech' | 'energy';
@@ -24,7 +28,8 @@ export type SimActivity =
   | 'playing_music'
   | 'gaming'
   | 'reading'
-  | 'coffee';
+  | 'coffee'
+  | 'tinkering';
 
 export type LifeStage = 'child' | 'teen' | 'adult' | 'elder';
 
@@ -85,11 +90,16 @@ export interface BaskiCustomProfile {
   appearance: SimAppearance;
 }
 
+export type SkillKey = 'logic' | 'fitness' | 'mechanics' | 'culinary' | 'charisma' | 'commerce';
+
 export interface SimSkills {
-  culinary: number;     // 0..10
-  commerce: number;     // 0..10
-  engineering: number;  // 0..10
-  charisma: number;     // 0..10
+  culinary: number;     // 0..10 (Cocina)
+  commerce: number;     // 0..10 (Comercio)
+  engineering: number;  // 0..10 (alias legacy de Mecánica)
+  charisma: number;     // 0..10 (Carisma)
+  logic?: number;       // 0..10 (Lógica)
+  fitness?: number;     // 0..10 (Físico)
+  mechanics?: number;   // 0..10 (Mecánica)
 }
 
 export interface Sim {
@@ -126,6 +136,8 @@ export interface Sim {
   mood: number; // computed 0..100
   autonomous: boolean;
   insideHomeSlot?: string; // furniture slot id when visible inside building
+  mountY?: number; // vertical mount offset when fused onto an object (bed, treadmill, sofa, jacuzzi...)
+  mountedFurnitureType?: FurnitureType | null;
   ownerPlayerId?: string;
   ownerPlayerName?: string;
   ownerColor?: string;
@@ -148,6 +160,7 @@ export type FurnitureType =
   | 'easel'
   | 'guitar'
   | 'treadmill'
+  | 'workbench'
   | 'fireplace'
   | 'plant';
 
@@ -176,6 +189,8 @@ export interface FurnitureCatalogItem {
   footprintW: number;
   /** Physical footprint depth in meters (Z axis at rotation 0) */
   footprintD: number;
+  /** Optional skill trained while using this object */
+  trainsSkill?: SkillKey;
 }
 
 export type BuildingTypeId =
@@ -293,10 +308,17 @@ export interface GameStateData {
   deliveries: DeliveryJob[];
   townStorage: Record<GoodType, number>;
   economyHistory: EconomySnapshot[];
+  /** Town governance: autonomous AI Mayor by default unless a human Admin takes over */
+  townControlMode?: TownControlMode;
+  townAdminName?: string | null;
+  /** Unlocked map grid sectors ("sx,sz"), starting with ["0,0"] */
+  unlockedSectors?: string[];
   dailyStats: {
     shopRevenue: number;
     industryExportRevenue: number;
     taxIncome: number;
+    baskiTaxIncome?: number;
+    sectorTaxPaid?: number;
     upkeepPaid: number;
     itemsSold: number;
     goodsProduced: number;

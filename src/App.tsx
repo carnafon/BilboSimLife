@@ -2,9 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ScreenPopupItem, WorldEngine } from './engine/WorldEngine';
 import { TopBar } from './components/TopBar';
 import { SimPanel } from './components/SimPanel';
+import { MayorBar } from './components/MayorBar';
 import { BuildMenu } from './components/BuildMenu';
 import { InspectorPanel } from './components/InspectorPanel';
 import { EconomyModal } from './components/EconomyModal';
+import { SkillsModal } from './components/SkillsModal';
+import { MapExpansionModal } from './components/MapExpansionModal';
 import { SaveLoadModal } from './components/SaveLoadModal';
 import { ToastNotifications } from './components/ToastNotifications';
 import { WelcomeOverlay } from './components/WelcomeOverlay';
@@ -72,10 +75,13 @@ export function App() {
       <InspectorPanel />
       <MultiplayerChat />
       <SimPanel />
+      <MayorBar />
       <BuildMenu />
 
       {/* Modals & Welcome */}
       <EconomyModal />
+      <SkillsModal />
+      <MapExpansionModal />
       <SaveLoadModal />
       <ServerBrowserModal />
       <AuthModal />

@@ -298,7 +298,7 @@ export function createInitialGameState(): GameStateData {
       activityLabel: 'Paseando frente a la panadería',
       activityTimer: 0,
       needs: { energy: 86, hunger: 74, hygiene: 90, fun: 78, social: 72, comfort: 84 },
-      skills: { culinary: 5, commerce: 4, engineering: 1, charisma: 4 },
+      skills: { culinary: 5, commerce: 4, engineering: 1, charisma: 4, logic: 3, fitness: 3, mechanics: 1 },
       appearance: {
         skinColor: '#e8be9e',
         hairColor: '#3b2314',
@@ -342,7 +342,7 @@ export function createInitialGameState(): GameStateData {
       activityLabel: 'Listo para ir al polígono',
       activityTimer: 0,
       needs: { energy: 82, hunger: 68, hygiene: 85, fun: 72, social: 75, comfort: 80 },
-      skills: { culinary: 2, commerce: 2, engineering: 6, charisma: 3 },
+      skills: { culinary: 2, commerce: 2, engineering: 6, charisma: 3, logic: 5, fitness: 4, mechanics: 6 },
       appearance: {
         skinColor: '#dfb18d',
         hairColor: '#1f1a17',
@@ -386,7 +386,7 @@ export function createInitialGameState(): GameStateData {
       activityLabel: 'Disfrutando de la Plaza',
       activityTimer: 0,
       needs: { energy: 88, hunger: 80, hygiene: 92, fun: 82, social: 78, comfort: 86 },
-      skills: { culinary: 3, commerce: 6, engineering: 2, charisma: 6 },
+      skills: { culinary: 3, commerce: 6, engineering: 2, charisma: 6, logic: 4, fitness: 3, mechanics: 2 },
       appearance: {
         skinColor: '#f1ccb0',
         hairColor: '#7c4a21',
@@ -421,7 +421,7 @@ export function createInitialGameState(): GameStateData {
       activityLabel: 'Tomando aire fresco',
       activityTimer: 0,
       needs: { energy: 78, hunger: 72, hygiene: 80, fun: 69, social: 66, comfort: 76 },
-      skills: { culinary: 3, commerce: 3, engineering: 5, charisma: 4 },
+      skills: { culinary: 3, commerce: 3, engineering: 5, charisma: 4, logic: 3, fitness: 5, mechanics: 5 },
       appearance: {
         skinColor: '#d4a17e',
         hairColor: '#4a3728',
@@ -457,7 +457,7 @@ export function createInitialGameState(): GameStateData {
       activityLabel: 'De compras por la avenida',
       activityTimer: 0,
       needs: { energy: 84, hunger: 65, hygiene: 88, fun: 74, social: 70, comfort: 82 },
-      skills: { culinary: 4, commerce: 4, engineering: 1, charisma: 5 },
+      skills: { culinary: 4, commerce: 4, engineering: 1, charisma: 5, logic: 3, fitness: 3, mechanics: 1 },
       appearance: {
         skinColor: '#edc4a6',
         hairColor: '#1c1917',
@@ -492,7 +492,7 @@ export function createInitialGameState(): GameStateData {
       activityLabel: 'Saliendo de casa',
       activityTimer: 0,
       needs: { energy: 80, hunger: 70, hygiene: 82, fun: 70, social: 64, comfort: 78 },
-      skills: { culinary: 3, commerce: 2, engineering: 4, charisma: 3 },
+      skills: { culinary: 3, commerce: 2, engineering: 4, charisma: 3, logic: 2, fitness: 4, mechanics: 4 },
       appearance: {
         skinColor: '#c9936d',
         hairColor: '#52525b',
@@ -538,10 +538,15 @@ export function createInitialGameState(): GameStateData {
         happiness: 80,
       },
     ],
+    townControlMode: 'ai',
+    townAdminName: null,
+    unlockedSectors: ['0,0'],
     dailyStats: {
       shopRevenue: 0,
       industryExportRevenue: 0,
       taxIncome: 0,
+      baskiTaxIncome: 0,
+      sectorTaxPaid: 0,
       upkeepPaid: 0,
       itemsSold: 0,
       goodsProduced: 0,

@@ -5,6 +5,8 @@ import {
   FurnitureItem,
   FurnitureType,
   GoodType,
+  SimSkills,
+  SkillKey,
 } from '../types/game';
 
 export const CELL_SIZE = 4; // 4 meters per grid tile
@@ -12,6 +14,101 @@ export const GRID_MIN_X = -13;
 export const GRID_MAX_X = 13;
 export const GRID_MIN_Z = -12;
 export const GRID_MAX_Z = 12;
+
+export const SECTOR_W_CELLS = GRID_MAX_X - GRID_MIN_X + 1; // 27 cells = 108m
+export const SECTOR_D_CELLS = GRID_MAX_Z - GRID_MIN_Z + 1; // 25 cells = 100m
+export const SECTOR_WORLD_W = SECTOR_W_CELLS * CELL_SIZE;  // 108m
+export const SECTOR_WORLD_D = SECTOR_D_CELLS * CELL_SIZE;  // 100m
+export const DEFAULT_UNLOCKED_SECTORS = ['0,0'];
+
+export interface MapSectorDef {
+  sx: number;
+  sz: number;
+  key: string;
+  name: string;
+  subtitle: string;
+  hasRiver: boolean;
+}
+
+export const MAP_SECTORS: MapSectorDef[] = [
+  { sx: -1, sz: -1, key: '-1,-1', name: 'Deusto Alto', subtitle: 'Colinas residenciales y campus', hasRiver: false },
+  { sx: 0, sz: -1, key: '0,-1', name: 'Artxanda Norte', subtitle: 'Ensanche residencial panorámico', hasRiver: false },
+  { sx: 1, sz: -1, key: '1,-1', name: 'Begoña', subtitle: 'Barrio histórico y comercios', hasRiver: false },
+  { sx: -1, sz: 0, key: '-1,0', name: 'Zorrozaurre Oeste', subtitle: 'Ribera de La Ría con puente oeste', hasRiver: true },
+  { sx: 0, sz: 0, key: '0,0', name: 'Centro · La Ría', subtitle: 'Núcleo fundacional de BilboSim', hasRiver: true },
+  { sx: 1, sz: 0, key: '1,0', name: 'Bolueta Este', subtitle: 'Ribera este con puente industrial', hasRiver: true },
+  { sx: -1, sz: 1, key: '-1,1', name: 'Zorrotza Industrial', subtitle: 'Polígono logístico suroeste', hasRiver: false },
+  { sx: 0, sz: 1, key: '0,1', name: 'Polígono Pagasarri', subtitle: 'Gran ampliación industrial sur', hasRiver: false },
+  { sx: 1, sz: 1, key: '1,1', name: 'Miribilla Sur', subtitle: 'Parque energético y talleres', hasRiver: false },
+];
+
+export const SKILL_META: Record<
+  SkillKey,
+  { label: string; icon: string; color: string; description: string; trainedBy: string }
+> = {
+  logic: {
+    label: 'Lógica',
+    icon: '🧠',
+    color: '#38bdf8',
+    description: 'Aumenta ingresos tecnológicos y acelera el aprendizaje de otras habilidades.',
+    trainedBy: 'Librería Clásica, Setup Gaming RGB',
+  },
+  fitness: {
+    label: 'Físico',
+    icon: '💪',
+    color: '#10b981',
+    description: 'Reduce el cansancio diario (-35% gasto de energía) y mejora la vitalidad.',
+    trainedBy: 'Cinta de Correr Fitness',
+  },
+  mechanics: {
+    label: 'Mecánica',
+    icon: '🔧',
+    color: '#f59e0b',
+    description: 'Aumenta salario industrial, producción en fábricas y valor de inventos caseros.',
+    trainedBy: 'Banco de Mecánica, Fábricas y Talleres',
+  },
+  culinary: {
+    label: 'Cocina',
+    icon: '🍳',
+    color: '#fb923c',
+    description: 'Las comidas caseras sacian mucho más y sube el sueldo en hostelería y panaderías.',
+    trainedBy: 'Cocina Equipada, Cafetera Barista',
+  },
+  charisma: {
+    label: 'Carisma',
+    icon: '🎸',
+    color: '#ec4899',
+    description: 'Acelera amistades y romances, y multiplica el precio de venta de tus cuadros.',
+    trainedBy: 'Guitarra, Caballete de Pintura, Socializar',
+  },
+  commerce: {
+    label: 'Comercio',
+    icon: '🛍️',
+    color: '#a855f7',
+    description: 'Mejora el salario en tiendas y genera propinas/ventas extra en el comercio local.',
+    trainedBy: 'Trabajar en Tiendas y Comprar',
+  },
+};
+
+export const SKILL_KEYS: SkillKey[] = ['logic', 'fitness', 'mechanics', 'culinary', 'charisma', 'commerce'];
+
+export function getSimSkillValue(skills: SimSkills | undefined, key: SkillKey): number {
+  if (!skills) return 1;
+  switch (key) {
+    case 'logic':
+      return skills.logic ?? Math.max(1, Math.round(((skills.engineering ?? 2) + (skills.commerce ?? 2)) / 2));
+    case 'fitness':
+      return skills.fitness ?? 2;
+    case 'mechanics':
+      return skills.mechanics ?? skills.engineering ?? 2;
+    case 'culinary':
+      return skills.culinary ?? 2;
+    case 'charisma':
+      return skills.charisma ?? 2;
+    case 'commerce':
+      return skills.commerce ?? 2;
+  }
+}
 
 export const GOOD_META: Record<
   GoodType,
@@ -346,13 +443,14 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#e2e8f0',
     footprintW: 2.96,
     footprintD: 0.82,
+    trainsSkill: 'culinary',
   },
   coffee_bar: {
     type: 'coffee_bar',
     name: 'Cafetera Espresso Barista',
     actionLabel: 'Tomar café espresso',
     category: 'cocina_bano',
-    description: 'Chute rápido de Energía y ánimo para empezar la mañana.',
+    description: 'Chute rápido de Energía, ánimo y un toque de Cocina.',
     cost: 230,
     comfortBonus: 8,
     needRestored: 'energy',
@@ -361,6 +459,7 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#92400e',
     footprintW: 1.2,
     footprintD: 0.68,
+    trainsSkill: 'culinary',
   },
   dining_table: {
     type: 'dining_table',
@@ -427,7 +526,7 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     name: 'Setup Gaming RGB',
     actionLabel: 'Jugar online',
     category: 'ocio',
-    description: 'PC gamer con doble monitor: sube Diversión e Ingeniería al máximo.',
+    description: 'PC gamer con doble monitor: sube Diversión y entrena Lógica al máximo.',
     cost: 620,
     comfortBonus: 15,
     needRestored: 'fun',
@@ -436,13 +535,14 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#a855f7',
     footprintW: 1.84,
     footprintD: 1.28,
+    trainsSkill: 'logic',
   },
   bookshelf: {
     type: 'bookshelf',
     name: 'Librería Clásica',
-    actionLabel: 'Leer un libro',
+    actionLabel: 'Estudiar y leer',
     category: 'ocio',
-    description: 'Fomenta la lectura y sube habilidades intelectuales.',
+    description: 'Fomenta la lectura y entrena la habilidad de Lógica rápidamente.',
     cost: 210,
     comfortBonus: 9,
     needRestored: 'fun',
@@ -451,6 +551,7 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#92400e',
     footprintW: 1.34,
     footprintD: 0.5,
+    trainsSkill: 'logic',
   },
   easel: {
     type: 'easel',
@@ -466,6 +567,7 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#f97316',
     footprintW: 1.0,
     footprintD: 0.86,
+    trainsSkill: 'charisma',
   },
   guitar: {
     type: 'guitar',
@@ -481,13 +583,14 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#eab308',
     footprintW: 1.12,
     footprintD: 0.58,
+    trainsSkill: 'charisma',
   },
   treadmill: {
     type: 'treadmill',
     name: 'Cinta de Correr Fitness',
-    actionLabel: 'Entrenar cardio',
+    actionLabel: 'Correr en cinta',
     category: 'lujo',
-    description: 'Mantén en forma a tu Baski: sube Diversión y mejora su vitalidad.',
+    description: 'Corre sobre la cinta para entrenar Físico, resistencia y vitalidad.',
     cost: 490,
     comfortBonus: 12,
     needRestored: 'fun',
@@ -496,6 +599,23 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#10b981',
     footprintW: 0.92,
     footprintD: 1.9,
+    trainsSkill: 'fitness',
+  },
+  workbench: {
+    type: 'workbench',
+    name: 'Banco de Mecánica y Bricolaje',
+    actionLabel: 'Fabricar / Reparar (+€)',
+    category: 'ocio',
+    description: 'Entrena Mecánica con herramientas reales y vende inventos caseros por euros.',
+    cost: 360,
+    comfortBonus: 11,
+    needRestored: 'fun',
+    restoreRate: 26,
+    activity: 'tinkering',
+    color: '#f59e0b',
+    footprintW: 1.72,
+    footprintD: 0.82,
+    trainsSkill: 'mechanics',
   },
   plant: {
     type: 'plant',
@@ -775,6 +895,179 @@ export function getFurnitureInteractionSpot(
   };
 }
 
+/**
+ * Computes the natural mounted / fused pose when a Baski actively USES an object
+ * (e.g., running ON the treadmill belt, lying ON the bed mattress, sitting ON the sofa/gaming chair,
+ * soaking IN the jacuzzi water, standing IN the shower cabin).
+ * Returns { mounted: false } for objects used while standing cleanly in front of them.
+ */
+export function getFurnitureMountPose(
+  b: FurnishedHouseLike,
+  item: { id: string; type: FurnitureType; localX: number; localZ: number; rotation: number },
+): {
+  mounted: boolean;
+  localX: number;
+  localZ: number;
+  mountY: number;
+  faceLocalAngle: number;
+} {
+  const cos = Math.cos(item.rotation);
+  const sin = Math.sin(item.rotation);
+  const toHouseLocal = (px: number, pz: number) => ({
+    localX: item.localX + px * cos + pz * sin,
+    localZ: item.localZ - px * sin + pz * cos,
+  });
+
+  switch (item.type) {
+    case 'treadmill': {
+      // Stand & run directly on top of the treadmill belt facing the console (-Z in item local)
+      const pt = toHouseLocal(0, 0.14);
+      return { mounted: true, localX: pt.localX, localZ: pt.localZ, mountY: 0.34, faceLocalAngle: item.rotation + Math.PI };
+    }
+    case 'bed': {
+      // Lie horizontally on the mattress with head resting on the pillows (-Z in item local)
+      const pt = toHouseLocal(0, 0.72);
+      return { mounted: true, localX: pt.localX, localZ: pt.localZ, mountY: 0.74, faceLocalAngle: item.rotation };
+    }
+    case 'sofa': {
+      // Sit naturally on the sofa cushion facing forward (+Z over coffee table)
+      const pt = toHouseLocal(0, -0.22);
+      return { mounted: true, localX: pt.localX, localZ: pt.localZ, mountY: 0.28, faceLocalAngle: item.rotation };
+    }
+    case 'gaming_pc': {
+      // Sit on the RGB gaming chair facing the dual monitors (-Z)
+      const pt = toHouseLocal(0, 0.32);
+      return { mounted: true, localX: pt.localX, localZ: pt.localZ, mountY: 0.28, faceLocalAngle: item.rotation + Math.PI };
+    }
+    case 'dining_table': {
+      // Sit on the oak chair facing the table (+X)
+      const pt = toHouseLocal(-0.78, 0);
+      return { mounted: true, localX: pt.localX, localZ: pt.localZ, mountY: 0.28, faceLocalAngle: item.rotation + Math.PI / 2 };
+    }
+    case 'jacuzzi': {
+      // Relax submerged in the warm bubbling spa water
+      const pt = toHouseLocal(0, 0);
+      return { mounted: true, localX: pt.localX, localZ: pt.localZ, mountY: 0.36, faceLocalAngle: item.rotation };
+    }
+    case 'shower': {
+      // Step inside the glass spa shower tray
+      const pt = toHouseLocal(0, 0);
+      return { mounted: true, localX: pt.localX, localZ: pt.localZ, mountY: 0.32, faceLocalAngle: item.rotation };
+    }
+    default: {
+      const stand = getFurnitureInteractionSpot(b, item);
+      return {
+        mounted: false,
+        localX: stand.localX,
+        localZ: stand.localZ,
+        mountY: 0.24,
+        faceLocalAngle: stand.faceLocalAngle,
+      };
+    }
+  }
+}
+
+/** Map Sector helpers for expandable Bilbao Valley grid (3x3 sectors, each 27x25 cells) */
+export function getSectorKey(sx: number, sz: number): string {
+  return `${sx},${sz}`;
+}
+
+export function parseSectorKey(key: string): { sx: number; sz: number } {
+  const [sxStr, szStr] = key.split(',');
+  return { sx: Number(sxStr) || 0, sz: Number(szStr) || 0 };
+}
+
+export function normalizeUnlockedSectors(sectors?: string[]): string[] {
+  const set = new Set<string>(['0,0']);
+  if (Array.isArray(sectors)) {
+    for (const key of sectors) {
+      if (MAP_SECTORS.some((m) => m.key === key)) set.add(key);
+    }
+  }
+  return Array.from(set);
+}
+
+export function getSectorGridBounds(sx: number, sz: number) {
+  return {
+    minGx: sx * SECTOR_W_CELLS + GRID_MIN_X,
+    maxGx: sx * SECTOR_W_CELLS + GRID_MAX_X,
+    minGz: sz * SECTOR_D_CELLS + GRID_MIN_Z,
+    maxGz: sz * SECTOR_D_CELLS + GRID_MAX_Z,
+  };
+}
+
+export function isCellInUnlockedSectors(gx: number, gz: number, unlockedSectors?: string[]): boolean {
+  const unlocked = normalizeUnlockedSectors(unlockedSectors);
+  for (const key of unlocked) {
+    const { sx, sz } = parseSectorKey(key);
+    const b = getSectorGridBounds(sx, sz);
+    if (gx >= b.minGx && gx <= b.maxGx && gz >= b.minGz && gz <= b.maxGz) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isSectorAdjacentToUnlocked(sx: number, sz: number, unlockedSectors?: string[]): boolean {
+  const unlocked = new Set(normalizeUnlockedSectors(unlockedSectors));
+  if (unlocked.has(getSectorKey(sx, sz))) return false;
+  const neighbors = [
+    getSectorKey(sx - 1, sz),
+    getSectorKey(sx + 1, sz),
+    getSectorKey(sx, sz - 1),
+    getSectorKey(sx, sz + 1),
+  ];
+  return neighbors.some((k) => unlocked.has(k));
+}
+
+export function getUnlockedWorldBounds(unlockedSectors?: string[]): {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+} {
+  const unlocked = normalizeUnlockedSectors(unlockedSectors);
+  let minGx = GRID_MIN_X;
+  let maxGx = GRID_MAX_X;
+  let minGz = GRID_MIN_Z;
+  let maxGz = GRID_MAX_Z;
+  for (const key of unlocked) {
+    const { sx, sz } = parseSectorKey(key);
+    const b = getSectorGridBounds(sx, sz);
+    if (b.minGx < minGx) minGx = b.minGx;
+    if (b.maxGx > maxGx) maxGx = b.maxGx;
+    if (b.minGz < minGz) minGz = b.minGz;
+    if (b.maxGz > maxGz) maxGz = b.maxGz;
+  }
+  return {
+    minX: minGx * CELL_SIZE - CELL_SIZE / 2,
+    maxX: maxGx * CELL_SIZE + CELL_SIZE / 2,
+    minZ: minGz * CELL_SIZE - CELL_SIZE / 2,
+    maxZ: maxGz * CELL_SIZE + CELL_SIZE / 2,
+  };
+}
+
+/** Progressive purchase price per additional map sector */
+export function getSectorPurchaseCost(extraSectorCount: number): number {
+  return 3200 + Math.max(0, extraSectorCount) * 2200;
+}
+
+/** Progressive daily territorial tax paid by City Hall per extra sector (prevents unchecked sprawl!) */
+export function getExtraSectorsDailyTax(extraSectorCount: number): number {
+  const n = Math.max(0, Math.floor(extraSectorCount));
+  if (n <= 0) return 0;
+  return Math.round(n * (260 + n * 110));
+}
+
+/** Active bridge X world coordinates across La Ría (base bridges + unlocked West/East river sectors) */
+export function getActiveBridgeXs(unlockedSectors?: string[]): number[] {
+  const unlocked = new Set(normalizeUnlockedSectors(unlockedSectors));
+  const xs = [0, 28];
+  if (unlocked.has('-1,0')) xs.push(-SECTOR_W_CELLS * CELL_SIZE); // -108m
+  if (unlocked.has('1,0')) xs.push(SECTOR_W_CELLS * CELL_SIZE);   // +108m
+  return xs;
+}
+
 /** Helper: converts a building's grid top-left + footprint to its exact world center */
 export function getBuildingWorldCenter(
   gx: number,
@@ -820,18 +1113,52 @@ export function isRiverOrQuayCell(gx: number, gz: number): boolean {
   return false;
 }
 
-/** Pre-built main town road grid check */
-export function isBuiltInRoadCell(gx: number, gz: number): boolean {
-  // North bank main avenues
-  if ((gz === -1 || gz === -7) && gx >= -12 && gx <= 12) return true;
-  // South bank industrial avenues
-  if (gz === 5 && gx >= -12 && gx <= 12) return true;
-  if (gz === 10 && gx >= -8 && gx <= 10) return true;
-  // Cross streets north
-  if ((gx === -6 || gx === 0 || gx === 7) && gz >= -11 && gz <= -1) return true;
-  // Bridges over quay & river at gx = 0 and gx = 7
-  if ((gx === 0 || gx === 7) && gz >= 0 && gz <= 4) return true;
-  // Cross streets south
-  if ((gx === -6 || gx === 0 || gx === 7) && gz >= 5 && gz <= 10) return true;
+/** Pre-built main town road grid check (extends cleanly into unlocked map sectors!) */
+export function isBuiltInRoadCell(gx: number, gz: number, unlockedSectors?: string[]): boolean {
+  // Base sector (0,0) avenues & bridges
+  if (gx >= GRID_MIN_X && gx <= GRID_MAX_X && gz >= GRID_MIN_Z && gz <= GRID_MAX_Z) {
+    // North bank main avenues
+    if ((gz === -1 || gz === -7) && gx >= -12 && gx <= 12) return true;
+    // South bank industrial avenues
+    if (gz === 5 && gx >= -12 && gx <= 12) return true;
+    if (gz === 10 && gx >= -8 && gx <= 10) return true;
+    // Cross streets north
+    if ((gx === -6 || gx === 0 || gx === 7) && gz >= -11 && gz <= -1) return true;
+    // Bridges over quay & river at gx = 0 and gx = 7
+    if ((gx === 0 || gx === 7) && gz >= 0 && gz <= 4) return true;
+    // Cross streets south
+    if ((gx === -6 || gx === 0 || gx === 7) && gz >= 5 && gz <= 10) return true;
+    // Seamless avenue connectors to unlocked adjacent sectors
+    const unlocked = new Set(normalizeUnlockedSectors(unlockedSectors));
+    if (unlocked.has('-1,0') && gx === -13 && (gz === -1 || gz === -7 || gz === 5)) return true;
+    if (unlocked.has('1,0') && gx === 13 && (gz === -1 || gz === -7 || gz === 5)) return true;
+    if (unlocked.has('0,-1') && gz === -12 && (gx === -6 || gx === 0 || gx === 7)) return true;
+    if (unlocked.has('0,1') && (gz === 11 || gz === 12) && (gx === -6 || gx === 0 || gx === 7)) return true;
+    return false;
+  }
+
+  // Unlocked expansion sectors (sx, sz)
+  if (!unlockedSectors || unlockedSectors.length <= 1) return false;
+  for (const key of normalizeUnlockedSectors(unlockedSectors)) {
+    if (key === '0,0') continue;
+    const { sx, sz } = parseSectorKey(key);
+    const b = getSectorGridBounds(sx, sz);
+    if (gx < b.minGx || gx > b.maxGx || gz < b.minGz || gz > b.maxGz) continue;
+
+    const cx = sx * SECTOR_W_CELLS;
+    const cz = sz * SECTOR_D_CELLS;
+    if (sz === 0) {
+      // River-row sector (-1,0) or (1,0): continue main riverfront avenues + central bridge over La Ría!
+      if (gz === -1 || gz === -7 || gz === 5) return true;
+      if (gx === cx && gz >= -11 && gz <= 10) return true;
+      if ((gx === cx - 7 || gx === cx + 7) && ((gz >= -11 && gz <= -1) || (gz >= 5 && gz <= 10))) return true;
+    } else {
+      // North (sz = -1) or South (sz = 1) expansion sector: clean urban avenue cross + ring boulevards
+      if (gz === cz - 6 || gz === cz + 6) return true;
+      if (gx === cx || gx === cx - 6 || gx === cx + 7) return true;
+    }
+    return false;
+  }
+
   return false;
 }

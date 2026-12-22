@@ -10,6 +10,7 @@ import {
   RelationshipLink,
   Sim,
   SimActivity,
+  SkillKey,
 } from '../types/game';
 import { ClientAction } from '../types/multiplayer';
 import {
@@ -22,16 +23,30 @@ import {
   GRID_MIN_X,
   GRID_MIN_Z,
   INTERIOR_WALL_MARGIN,
+  MAP_SECTORS,
+  SKILL_META,
   canPlaceFurnitureAt,
   findFreeFurnitureSpot,
+  getActiveBridgeXs,
   getBuildingEntranceWorld,
   getBuildingWorldCenter,
+  getExtraSectorsDailyTax,
   getFurnitureHalfExtents,
   getFurnitureInteractionSpot,
+  getFurnitureMountPose,
   getHouseInteriorSize,
   getHouseNextExpansion,
+  getSectorGridBounds,
+  getSectorKey,
+  getSectorPurchaseCost,
+  getSimSkillValue,
+  getUnlockedWorldBounds,
   isBuiltInRoadCell,
+  isCellInUnlockedSectors,
   isRiverOrQuayCell,
+  isSectorAdjacentToUnlocked,
+  normalizeUnlockedSectors,
+  parseSectorKey,
 } from '../data/catalog';
 
 let uidSeq = 1;
@@ -77,6 +92,7 @@ export function buildBridgeAwareWaypoints(
   fromZ: number,
   toX: number,
   toZ: number,
+  unlockedSectors?: string[],
 ): Array<{ x: number; z: number }> {
   const riverNorthZ = -4;
   const riverSouthZ = 20;
@@ -89,7 +105,16 @@ export function buildBridgeAwareWaypoints(
     ];
   }
   const midX = (fromX + toX) / 2;
-  const bridgeX = Math.abs(midX - 0) <= Math.abs(midX - 28) ? 0 : 28;
+  const bridges = getActiveBridgeXs(unlockedSectors);
+  let bridgeX = bridges[0];
+  let bestDist = Math.abs(midX - bridgeX);
+  for (const bx of bridges) {
+    const d = Math.abs(midX - bx);
+    if (d < bestDist) {
+      bestDist = d;
+      bridgeX = bx;
+    }
+  }
   if (fromNorth && !toNorth) {
     return [
       { x: fromX, z: fromZ },
@@ -250,11 +275,10 @@ function getOutdoorSolidBoxes(buildings: Building[], ignoreBuildingId?: string |
   return boxes;
 }
 
-function isWaterBlocked(x: number, z: number): boolean {
+function isWaterBlocked(x: number, z: number, unlockedSectors?: string[]): boolean {
   if (z > 2.2 && z < 13.8) {
-    const onWestBridge = Math.abs(x - 0) <= 2.55;
-    const onEastBridge = Math.abs(x - 28) <= 2.55;
-    return !onWestBridge && !onEastBridge;
+    const bridges = getActiveBridgeXs(unlockedSectors);
+    return !bridges.some((bx) => Math.abs(x - bx) <= 2.55);
   }
   return false;
 }
@@ -265,11 +289,13 @@ function resolveOutdoorCollision(
   x: number,
   z: number,
   ignoreBuildingId?: string | null,
+  unlockedSectors?: string[],
 ): { x: number; z: number } {
-  let rx = clamp(x, -54, 54);
-  let rz = clamp(z, -50, 50);
+  const wb = getUnlockedWorldBounds(unlockedSectors);
+  let rx = clamp(x, wb.minX + 1.5, wb.maxX - 1.5);
+  let rz = clamp(z, wb.minZ + 1.5, wb.maxZ - 1.5);
 
-  if (isWaterBlocked(rx, rz)) {
+  if (isWaterBlocked(rx, rz, unlockedSectors)) {
     rz = rz < 8 ? 2.1 : 13.9;
   }
 
@@ -467,16 +493,18 @@ function routeOutdoorSegment(
   z1: number,
   x2: number,
   z2: number,
+  unlockedSectors?: string[],
 ): Array<{ x: number; z: number }> {
   if (!boxes.some((box) => segmentIntersectsAABB(x1, z1, x2, z2, box))) {
     return [{ x: x2, z: z2 }];
   }
 
   const step = 2.0;
-  const minX = -54;
-  const maxX = 54;
-  const minZ = -50;
-  const maxZ = 50;
+  const wb = getUnlockedWorldBounds(unlockedSectors);
+  const minX = Math.floor(wb.minX);
+  const maxX = Math.ceil(wb.maxX);
+  const minZ = Math.floor(wb.minZ);
+  const maxZ = Math.ceil(wb.maxZ);
   const cols = Math.round((maxX - minX) / step) + 1;
   const rows = Math.round((maxZ - minZ) / step) + 1;
 
@@ -497,7 +525,7 @@ function routeOutdoorSegment(
     if (idx === startIdx || idx === goalIdx) return false;
     const wx = toX(c);
     const wz = toZ(r);
-    if (isWaterBlocked(wx, wz)) return true;
+    if (isWaterBlocked(wx, wz, unlockedSectors)) return true;
     for (const box of boxes) {
       if (Math.abs(wx - box.cx) < box.hw && Math.abs(wz - box.cz) < box.hd) return true;
     }
@@ -582,13 +610,14 @@ function buildOutdoorObstacleWaypoints(
   toX: number,
   toZ: number,
   ignoreBuildingId?: string | null,
+  unlockedSectors?: string[],
 ): Array<{ x: number; z: number }> {
-  const safeGoal = resolveOutdoorCollision(buildings, toX, toZ, ignoreBuildingId);
-  const raw = buildBridgeAwareWaypoints(fromX, fromZ, safeGoal.x, safeGoal.z);
+  const safeGoal = resolveOutdoorCollision(buildings, toX, toZ, ignoreBuildingId, unlockedSectors);
+  const raw = buildBridgeAwareWaypoints(fromX, fromZ, safeGoal.x, safeGoal.z, unlockedSectors);
   const boxes = getOutdoorSolidBoxes(buildings, ignoreBuildingId);
   const result: Array<{ x: number; z: number }> = [];
   for (let i = 0; i < raw.length - 1; i++) {
-    const seg = routeOutdoorSegment(boxes, raw[i].x, raw[i].z, raw[i + 1].x, raw[i + 1].z);
+    const seg = routeOutdoorSegment(boxes, raw[i].x, raw[i].z, raw[i + 1].x, raw[i + 1].z, unlockedSectors);
     result.push(...seg);
   }
   return result;
@@ -671,10 +700,150 @@ export class AuthoritativeWorldSim {
   private walkQueues = new Map<string, SimWalkQueue>();
   private dispatchCooldown = 2.5;
   private ambientShopCooldown = 3.5;
+  private aiMayorCooldown = 14.0;
 
   constructor(initialState: GameStateData) {
     this.state = initialState;
+    this.hydrateDefaults();
     this.migrateLegacyResidentialPlots();
+  }
+
+  /** Ensures older PostgreSQL / localStorage saves have all newly introduced fields safely initialized */
+  private hydrateDefaults() {
+    this.state.unlockedSectors = normalizeUnlockedSectors(this.state.unlockedSectors);
+    this.state.townControlMode = this.state.townControlMode ?? 'ai';
+    if (this.state.townAdminName === undefined) this.state.townAdminName = null;
+    if (this.state.dailyStats.baskiTaxIncome === undefined) this.state.dailyStats.baskiTaxIncome = 0;
+    if (this.state.dailyStats.sectorTaxPaid === undefined) this.state.dailyStats.sectorTaxPaid = 0;
+
+    for (const sim of this.state.sims) {
+      const sk = sim.skills ?? { culinary: 2, commerce: 2, engineering: 2, charisma: 2 };
+      const mech = sk.mechanics ?? sk.engineering ?? 2;
+      const logic = sk.logic ?? Math.max(1, Math.round((mech + (sk.commerce ?? 2)) / 2));
+      const fit = sk.fitness ?? 2;
+      sim.skills = {
+        culinary: sk.culinary ?? 2,
+        commerce: sk.commerce ?? 2,
+        engineering: mech,
+        charisma: sk.charisma ?? 2,
+        logic,
+        fitness: fit,
+        mechanics: mech,
+      };
+    }
+  }
+
+  /** Smoothly steps a Baski off a mounted object (treadmill, bed, sofa, jacuzzi, shower) before walking */
+  private dismountSimIfMounted(sim: Sim) {
+    if (!sim.insideHomeSlot && !sim.mountedFurnitureType && sim.mountY === undefined) return;
+    if (sim.currentBuildingId && sim.insideHomeSlot) {
+      const b = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
+      if (b && BUILDING_CATALOG[b.typeId].category === 'residential') {
+        const furn = b.furniture.find((f) => f.id === sim.insideHomeSlot);
+        if (furn) {
+          const spot = getFurnitureInteractionSpot(b, furn);
+          const worldPt = localToBuildingWorld(b, spot.localX, spot.localZ);
+          sim.x = worldPt.x;
+          sim.z = worldPt.z;
+        }
+      }
+    }
+    sim.insideHomeSlot = undefined;
+    sim.mountY = undefined;
+    sim.mountedFurnitureType = null;
+  }
+
+  /** Trains one of the 6 Baski skills (0..10), syncing legacy engineering with mechanics and popping level-ups */
+  private trainSkill(sim: Sim, key: SkillKey, rawDelta: number, popups: FloatingPopup[]) {
+    if (rawDelta <= 0) return;
+    const logicBoost = 1 + getSimSkillValue(sim.skills, 'logic') * 0.035;
+    const delta = rawDelta * (key === 'logic' ? 1 : logicBoost);
+    const before = getSimSkillValue(sim.skills, key);
+    const after = clamp(before + delta, 0, 10);
+
+    if (key === 'mechanics') {
+      sim.skills.mechanics = after;
+      sim.skills.engineering = after;
+    } else {
+      sim.skills[key] = after;
+    }
+
+    if (Math.floor(after) > Math.floor(before)) {
+      const meta = SKILL_META[key];
+      popups.push({
+        id: uid('pop'),
+        x: sim.x,
+        y: 2.95,
+        z: sim.z,
+        text: `${meta.icon} ${meta.label} Nv.${Math.floor(after)}!`,
+        color: meta.color,
+        createdAt: Date.now(),
+      });
+    }
+  }
+
+  /**
+   * Charges home purchases (furniture, expansions) from the paying Baski's personal wallet
+   * (and co-residents' wallets in the same household if pooling for a large expansion).
+   */
+  private chargeHouseholdOrSim(
+    b: Building,
+    cost: number,
+    payerSimId?: string,
+  ): { ok: true; payerLabel: string; paidByTreasury: boolean } | { ok: false; error: string } {
+    const residents = this.state.sims.filter((s) => s.homeBuildingId === b.id);
+    const orderedPayers: Sim[] = [];
+    if (payerSimId) {
+      const chosen = this.state.sims.find((s) => s.id === payerSimId);
+      if (chosen) orderedPayers.push(chosen);
+    }
+    for (const r of residents) {
+      if (!orderedPayers.some((p) => p.id === r.id)) {
+        orderedPayers.push(r);
+      }
+    }
+
+    if (orderedPayers.length > 0) {
+      const available = orderedPayers.reduce((sum, s) => sum + Math.max(0, s.wallet), 0);
+      if (available < cost) {
+        const primary = orderedPayers[0];
+        return {
+          ok: false,
+          error: `${primary.name} (hogar: €${Math.round(available).toLocaleString('es-ES')}) necesita €${cost.toLocaleString('es-ES')}. ¡Envía a tu Baski a trabajar, pintar o fabricar!`,
+        };
+      }
+      let remaining = cost;
+      for (const payer of orderedPayers) {
+        if (remaining <= 0) break;
+        const take = Math.min(Math.max(0, payer.wallet), remaining);
+        payer.wallet = Math.round((payer.wallet - take) * 100) / 100;
+        remaining -= take;
+      }
+      return { ok: true, payerLabel: orderedPayers[0].name.split(' ')[0], paidByTreasury: false };
+    }
+
+    // Fallback for completely unoccupied model houses
+    if (this.state.treasury < cost) {
+      return { ok: false, error: `Faltan €${cost.toLocaleString('es-ES')} en tesorería.` };
+    }
+    this.state.treasury -= cost;
+    return { ok: true, payerLabel: 'Tesorería', paidByTreasury: true };
+  }
+
+  private refundHouseholdOrSim(b: Building, amount: number, payerSimId?: string) {
+    const payer =
+      (payerSimId ? this.state.sims.find((s) => s.id === payerSimId) : undefined) ??
+      this.state.sims.find((s) => s.homeBuildingId === b.id);
+    if (payer) {
+      payer.wallet = Math.round((payer.wallet + amount) * 100) / 100;
+    } else {
+      this.state.treasury += amount;
+    }
+  }
+
+  private isTownAdminAllowed(actor?: { playerId: string }): boolean {
+    if (actor?.playerId === 'ai_mayor') return true;
+    return (this.state.townControlMode ?? 'ai') === 'admin';
   }
 
   /**
@@ -759,15 +928,16 @@ export class AuthoritativeWorldSim {
     if (this.state.treasury < def.cost) {
       return { ok: false, reason: `Fondos insuficientes (€${def.cost})` };
     }
+    const unlocked = normalizeUnlockedSectors(this.state.unlockedSectors);
     const cells = getOccupiedCells(gx, gz, def.widthCells, def.depthCells);
     for (const c of cells) {
-      if (c.gx < GRID_MIN_X || c.gx > GRID_MAX_X || c.gz < GRID_MIN_Z || c.gz > GRID_MAX_Z) {
-        return { ok: false, reason: 'Fuera de límites del municipio' };
+      if (!isCellInUnlockedSectors(c.gx, c.gz, unlocked)) {
+        return { ok: false, reason: 'Cuadrícula bloqueada. Amplía el mapa desde Modo Poblado.' };
       }
       if (isRiverOrQuayCell(c.gx, c.gz)) {
         return { ok: false, reason: 'No se puede construir sobre La Ría o los muelles' };
       }
-      if (isBuiltInRoadCell(c.gx, c.gz)) {
+      if (isBuiltInRoadCell(c.gx, c.gz, unlocked)) {
         return { ok: false, reason: 'Parcela ocupada por una avenida principal' };
       }
     }
@@ -847,7 +1017,7 @@ export class AuthoritativeWorldSim {
       activityLabel: 'Recién conectado al servidor',
       activityTimer: 0,
       needs: { energy: 92, hunger: 85, hygiene: 92, fun: 86, social: 82, comfort: 88 },
-      skills: { culinary: 3, commerce: 3, engineering: 3, charisma: 4 },
+      skills: { culinary: 3, commerce: 3, engineering: 3, charisma: 4, logic: 3, fitness: 3, mechanics: 3 },
       appearance: customBaski?.appearance
         ? { ...customBaski.appearance }
         : {
@@ -885,6 +1055,12 @@ export class AuthoritativeWorldSim {
 
     switch (action.type) {
       case 'placeBuilding': {
+        if (!this.isTownAdminAllowed(actor)) {
+          return {
+            ok: false,
+            error: 'La IA Alcaldesa dirige el poblado. Activa "Admin Manual" en Modo Poblado para construir.',
+          };
+        }
         const check = this.canPlaceBuilding(action.typeId, action.gx, action.gz);
         if (!check.ok) return { ok: false, error: check.reason };
         const def = BUILDING_CATALOG[action.typeId];
@@ -943,6 +1119,12 @@ export class AuthoritativeWorldSim {
       }
 
       case 'upgradeBuilding': {
+        if (!this.isTownAdminAllowed(actor)) {
+          return {
+            ok: false,
+            error: 'Activa "Admin Manual" en Modo Poblado para mejorar edificios municipales.',
+          };
+        }
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         if (!b || b.level >= 3) return { ok: false, error: 'Nivel máximo alcanzado' };
         const def = BUILDING_CATALOG[b.typeId];
@@ -968,10 +1150,8 @@ export class AuthoritativeWorldSim {
         }
         const next = getHouseNextExpansion(b);
         if (!next) return { ok: false, error: 'Esta casa ya alcanzó su ampliación máxima.' };
-        if (this.state.treasury < next.cost) {
-          return { ok: false, error: `Faltan €${next.cost.toLocaleString('es-ES')} para ampliar la casa.` };
-        }
-        this.state.treasury -= next.cost;
+        const charge = this.chargeHouseholdOrSim(b, next.cost, action.payerSimId);
+        if (!charge.ok) return { ok: false, error: charge.error };
         b.expansionLevel = next.nextLevel;
         b.condition = 100;
         this.worldRevision += 1;
@@ -979,14 +1159,14 @@ export class AuthoritativeWorldSim {
         return {
           ok: true,
           meshChanged: true,
-          announcement: `${actorName} amplió ${b.name} (${next.label} · ${next.newAreaSqm} m²)`,
+          announcement: `${charge.payerLabel} pagó la ampliación de ${b.name} (${next.label} · ${next.newAreaSqm} m²)`,
           popups: [
             {
               id: uid('pop'),
               x: center.x,
               y: 4.5,
               z: center.z,
-              text: `🏠 +${next.newAreaSqm} m² (-€${next.cost})`,
+              text: `🏠 ${charge.payerLabel}: +${next.newAreaSqm} m² (-€${next.cost})`,
               color: '#34d399',
               createdAt: Date.now(),
             },
@@ -995,6 +1175,12 @@ export class AuthoritativeWorldSim {
       }
 
       case 'demolishBuilding': {
+        if (!this.isTownAdminAllowed(actor)) {
+          return {
+            ok: false,
+            error: 'Activa "Admin Manual" en Modo Poblado para demoler edificios.',
+          };
+        }
         const idx = this.state.buildings.findIndex((x) => x.id === action.buildingId);
         if (idx === -1) return { ok: false, error: 'Edificio no encontrado' };
         const b = this.state.buildings[idx];
@@ -1042,7 +1228,6 @@ export class AuthoritativeWorldSim {
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         const cat = FURNITURE_CATALOG[action.furnitureType];
         if (!b || !cat) return { ok: false };
-        if (this.state.treasury < cat.cost) return { ok: false, error: `Cuesta €${cat.cost}` };
 
         let rot = action.rotation ?? 0;
         let fx = action.localX;
@@ -1068,7 +1253,10 @@ export class AuthoritativeWorldSim {
           }
         }
 
-        this.state.treasury -= cat.cost;
+        // Baskis pay out of their personal/household wallet for home objects!
+        const charge = this.chargeHouseholdOrSim(b, cat.cost, action.payerSimId);
+        if (!charge.ok) return { ok: false, error: charge.error };
+
         b.furniture.push({
           id: uid('f'),
           type: action.furnitureType,
@@ -1076,19 +1264,31 @@ export class AuthoritativeWorldSim {
           localZ: Number(fz.toFixed(2)),
           rotation: rot,
         });
-        // Gently push any Baski currently standing inside that spot outside the new object
+        // Gently push any unmounted Baski standing inside that spot outside the new object
         for (const sim of this.state.sims) {
-          if (sim.currentBuildingId === b.id) {
+          if (sim.currentBuildingId === b.id && !sim.mountedFurnitureType) {
             const safe = resolveIndoorCollision(b, sim.x, sim.z);
             sim.x = safe.x;
             sim.z = safe.z;
           }
         }
         this.worldRevision += 1;
+        const worldPt = localToBuildingWorld(b, fx, fz);
         return {
           ok: true,
           meshChanged: true,
-          announcement: `${actorName} decoró ${b.name} con ${cat.name}`,
+          announcement: `${charge.payerLabel} compró ${cat.name} para ${b.name} (-€${cat.cost})`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: worldPt.x,
+              y: 2.2,
+              z: worldPt.z,
+              text: `${charge.payerLabel}: -€${cat.cost}`,
+              color: '#fbbf24',
+              createdAt: Date.now(),
+            },
+          ],
         };
       }
 
@@ -1098,7 +1298,15 @@ export class AuthoritativeWorldSim {
         const idx = b.furniture.findIndex((f) => f.id === action.furnitureId);
         if (idx === -1) return { ok: false };
         const f = b.furniture[idx];
-        this.state.treasury += Math.round(FURNITURE_CATALOG[f.type].cost * 0.5);
+        // Dismount any Baski currently using this item
+        for (const sim of this.state.sims) {
+          if (sim.insideHomeSlot === f.id) {
+            this.dismountSimIfMounted(sim);
+            sim.activity = 'idle';
+            sim.activityLabel = 'Libre';
+          }
+        }
+        this.refundHouseholdOrSim(b, Math.round(FURNITURE_CATALOG[f.type].cost * 0.5), action.payerSimId);
         b.furniture.splice(idx, 1);
         this.worldRevision += 1;
         return { ok: true, meshChanged: true };
@@ -1140,7 +1348,7 @@ export class AuthoritativeWorldSim {
           activityLabel: 'Recién mudado',
           activityTimer: 0,
           needs: { energy: 90, hunger: 85, hygiene: 90, fun: 80, social: 75, comfort: 85 },
-          skills: { culinary: 2, commerce: 2, engineering: 2, charisma: 3 },
+          skills: { culinary: 2, commerce: 2, engineering: 2, charisma: 3, logic: 2, fitness: 3, mechanics: 2 },
           appearance: action.customBaski?.appearance
             ? { ...action.customBaski.appearance }
             : {
@@ -1190,6 +1398,7 @@ export class AuthoritativeWorldSim {
       case 'commandSimMove': {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         if (!sim) return { ok: false };
+        this.dismountSimIfMounted(sim);
 
         // Walking inside a residential house (around furniture, never clipping!)
         if (action.insideBuildingId) {
@@ -1227,7 +1436,15 @@ export class AuthoritativeWorldSim {
               sim.z = startPos.z;
               sim.currentBuildingId = null;
             }
-            const outWps = buildOutdoorObstacleWaypoints(this.state.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
+            const outWps = buildOutdoorObstacleWaypoints(
+              this.state.buildings,
+              sim.x,
+              sim.z,
+              ent.x,
+              ent.z,
+              b.id,
+              this.state.unlockedSectors,
+            );
             this.walkQueues.set(sim.id, {
               waypoints: outWps,
               targetBuildingId: b.id,
@@ -1259,6 +1476,8 @@ export class AuthoritativeWorldSim {
           sim.z,
           action.worldX,
           action.worldZ,
+          null,
+          this.state.unlockedSectors,
         );
         this.walkQueues.set(sim.id, {
           waypoints,
@@ -1275,6 +1494,7 @@ export class AuthoritativeWorldSim {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         if (!sim || !b) return { ok: false };
+        this.dismountSimIfMounted(sim);
         const def = BUILDING_CATALOG[b.typeId];
         const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
         let activity: SimActivity = 'relaxing';
@@ -1313,6 +1533,7 @@ export class AuthoritativeWorldSim {
             onArrive: {
               buildingId: b.id,
               furnitureId: chosen?.id,
+              furnitureType: chosen?.type,
               faceWorldAngle: (b.rotation * Math.PI) / 2 + spot.faceLocalAngle,
               activity,
               label,
@@ -1326,7 +1547,15 @@ export class AuthoritativeWorldSim {
           return { ok: true };
         }
 
-        const waypoints = buildOutdoorObstacleWaypoints(this.state.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
+        const waypoints = buildOutdoorObstacleWaypoints(
+          this.state.buildings,
+          sim.x,
+          sim.z,
+          ent.x,
+          ent.z,
+          b.id,
+          this.state.unlockedSectors,
+        );
         this.walkQueues.set(sim.id, {
           waypoints,
           targetBuildingId: b.id,
@@ -1344,6 +1573,7 @@ export class AuthoritativeWorldSim {
         const sim = this.state.sims.find((s) => s.id === action.simId);
         const target = this.state.sims.find((s) => s.id === action.targetSimId);
         if (!sim || !target || sim.id === target.id) return { ok: false };
+        this.dismountSimIfMounted(sim);
         if (sim.currentBuildingId) {
           const curB = this.state.buildings.find((x) => x.id === sim.currentBuildingId);
           if (curB) {
@@ -1360,6 +1590,8 @@ export class AuthoritativeWorldSim {
           sim.z,
           target.x + 1.1,
           target.z + 0.6,
+          null,
+          this.state.unlockedSectors,
         );
         this.walkQueues.set(sim.id, {
           waypoints,
@@ -1375,6 +1607,7 @@ export class AuthoritativeWorldSim {
         const b = this.state.buildings.find((x) => x.id === action.buildingId);
         const furn = b?.furniture.find((f) => f.id === action.furnitureId);
         if (!sim || !b || !furn) return { ok: false, error: 'Objeto no disponible' };
+        this.dismountSimIfMounted(sim);
         const cat = FURNITURE_CATALOG[furn.type];
         const def = BUILDING_CATALOG[b.typeId];
         const spot = getFurnitureInteractionSpot(b, furn);
@@ -1425,7 +1658,15 @@ export class AuthoritativeWorldSim {
           sim.currentBuildingId = null;
         }
         const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
-        const outWps = buildOutdoorObstacleWaypoints(this.state.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
+        const outWps = buildOutdoorObstacleWaypoints(
+          this.state.buildings,
+          sim.x,
+          sim.z,
+          ent.x,
+          ent.z,
+          b.id,
+          this.state.unlockedSectors,
+        );
         this.walkQueues.set(sim.id, {
           waypoints: outWps,
           targetBuildingId: b.id,
@@ -1459,6 +1700,7 @@ export class AuthoritativeWorldSim {
         // Move Baski A closer to Baski B if far away
         const dist = Math.hypot(a.x - b.x, a.z - b.z);
         if (dist > 3.2 && action.interaction !== 'have_baby') {
+          this.dismountSimIfMounted(a);
           if (a.currentBuildingId) {
             const curB = this.state.buildings.find((x) => x.id === a.currentBuildingId);
             if (curB) {
@@ -1469,7 +1711,15 @@ export class AuthoritativeWorldSim {
             }
             a.currentBuildingId = null;
           }
-          const wps = buildOutdoorObstacleWaypoints(this.state.buildings, a.x, a.z, b.x + 0.95, b.z + 0.55);
+          const wps = buildOutdoorObstacleWaypoints(
+            this.state.buildings,
+            a.x,
+            a.z,
+            b.x + 0.95,
+            b.z + 0.55,
+            null,
+            this.state.unlockedSectors,
+          );
           this.walkQueues.set(a.id, {
             waypoints: wps,
             onArrive: {
@@ -1638,8 +1888,70 @@ export class AuthoritativeWorldSim {
       }
 
       case 'setTaxRate': {
+        if (!this.isTownAdminAllowed(actor)) {
+          return { ok: false, error: 'Activa "Admin Manual" en Modo Poblado para cambiar impuestos.' };
+        }
         this.state.taxRate = clamp(action.rate, 0.05, 0.25);
         return { ok: true };
+      }
+
+      case 'setTownControlMode': {
+        this.state.townControlMode = action.mode;
+        this.state.townAdminName = action.mode === 'admin' ? actorName : null;
+        return {
+          ok: true,
+          announcement:
+            action.mode === 'admin'
+              ? `👑 ${actorName} asumió el control Admin de la Alcaldía`
+              : `🤖 La IA Alcaldesa retomó el crecimiento automático de ${this.state.townName}`,
+        };
+      }
+
+      case 'unlockMapSector': {
+        if (!this.isTownAdminAllowed(actor)) {
+          return {
+            ok: false,
+            error: 'Activa "Admin Manual" en Modo Poblado para ampliar cuadrículas del mapa.',
+          };
+        }
+        const key = getSectorKey(action.sx, action.sz);
+        const meta = MAP_SECTORS.find((m) => m.key === key);
+        if (!meta) return { ok: false, error: 'Cuadrícula fuera del valle de Bilbao.' };
+        const unlocked = normalizeUnlockedSectors(this.state.unlockedSectors);
+        if (unlocked.includes(key)) {
+          return { ok: false, error: `${meta.name} ya está desbloqueada.` };
+        }
+        if (!isSectorAdjacentToUnlocked(action.sx, action.sz, unlocked)) {
+          return { ok: false, error: 'Debes desbloquear una cuadrícula adyacente a tu territorio actual.' };
+        }
+        const extraBefore = Math.max(0, unlocked.length - 1);
+        const cost = getSectorPurchaseCost(extraBefore);
+        if (this.state.treasury < cost) {
+          return { ok: false, error: `Tesorería insuficiente: necesitas €${cost.toLocaleString('es-ES')}.` };
+        }
+        this.state.treasury -= cost;
+        this.state.unlockedSectors = [...unlocked, key];
+        this.worldRevision += 1;
+        const newDailyTax = getExtraSectorsDailyTax(extraBefore + 1);
+        const bounds = getSectorGridBounds(action.sx, action.sz);
+        const cx = ((bounds.minGx + bounds.maxGx) / 2) * CELL_SIZE;
+        const cz = ((bounds.minGz + bounds.maxGz) / 2) * CELL_SIZE;
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `🗺️ ${actorName} amplió el mapa hacia ${meta.name} (-€${cost.toLocaleString('es-ES')} · Impuesto territorial: €${newDailyTax}/día)`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: cx,
+              y: 6,
+              z: cz,
+              text: `🗺️ ¡${meta.name} desbloqueada!`,
+              color: '#38bdf8',
+              createdAt: Date.now(),
+            },
+          ],
+        };
       }
     }
   }
@@ -1667,17 +1979,42 @@ export class AuthoritativeWorldSim {
         const def = BUILDING_CATALOG[b.typeId];
         upkeep += def.upkeepPerDay * (1 + (b.level - 1) * 0.25) + b.hiredNpcWorkers * 38;
       }
+
+      // Extra progressive territorial tax for expanded map grid sectors (anti-sprawl mechanic!)
+      const extraSectorsCount = Math.max(0, normalizeUnlockedSectors(st.unlockedSectors).length - 1);
+      const sectorTax = getExtraSectorsDailyTax(extraSectorsCount);
+
+      // Personal Baski income & property taxes deducted directly from each adult Baski's wallet -> municipal treasury!
+      let baskiTaxIncome = 0;
+      for (const sim of st.sims) {
+        const stage = sim.lifeStage ?? getLifeStage(sim.age);
+        if (stage === 'child' || stage === 'teen') continue;
+        const home = st.buildings.find((b) => b.id === sim.homeBuildingId);
+        const homeExp = home?.expansionLevel ?? 0;
+        const rawTax = Math.round(
+          (42 + homeExp * 28 + (sim.workBuildingId ? sim.salaryPerShift * 0.42 : 0)) * (st.taxRate / 0.12),
+        );
+        const paid = Math.min(Math.max(0, Math.floor(sim.wallet * 0.35)), rawTax);
+        if (paid > 0) {
+          sim.wallet = Math.round((sim.wallet - paid) * 100) / 100;
+          baskiTaxIncome += paid;
+        }
+      }
+
       const avgMood =
         st.sims.length > 0 ? Math.round(st.sims.reduce((s, x) => s + x.mood, 0) / st.sims.length) : 75;
-      const taxBase =
-        st.sims.length * 95 +
+      const businessTaxBase =
         st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'shop').length * 140 +
         st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'industry').length * 180;
-      const taxIncome = Math.round(taxBase * st.taxRate * (0.7 + (avgMood / 100) * 0.5));
+      const businessTax = Math.round(businessTaxBase * st.taxRate * (0.7 + (avgMood / 100) * 0.5));
+      const taxIncome = baskiTaxIncome + businessTax;
+      const totalUpkeep = Math.round(upkeep) + sectorTax;
 
       st.dailyStats.taxIncome += taxIncome;
-      st.dailyStats.upkeepPaid += Math.round(upkeep);
-      st.treasury = Math.round(st.treasury + taxIncome - upkeep);
+      st.dailyStats.baskiTaxIncome = (st.dailyStats.baskiTaxIncome ?? 0) + baskiTaxIncome;
+      st.dailyStats.sectorTaxPaid = (st.dailyStats.sectorTaxPaid ?? 0) + sectorTax;
+      st.dailyStats.upkeepPaid += totalUpkeep;
+      st.treasury = Math.round(st.treasury + taxIncome - totalUpkeep);
 
       st.economyHistory.push({
         day: st.day - 1,
@@ -1695,15 +2032,18 @@ export class AuthoritativeWorldSim {
         b.revenueToday = 0;
         b.salesToday = 0;
       }
+      const sectorNote = sectorTax > 0 ? ` · Imp. Mapa -€${sectorTax}` : '';
       announcements.push({
         title: `Día ${st.day} en ${st.townName}`,
-        message: `Impuestos +€${taxIncome} · Mantenimiento -€${Math.round(upkeep)} · Tesorería €${st.treasury.toLocaleString('es-ES')}`,
+        message: `Imp. Baskis +€${baskiTaxIncome} · Emp. +€${businessTax} · Mto. -€${Math.round(upkeep)}${sectorNote} · Caja €${st.treasury.toLocaleString('es-ES')}`,
         tone: 'economy',
       });
       st.dailyStats = {
         shopRevenue: 0,
         industryExportRevenue: 0,
         taxIncome: 0,
+        baskiTaxIncome: 0,
+        sectorTaxPaid: 0,
         upkeepPaid: 0,
         itemsSold: 0,
         goodsProduced: 0,
@@ -1852,7 +2192,7 @@ export class AuthoritativeWorldSim {
           good: neededGood,
           amount: qty,
           progress: 0,
-          waypoints: buildBridgeAwareWaypoints(fromPt.x, fromPt.z, toPt.x, toPt.z),
+          waypoints: buildBridgeAwareWaypoints(fromPt.x, fromPt.z, toPt.x, toPt.z, st.unlockedSectors),
           color: GOOD_META[neededGood].color,
         });
       }
@@ -1899,12 +2239,18 @@ export class AuthoritativeWorldSim {
       }
     }
 
-    // Sims movement, needs, and autonomous AI
+    // Sims movement, needs, skills, object mounting, and autonomous AI
     const walkSpeed = 3.8;
     for (const sim of st.sims) {
       const comfortDecay = sim.currentBuildingId ? 0.75 : 1.0;
+      const fitnessVal = getSimSkillValue(sim.skills, 'fitness');
+      const energyDrainMult = 1 - Math.min(0.35, fitnessVal * 0.035);
       sim.needs.hunger = clamp(sim.needs.hunger - 4.0 * gameHours, 0, 100);
-      sim.needs.energy = clamp(sim.needs.energy - (sim.activity === 'working' ? 5.2 : 3.1) * gameHours, 0, 100);
+      sim.needs.energy = clamp(
+        sim.needs.energy - (sim.activity === 'working' ? 5.2 : 3.1) * energyDrainMult * gameHours,
+        0,
+        100,
+      );
       sim.needs.hygiene = clamp(sim.needs.hygiene - 2.3 * gameHours, 0, 100);
       sim.needs.fun = clamp(sim.needs.fun - 2.9 * gameHours, 0, 100);
       sim.needs.social = clamp(sim.needs.social - 2.1 * gameHours, 0, 100);
@@ -1946,6 +2292,7 @@ export class AuthoritativeWorldSim {
                         onArrive: {
                           ...arrival,
                           furnitureId: chosen.id,
+                          furnitureType: chosen.type,
                           faceWorldAngle: (b.rotation * Math.PI) / 2 + spot.faceLocalAngle,
                         },
                       });
@@ -1955,14 +2302,34 @@ export class AuthoritativeWorldSim {
                     }
                   }
 
-                  // Already walked indoors to the exact non-overlapping interaction spot!
-                  const safeFinal = resolveIndoorCollision(b, sim.x, sim.z);
-                  sim.x = safeFinal.x;
-                  sim.z = safeFinal.z;
-                  if (arrival.faceWorldAngle !== undefined) {
-                    sim.facing = arrival.faceWorldAngle;
+                  // Arrived indoors at target furniture -> MOUNT / FUSE onto interactive object if applicable!
+                  if (chosen && arrival.activity !== 'idle') {
+                    const pose = getFurnitureMountPose(b, chosen);
+                    const mountWorld = localToBuildingWorld(b, pose.localX, pose.localZ);
+                    if (pose.mounted) {
+                      sim.x = mountWorld.x;
+                      sim.z = mountWorld.z;
+                      sim.facing = (b.rotation * Math.PI) / 2 + pose.faceLocalAngle;
+                      sim.insideHomeSlot = chosen.id;
+                      sim.mountY = pose.mountY;
+                      sim.mountedFurnitureType = chosen.type;
+                    } else {
+                      const safeFinal = resolveIndoorCollision(b, sim.x, sim.z);
+                      sim.x = safeFinal.x;
+                      sim.z = safeFinal.z;
+                      sim.facing = (b.rotation * Math.PI) / 2 + pose.faceLocalAngle;
+                      sim.insideHomeSlot = chosen.id;
+                      sim.mountY = pose.mountY;
+                      sim.mountedFurnitureType = null;
+                    }
+                  } else {
+                    const safeFinal = resolveIndoorCollision(b, sim.x, sim.z);
+                    sim.x = safeFinal.x;
+                    sim.z = safeFinal.z;
+                    sim.insideHomeSlot = undefined;
+                    sim.mountY = undefined;
+                    sim.mountedFurnitureType = null;
                   }
-                  sim.insideHomeSlot = chosen?.id;
                 } else if (def.category === 'shop') {
                   // Place Baskis visibly INSIDE the shop behind the panoramic glass!
                   const isStaff = arrival.activity === 'working';
@@ -1972,6 +2339,8 @@ export class AuthoritativeWorldSim {
                   sim.x = pt.x;
                   sim.z = pt.z;
                   sim.facing = (b.rotation * Math.PI) / 2 + (isStaff ? 0 : Math.PI);
+                  sim.mountY = 0.24;
+                  sim.mountedFurnitureType = null;
                 } else if (def.category === 'industry') {
                   // Place Baskis visibly INSIDE the factory floor at the machinery benches!
                   const lx = (Math.random() - 0.5) * 3.4;
@@ -1980,6 +2349,8 @@ export class AuthoritativeWorldSim {
                   sim.x = pt.x;
                   sim.z = pt.z;
                   sim.facing = (b.rotation * Math.PI) / 2 + Math.PI;
+                  sim.mountY = 0.24;
+                  sim.mountedFurnitureType = null;
                 }
               }
             }
@@ -2059,7 +2430,7 @@ export class AuthoritativeWorldSim {
               sim.z = nextZ;
             }
           } else {
-            const safe = resolveOutdoorCollision(st.buildings, nextX, nextZ, wq.targetBuildingId);
+            const safe = resolveOutdoorCollision(st.buildings, nextX, nextZ, wq.targetBuildingId, st.unlockedSectors);
             sim.x = safe.x;
             sim.z = safe.z;
           }
@@ -2086,42 +2457,68 @@ export class AuthoritativeWorldSim {
         } else if (sim.activity === 'coffee') {
           sim.needs.energy = clamp(sim.needs.energy + 44 * gameHours, 0, 100);
           sim.needs.comfort = clamp(sim.needs.comfort + 18 * gameHours, 0, 100);
+          this.trainSkill(sim, 'culinary', 0.18 * gameHours, popups);
           sim.thought = '¡Qué rico espresso recién hecho!';
         } else if (sim.activity === 'eating') {
-          sim.needs.hunger = clamp(sim.needs.hunger + 48 * furnBonus * gameHours, 0, 100);
-          sim.skills.culinary = clamp(sim.skills.culinary + 0.2 * gameHours, 0, 10);
+          const culinaryMult = 1 + getSimSkillValue(sim.skills, 'culinary') * 0.06;
+          sim.needs.hunger = clamp(sim.needs.hunger + 48 * furnBonus * culinaryMult * gameHours, 0, 100);
+          this.trainSkill(sim, 'culinary', 0.36 * gameHours, popups);
           if (sim.needs.hunger >= 98) sim.activityTimer = 0;
         } else if (sim.activity === 'showering') {
           sim.needs.hygiene = clamp(sim.needs.hygiene + 65 * furnBonus * gameHours, 0, 100);
-          sim.needs.comfort = clamp(sim.needs.comfort + 18 * furnBonus * gameHours, 0, 100);
+          sim.needs.comfort = clamp(sim.needs.comfort + 20 * furnBonus * gameHours, 0, 100);
+          if (sim.mountedFurnitureType === 'jacuzzi') {
+            sim.needs.fun = clamp(sim.needs.fun + 24 * gameHours, 0, 100);
+          }
           if (sim.needs.hygiene >= 99) sim.activityTimer = 0;
         } else if (sim.activity === 'relaxing' || sim.activity === 'reading') {
           sim.needs.fun = clamp(sim.needs.fun + 28 * furnBonus * gameHours, 0, 100);
           sim.needs.comfort = clamp(sim.needs.comfort + 24 * furnBonus * gameHours, 0, 100);
-          if (sim.activity === 'reading') sim.skills.engineering = clamp(sim.skills.engineering + 0.25 * gameHours, 0, 10);
+          if (sim.activity === 'reading') {
+            this.trainSkill(sim, 'logic', 0.46 * gameHours, popups);
+            sim.thought = 'Estudiando para dominar la Lógica...';
+          }
         } else if (sim.activity === 'gaming') {
           sim.needs.fun = clamp(sim.needs.fun + 44 * furnBonus * gameHours, 0, 100);
           sim.needs.comfort = clamp(sim.needs.comfort + 15 * gameHours, 0, 100);
-          sim.skills.engineering = clamp(sim.skills.engineering + 0.2 * gameHours, 0, 10);
-          sim.thought = '¡Menuda partida en el PC Gaming!';
+          this.trainSkill(sim, 'logic', 0.36 * gameHours, popups);
+          sim.thought = '¡Menuda partida en el PC Gaming (+Lógica)!';
         } else if (sim.activity === 'painting') {
           sim.needs.fun = clamp(sim.needs.fun + 30 * furnBonus * gameHours, 0, 100);
-          sim.skills.charisma = clamp(sim.skills.charisma + 0.25 * gameHours, 0, 10);
+          this.trainSkill(sim, 'charisma', 0.34 * gameHours, popups);
           sim.thought = 'Pintando un lienzo de La Ría...';
         } else if (sim.activity === 'playing_music') {
           sim.needs.fun = clamp(sim.needs.fun + 34 * furnBonus * gameHours, 0, 100);
-          sim.skills.charisma = clamp(sim.skills.charisma + 0.35 * gameHours, 0, 10);
-          sim.thought = '¡Tocando unos acordes con la guitarra!';
+          this.trainSkill(sim, 'charisma', 0.42 * gameHours, popups);
+          sim.thought = '¡Tocando unos acordes con la guitarra (+Carisma)!';
         } else if (sim.activity === 'exercising') {
           sim.needs.fun = clamp(sim.needs.fun + 30 * gameHours, 0, 100);
-          sim.needs.comfort = clamp(sim.needs.comfort + 16 * gameHours, 0, 100);
+          sim.needs.comfort = clamp(sim.needs.comfort + 14 * gameHours, 0, 100);
           sim.needs.hygiene = clamp(sim.needs.hygiene - 6 * gameHours, 0, 100);
-          sim.thought = '¡Entrenamiento cardio a tope!';
+          this.trainSkill(sim, 'fitness', 0.48 * gameHours, popups);
+          sim.thought = '¡Corriendo en la cinta (+Físico)!';
+        } else if (sim.activity === 'tinkering') {
+          sim.needs.fun = clamp(sim.needs.fun + 26 * furnBonus * gameHours, 0, 100);
+          sim.needs.comfort = clamp(sim.needs.comfort + 10 * gameHours, 0, 100);
+          this.trainSkill(sim, 'mechanics', 0.48 * gameHours, popups);
+          sim.thought = 'Ajustando engranajes en el banco (+Mecánica)...';
         } else if (sim.activity === 'working') {
-          sim.wallet += (sim.salaryPerShift / 4) * gameHours;
+          const workDef = b ? BUILDING_CATALOG[b.typeId] : null;
+          let skillMult = 1;
+          if (workDef?.category === 'industry') {
+            this.trainSkill(sim, 'mechanics', 0.24 * gameHours, popups);
+            this.trainSkill(sim, 'logic', 0.1 * gameHours, popups);
+            skillMult = 1 + getSimSkillValue(sim.skills, 'mechanics') * 0.065 + getSimSkillValue(sim.skills, 'logic') * 0.035;
+          } else {
+            this.trainSkill(sim, 'commerce', 0.26 * gameHours, popups);
+            this.trainSkill(sim, 'charisma', 0.1 * gameHours, popups);
+            skillMult = 1 + getSimSkillValue(sim.skills, 'commerce') * 0.065 + getSimSkillValue(sim.skills, 'charisma') * 0.035;
+          }
+          sim.wallet += (sim.salaryPerShift / 4) * skillMult * gameHours;
         } else if (sim.activity === 'socializing' || sim.activity === 'flirting') {
           sim.needs.social = clamp(sim.needs.social + 32 * gameHours, 0, 100);
           sim.needs.fun = clamp(sim.needs.fun + 24 * gameHours, 0, 100);
+          this.trainSkill(sim, 'charisma', 0.16 * gameHours, popups);
           const nearby = st.sims.find((o) => o.id !== sim.id && Math.hypot(o.x - sim.x, o.z - sim.z) < 7);
           if (nearby) {
             const [la, lb] = ensureSocialLink(sim, nearby);
@@ -2132,9 +2529,9 @@ export class AuthoritativeWorldSim {
         }
 
         if (sim.activityTimer <= 0) {
-          // Selling a finished painting earns euros!
+          // Selling a finished painting or handcrafted mechanical gadget earns personal euros!
           if (sim.activity === 'painting') {
-            const artPrice = 45 + Math.round(sim.skills.charisma * 8);
+            const artPrice = 45 + Math.round(getSimSkillValue(sim.skills, 'charisma') * 10);
             sim.wallet += artPrice;
             popups.push({
               id: uid('pop'),
@@ -2145,6 +2542,18 @@ export class AuthoritativeWorldSim {
               color: '#fbbf24',
               createdAt: Date.now(),
             });
+          } else if (sim.activity === 'tinkering') {
+            const craftPrice = 42 + Math.round(getSimSkillValue(sim.skills, 'mechanics') * 9);
+            sim.wallet += craftPrice;
+            popups.push({
+              id: uid('pop'),
+              x: sim.x,
+              y: 2.8,
+              z: sim.z,
+              text: `🔧 Invento +€${craftPrice}`,
+              color: '#f59e0b',
+              createdAt: Date.now(),
+            });
           }
           if (b && BUILDING_CATALOG[b.typeId].category !== 'residential') {
             const def = BUILDING_CATALOG[b.typeId];
@@ -2152,10 +2561,13 @@ export class AuthoritativeWorldSim {
             sim.x = ent.x + (Math.random() - 0.5) * 1.4;
             sim.z = ent.z + (Math.random() - 0.5) * 1.4;
             sim.currentBuildingId = null;
-          } else if (b && sim.activity !== 'sleeping') {
-            // Stay cozy inside home after using a home object, or step out when walking elsewhere
-            sim.insideHomeSlot = undefined;
+            sim.mountY = undefined;
+            sim.mountedFurnitureType = null;
+          } else if (b) {
+            // Smoothly step off the mounted furniture item and remain cozy inside the house!
+            this.dismountSimIfMounted(sim);
           } else {
+            this.dismountSimIfMounted(sim);
             sim.currentBuildingId = null;
           }
           sim.activity = 'idle';
@@ -2170,6 +2582,7 @@ export class AuthoritativeWorldSim {
         const plazas = st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'civic');
 
         const go = (b: Building, act: SimActivity, lbl: string, dur: number, furnId?: string) => {
+          this.dismountSimIfMounted(sim);
           const def = BUILDING_CATALOG[b.typeId];
           if (sim.currentBuildingId === b.id && def.category === 'residential') {
             const f = furnId ? b.furniture.find((x) => x.id === furnId) : b.furniture[0];
@@ -2182,6 +2595,7 @@ export class AuthoritativeWorldSim {
               onArrive: {
                 buildingId: b.id,
                 furnitureId: f?.id,
+                furnitureType: f?.type,
                 faceWorldAngle: (b.rotation * Math.PI) / 2 + spot.faceLocalAngle,
                 activity: act,
                 label: lbl,
@@ -2205,7 +2619,7 @@ export class AuthoritativeWorldSim {
           }
 
           const ent = getBuildingEntranceWorld(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
-          const wps = buildOutdoorObstacleWaypoints(st.buildings, sim.x, sim.z, ent.x, ent.z, b.id);
+          const wps = buildOutdoorObstacleWaypoints(st.buildings, sim.x, sim.z, ent.x, ent.z, b.id, st.unlockedSectors);
           this.walkQueues.set(sim.id, {
             waypoints: wps,
             targetBuildingId: b.id,
@@ -2284,9 +2698,9 @@ export class AuthoritativeWorldSim {
             go(pickShop, 'shopping', `De compras en ${pickShop.name}`, 0.85);
           }
         } else if (home && home.furniture.length > 0 && Math.random() < 0.35) {
-          // Autonomously use fun objects around the house!
+          // Autonomously use fun & skill objects around the house!
           const funObjs = home.furniture.filter((f) =>
-            ['coffee_bar', 'tv_desk', 'gaming_pc', 'bookshelf', 'easel', 'guitar', 'treadmill', 'sofa', 'fireplace'].includes(f.type),
+            ['coffee_bar', 'tv_desk', 'gaming_pc', 'bookshelf', 'easel', 'guitar', 'treadmill', 'workbench', 'sofa', 'fireplace'].includes(f.type),
           );
           const pickObj = funObjs.length > 0 ? funObjs[Math.floor(Math.random() * funObjs.length)] : home.furniture[0];
           const cat = FURNITURE_CATALOG[pickObj.type];
@@ -2297,7 +2711,165 @@ export class AuthoritativeWorldSim {
       sim.mood = computeMood(sim.needs);
     }
 
+    // Autonomous AI Mayor expands the town unless a human Admin has taken control!
+    if ((st.townControlMode ?? 'ai') === 'ai') {
+      this.tickAiMayor(dt, power, popups, announcements);
+    }
+
     return { dayRolled, popups, announcements };
+  }
+
+  /** Autonomous AI Mayor: organically builds houses, shops, factories, solar plants, plazas, roads, and sectors */
+  private tickAiMayor(
+    dt: number,
+    power: ReturnType<typeof computePowerSummaryShared>,
+    popups: FloatingPopup[],
+    announcements: TickResult['announcements'],
+  ) {
+    this.aiMayorCooldown -= dt;
+    if (this.aiMayorCooldown > 0) return;
+    this.aiMayorCooldown = 20.0;
+
+    const st = this.state;
+    const unlocked = normalizeUnlockedSectors(st.unlockedSectors);
+    const aiActor = { playerId: 'ai_mayor', name: 'IA Alcaldesa', color: '#38bdf8' };
+
+    const findBestPlot = (
+      typeId: BuildingTypeId,
+      zonePref: 'north' | 'south' | 'any',
+    ): { gx: number; gz: number; rotation: 0 | 1 | 2 | 3 } | null => {
+      const def = BUILDING_CATALOG[typeId];
+      const candidates: Array<{ gx: number; gz: number; rotation: 0 | 1 | 2 | 3; score: number }> = [];
+
+      for (const key of unlocked) {
+        const { sx, sz } = parseSectorKey(key);
+        const bounds = getSectorGridBounds(sx, sz);
+        for (let gz = bounds.minGz; gz <= bounds.maxGz - def.depthCells + 1; gz += 1) {
+          // Respect natural Bilbo zoning (North = Residential/Commercial, South = Industry/Power)
+          if (zonePref === 'north' && gz >= 0) continue;
+          if (zonePref === 'south' && gz <= 4) continue;
+
+          for (let gx = bounds.minGx; gx <= bounds.maxGx - def.widthCells + 1; gx += 1) {
+            if (!this.canPlaceBuilding(typeId, gx, gz).ok) continue;
+
+            // Score by proximity to built-in roads or road tiles (prefer tidy street-facing urban blocks!)
+            let roadAdj = 0;
+            let bestRot: 0 | 1 | 2 | 3 = zonePref === 'south' ? 2 : 0;
+            const southRoad = isBuiltInRoadCell(gx + Math.floor(def.widthCells / 2), gz + def.depthCells, unlocked);
+            const northRoad = isBuiltInRoadCell(gx + Math.floor(def.widthCells / 2), gz - 1, unlocked);
+            const eastRoad = isBuiltInRoadCell(gx + def.widthCells, gz + Math.floor(def.depthCells / 2), unlocked);
+            const westRoad = isBuiltInRoadCell(gx - 1, gz + Math.floor(def.depthCells / 2), unlocked);
+            if (southRoad) { roadAdj += 3; bestRot = 0; }
+            if (northRoad) { roadAdj += 3; bestRot = 2; }
+            if (eastRoad) { roadAdj += 2; bestRot = 1; }
+            if (westRoad) { roadAdj += 2; bestRot = 3; }
+
+            const distOrigin = Math.hypot(gx, gz);
+            const score = roadAdj * 14 - distOrigin * 0.45 + Math.random() * 2.5;
+            candidates.push({ gx, gz, rotation: bestRot, score });
+          }
+        }
+      }
+      if (candidates.length === 0) return null;
+      candidates.sort((a, b) => b.score - a.score);
+      return { gx: candidates[0].gx, gz: candidates[0].gz, rotation: candidates[0].rotation };
+    };
+
+    const tryBuild = (typeId: BuildingTypeId, zonePref: 'north' | 'south' | 'any', reserve = 1500): boolean => {
+      const def = BUILDING_CATALOG[typeId];
+      if (st.treasury < def.cost + reserve) return false;
+      const plot = findBestPlot(typeId, zonePref) ?? findBestPlot(typeId, 'any');
+      if (!plot) return false;
+      const res = this.applyAction(
+        { type: 'placeBuilding', typeId, gx: plot.gx, gz: plot.gz, rotation: plot.rotation },
+        aiActor,
+      );
+      if (res.ok) {
+        if (res.popups) popups.push(...res.popups);
+        announcements.push({
+          title: '🏛️ IA Alcaldesa amplió la ciudad',
+          message: `${res.announcement ?? `Construyó ${def.name}`} (Tesorería €${Math.round(st.treasury).toLocaleString('es-ES')})`,
+          tone: 'info',
+        });
+        return true;
+      }
+      return false;
+    };
+
+    const houses = st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'residential');
+    const shops = st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'shop');
+    const factories = st.buildings.filter(
+      (b) => BUILDING_CATALOG[b.typeId].category === 'industry' && b.typeId !== 'solar_plant',
+    );
+    const plazas = st.buildings.filter((b) => BUILDING_CATALOG[b.typeId].category === 'civic');
+    const totalResCap = houses.reduce(
+      (sum, h) => sum + BUILDING_CATALOG[h.typeId].residentCapacity + (h.level - 1) + getHouseInteriorSize(h).extraResidents,
+      0,
+    );
+
+    // 1. Power stability first
+    if (power.net < 20) {
+      if (tryBuild('solar_plant', 'south', 1000)) return;
+    }
+
+    // 2. Housing when population nears capacity (or urban growth)
+    if (st.sims.length >= totalResCap - 1 || (houses.length < 6 && st.treasury > 6500 && Math.random() < 0.45)) {
+      const houseOrder: BuildingTypeId[] =
+        st.treasury > 9000 ? ['modern_villa', 'apartment_block', 'basque_townhouse'] : ['basque_townhouse', 'apartment_block'];
+      for (const hType of houseOrder) {
+        if (tryBuild(hType, 'north', 1600)) return;
+      }
+    }
+
+    // 3. Commercial diversity
+    if (shops.length < Math.max(5, Math.ceil(st.sims.length / 2.2))) {
+      const shopTypes: BuildingTypeId[] = ['bakery_cafe', 'pintxos_bar', 'supermarket', 'tech_home_shop'];
+      shopTypes.sort(
+        (a, b) => shops.filter((x) => x.typeId === a).length - shops.filter((x) => x.typeId === b).length,
+      );
+      if (tryBuild(shopTypes[0], 'north', 1600)) return;
+    }
+
+    // 4. Industrial supply & export capacity
+    if (factories.length < Math.max(5, shops.length)) {
+      const indTypes: BuildingTypeId[] = ['agro_mill', 'craft_workshop', 'tech_factory', 'logistics_hub'];
+      indTypes.sort(
+        (a, b) => factories.filter((x) => x.typeId === a).length - factories.filter((x) => x.typeId === b).length,
+      );
+      if (tryBuild(indTypes[0], 'south', 1800)) return;
+    }
+
+    // 5. Civic parks & neighborhood road connectors
+    if (plazas.length < Math.max(2, Math.floor(houses.length / 2))) {
+      if (tryBuild('plaza_park', 'north', 1400)) return;
+    }
+    if (st.treasury > 5200 && Math.random() < 0.3) {
+      if (tryBuild('road_tile', 'any', 2500)) return;
+    }
+
+    // 6. Smart Map Sector Expansion ONLY when funds & growth sustainably support the extra daily tax!
+    const extraCount = Math.max(0, unlocked.length - 1);
+    const nextSectorCost = getSectorPurchaseCost(extraCount);
+    const nextSectorDailyTax = getExtraSectorsDailyTax(extraCount + 1);
+    const noRoomForHouse = !findBestPlot('basque_townhouse', 'north');
+    if (
+      unlocked.length < MAP_SECTORS.length &&
+      (noRoomForHouse || st.buildings.length >= 16 + extraCount * 10) &&
+      st.treasury >= nextSectorCost + 5500 + nextSectorDailyTax * 4
+    ) {
+      const adj = MAP_SECTORS.find((m) => isSectorAdjacentToUnlocked(m.sx, m.sz, unlocked));
+      if (adj) {
+        const res = this.applyAction({ type: 'unlockMapSector', sx: adj.sx, sz: adj.sz }, aiActor);
+        if (res.ok) {
+          if (res.popups) popups.push(...res.popups);
+          announcements.push({
+            title: '🗺️ IA Alcaldesa amplió el Valle',
+            message: res.announcement ?? `Desbloqueó ${adj.name}`,
+            tone: 'success',
+          });
+        }
+      }
+    }
   }
 
   private spawnChildBaski(parentA: Sim, parentB: Sim, homeBuildingId: string | null): Sim {
@@ -2343,7 +2915,7 @@ export class AuthoritativeWorldSim {
         social: 95,
         comfort: hasCrib ? 100 : 88,
       },
-      skills: { culinary: 0, commerce: 0, engineering: 0, charisma: 1 },
+      skills: { culinary: 0, commerce: 0, engineering: 0, charisma: 1, logic: 1, fitness: 1, mechanics: 0 },
       appearance: {
         skinColor: Math.random() < 0.5 ? parentA.appearance.skinColor : parentB.appearance.skinColor,
         hairColor: Math.random() < 0.5 ? parentA.appearance.hairColor : parentB.appearance.hairColor,
