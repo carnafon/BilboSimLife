@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -14,7 +15,9 @@ import {
   getBuildingWorldCenter,
   getHouseInteriorSize,
   getRotatedFootprint,
+  getSeasonForDay,
   getUnlockedWorldBounds,
+  isAsteNagusiaActive,
   isBuiltInRoadCell,
   normalizeUnlockedSectors,
 } from '../data/catalog';
@@ -24,14 +27,22 @@ import { TextureLibrary } from './textures';
 import { BuildingMeshHandle, createBuildingMesh } from './BuildingMeshFactory';
 import { SimVisualRig, animateSimRig, createSimRig, hashAppearance } from './SimMeshFactory';
 import {
+  EmergencyVehicleVisual,
+  PetVisualRig,
   SchoolBusVisual,
   VehicleVisual,
+  animatePetRig,
   createDeliveryTruckMesh,
+  createFireTruckMesh,
+  createPersonalVehicleMesh,
+  createPetRig,
+  createPoliceCarMesh,
   createSchoolBusMesh,
   createTownCarMesh,
   samplePolyline,
 } from './VehicleFactory';
 import { EnvironmentRig, buildBilbaoEnvironment } from './EnvironmentBuilder';
+import { soundManager } from './audio';
 import { mpClient } from '../multiplayer/mpClient';
 import { touchInput } from './touchInputBridge';
 
@@ -112,6 +123,7 @@ export class WorldEngine {
   private env: EnvironmentRig;
   private composer: EffectComposer | null = null;
   private composerTarget: THREE.WebGLRenderTarget | null = null;
+  private gtaoPass: GTAOPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private gradePass: ShaderPass | null = null;
   private interiorWarmLight: THREE.PointLight;
@@ -120,6 +132,9 @@ export class WorldEngine {
   private buildingHandles = new Map<string, BuildingMeshHandle>();
   private buildingHashes = new Map<string, string>();
   private simRigs = new Map<string, SimVisualRig>();
+  private simVehicles = new Map<string, { type: string; mesh: THREE.Group }>();
+  private petRigs = new Map<string, PetVisualRig>();
+  private emergencyVisuals = new Map<string, { kind: 'fire_truck' | 'police_car'; visual: EmergencyVehicleVisual }>();
   private lastPopupEmitAt = 0;
   private deliveryMeshes = new Map<string, VehicleVisual>();
   private schoolBusVisual: SchoolBusVisual | null = null;
@@ -137,6 +152,7 @@ export class WorldEngine {
 
   private buildingsGroup = new THREE.Group();
   private simsGroup = new THREE.Group();
+  private petsGroup = new THREE.Group();
   private vehiclesGroup = new THREE.Group();
   private hazardsGroup = new THREE.Group();
 
@@ -230,7 +246,7 @@ export class WorldEngine {
     this.textures = new TextureLibrary(maxAniso);
     this.env = buildBilbaoEnvironment(this.scene, this.renderer, this.textures, quality);
 
-    this.scene.add(this.buildingsGroup, this.simsGroup, this.vehiclesGroup, this.hazardsGroup);
+    this.scene.add(this.buildingsGroup, this.simsGroup, this.petsGroup, this.vehiclesGroup, this.hazardsGroup);
 
     // Movable cozy indoor light for open house interiors
     this.interiorWarmLight = new THREE.PointLight('#ffd699', 0, 22, 1.4);
@@ -292,6 +308,10 @@ export class WorldEngine {
       this.composerTarget.dispose();
       this.composerTarget = null;
     }
+    if (this.gtaoPass) {
+      this.gtaoPass.dispose();
+      this.gtaoPass = null;
+    }
     this.bloomPass = null;
     this.gradePass = null;
 
@@ -309,6 +329,25 @@ export class WorldEngine {
     composer.setSize(w, h);
 
     const renderPass = new RenderPass(this.scene, this.camera);
+    composer.addPass(renderPass);
+
+    // Real Ground-Truth Ambient Occlusion (GTAO) contact shadows in wall corners, under furniture & building bases!
+    if (quality === 'high' && isWebGL2) {
+      const gtaoPass = new GTAOPass(this.scene, this.camera, Math.max(1, w), Math.max(1, h));
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.blendIntensity = 0.48;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.72,
+        distanceExponent: 1.4,
+        thickness: 1.0,
+        scale: 1.0,
+        samples: 12,
+        distanceFallOff: 0.9,
+      });
+      composer.addPass(gtaoPass);
+      this.gtaoPass = gtaoPass;
+    }
+
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, w), Math.max(1, h)),
       quality === 'high' ? 0.28 : 0.2,
@@ -319,7 +358,6 @@ export class WorldEngine {
     const gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
     gradePass.enabled = quality === 'high';
 
-    composer.addPass(renderPass);
     composer.addPass(bloomPass);
     composer.addPass(outputPass);
     composer.addPass(gradePass);
@@ -420,6 +458,10 @@ export class WorldEngine {
         b.rotation,
         b.level,
         b.expansionLevel ?? 0,
+        b.floorMaterial ?? 'parquet',
+        b.wallPaint ?? 'crema',
+        Boolean(b.hasSecondFloor),
+        b.ownerSimId ?? null,
         b.isOpen,
         roadMask,
         b.furniture,
@@ -788,8 +830,19 @@ export class WorldEngine {
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   }
 
+  private getActiveInteriorFloorY(): number {
+    const store = useGameStore.getState();
+    if (store.mode === 'interior' && store.interiorBuildingId && store.activeInteriorFloor === 1) {
+      const b = store.buildings.find((item) => item.id === store.interiorBuildingId);
+      if (b?.hasSecondFloor) return 2.86;
+    }
+    return 0;
+  }
+
   private raycastGround(): THREE.Vector3 | null {
     this.raycaster.setFromCamera(this.pointer, this.camera);
+    const fy = this.getActiveInteriorFloorY();
+    this.groundPlane.constant = -fy;
     const pt = new THREE.Vector3();
     return this.raycaster.ray.intersectPlane(this.groundPlane, pt) ? pt : null;
   }
@@ -1068,14 +1121,16 @@ export class WorldEngine {
     localRot: number,
     ignoreFurnitureId?: string,
   ) {
+    const floor = useGameStore.getState().activeInteriorFloor;
     const cat = FURNITURE_CATALOG[type];
-    const check = canPlaceFurnitureAt(b, type, localX, localZ, localRot, ignoreFurnitureId);
+    const check = canPlaceFurnitureAt(b, type, localX, localZ, localRot, ignoreFurnitureId, floor);
     const worldPt = this.localToWorld(b, localX, localZ);
     const h = 1.05;
+    const floorY = floor === 1 && b.hasSecondFloor ? 2.86 : 0;
 
     this.buildGhost.visible = true;
     this.buildGhost.scale.set(cat.footprintW, h, cat.footprintD);
-    this.buildGhost.position.set(worldPt.x, 0.28 + h / 2, worldPt.z);
+    this.buildGhost.position.set(worldPt.x, floorY + 0.28 + h / 2, worldPt.z);
     this.buildGhost.rotation.y = (b.rotation * Math.PI) / 2 + localRot;
     const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
     mat.color.set(check.ok ? '#22c55e' : '#ef4444');
@@ -1089,16 +1144,18 @@ export class WorldEngine {
     localZ: number,
     localRot: number,
   ) {
+    const floor = useGameStore.getState().activeInteriorFloor;
     const snapX = Math.round(localX * 2) / 2;
     const snapZ = Math.round(localZ * 2) / 2;
     const cat = ARCH_CATALOG[kind];
-    const check = canPlaceArchElementAt(b, kind, snapX, snapZ, localRot);
+    const check = canPlaceArchElementAt(b, kind, snapX, snapZ, localRot, floor);
     const worldPt = this.localToWorld(b, snapX, snapZ);
     const h = 2.65;
+    const floorY = floor === 1 && b.hasSecondFloor ? 2.86 : 0;
 
     this.buildGhost.visible = true;
     this.buildGhost.scale.set(cat.width, h, Math.max(0.28, cat.thickness));
-    this.buildGhost.position.set(worldPt.x, 0.24 + h / 2, worldPt.z);
+    this.buildGhost.position.set(worldPt.x, floorY + 0.24 + h / 2, worldPt.z);
     this.buildGhost.rotation.y = (b.rotation * Math.PI) / 2 + localRot;
     const mat = this.buildGhost.material as THREE.MeshStandardMaterial;
     mat.color.set(check.ok ? '#22c55e' : '#ef4444');
@@ -1617,6 +1674,8 @@ export class WorldEngine {
     this.updateCameraTransform(Math.min(1, dt * 8.5));
 
     // Update sky, camera-centered sharp shadows, reflective river, clouds, streetlamps, rain
+    const season = getSeasonForDay(freshState.day, freshState.seasonOverride);
+    const asteNagusia = isAsteNagusiaActive(freshState.day, freshState.timeOfDay, freshState.seasonOverride);
     const mood = this.env.update(
       freshState.timeOfDay,
       freshState.weather,
@@ -1626,8 +1685,21 @@ export class WorldEngine {
       this.textures,
       this.camTarget,
       this.camDistance,
+      season,
+      asteNagusia,
     );
     const nightFactor = mood.nightFactor;
+
+    // Update 3D procedural ambient soundscape (rain, La Ría seagulls, city murmur) & relaxing music
+    soundManager.updateAmbience({
+      dt,
+      weather: freshState.weather,
+      mode: freshState.mode,
+      isNight: nightFactor > 0.45,
+      nearRiver: Math.abs(this.camTarget.z - 8) < 36,
+      camDistance: this.camDistance,
+      asteNagusia,
+    });
 
     // Dynamically tune selective Bloom & golden-hour color grade
     if (this.bloomPass) {
@@ -1761,8 +1833,27 @@ export class WorldEngine {
           }
         }
       }
+      if (handle.secondFloorGroup) {
+        const show2nd = isExplicitInterior && freshState.activeInteriorFloor === 1;
+        handle.secondFloorGroup.visible = show2nd;
+        if (show2nd) {
+          for (const child of handle.secondFloorGroup.children) {
+            if (child.userData?.entityType === 'furniture') {
+              const isMoving = freshState.movingFurnitureId === child.userData.furnitureId;
+              child.position.y = isMoving ? 0.52 + Math.sin(this.elapsed * 6.5) * 0.08 : 0.24;
+            }
+          }
+        }
+      }
       if (handle.interiorLight) {
-        handle.interiorLight.intensity = isCutawayOpen ? 10.5 : handle.alwaysShowInterior ? 2.8 : 0;
+        handle.interiorLight.intensity = isCutawayOpen ? 9.5 : handle.alwaysShowInterior ? 2.8 : 0;
+      }
+      // Real interior floor/ceiling lamps illuminate nearby furniture warmly at night or when open!
+      for (const lp of handle.lampLights) {
+        const onActiveFloor = !isExplicitInterior || lp.floor === freshState.activeInteriorFloor;
+        const glowOn = isCutawayOpen && onActiveFloor;
+        lp.light.intensity = glowOn ? 4.2 + nightFactor * 5.8 : 0;
+        lp.bulbMat.emissiveIntensity = glowOn ? 1.15 + nightFactor * 1.35 : 0.2;
       }
 
       for (const part of handle.animatedParts) {
@@ -1816,6 +1907,91 @@ export class WorldEngine {
         visible,
         simLerp,
       );
+
+      // Render personal Bike / Electric Scooter / EV Car directly underneath commuting Baskis outdoors!
+      const vType = sim.ownedVehicle && sim.ownedVehicle !== 'none' ? sim.ownedVehicle : null;
+      const showPersonalVeh = Boolean(visible && vType && sim.currentBuildingId === null && sim.activity === 'walking');
+      let sv = this.simVehicles.get(sim.id);
+      if (showPersonalVeh && vType) {
+        if (!sv || sv.type !== vType) {
+          if (sv) this.vehiclesGroup.remove(sv.mesh);
+          const mesh = createPersonalVehicleMesh(vType);
+          this.vehiclesGroup.add(mesh);
+          sv = { type: vType, mesh };
+          this.simVehicles.set(sim.id, sv);
+        }
+        sv.mesh.visible = true;
+        sv.mesh.position.set(rig.root.position.x, 0.04, rig.root.position.z);
+        sv.mesh.rotation.y = rig.root.rotation.y;
+      } else if (sv) {
+        sv.mesh.visible = false;
+      }
+    }
+
+    // Update 3D Pets (dogs & cats with wagging tails and trotting legs!)
+    const pets = freshState.pets ?? [];
+    const activePetIds = new Set(pets.map((p) => p.id));
+    for (const [id, rig] of this.petRigs.entries()) {
+      if (!activePetIds.has(id)) {
+        this.petsGroup.remove(rig.root);
+        this.petRigs.delete(id);
+      }
+    }
+    for (const pet of pets) {
+      let rig = this.petRigs.get(pet.id);
+      if (!rig) {
+        rig = createPetRig(pet);
+        rig.root.position.set(pet.x, 0, pet.z);
+        this.petsGroup.add(rig.root);
+        this.petRigs.set(pet.id, rig);
+      }
+      const prevX = rig.root.position.x;
+      const prevZ = rig.root.position.z;
+      rig.root.position.x += (pet.x - prevX) * simLerp;
+      rig.root.position.z += (pet.z - prevZ) * simLerp;
+      let dAng = pet.facing - rig.root.rotation.y;
+      while (dAng > Math.PI) dAng -= Math.PI * 2;
+      while (dAng < -Math.PI) dAng += Math.PI * 2;
+      rig.root.rotation.y += dAng * simLerp;
+      const moving = Math.hypot(pet.targetX - pet.x, pet.targetZ - pet.z) > 0.25;
+      animatePetRig(rig, moving, this.elapsed);
+    }
+
+    // Update 3D Emergency Vehicles (Fire Truck with flashing sirens + water jet, Police Patrol Car!)
+    const emergList = freshState.emergencyVehicles ?? [];
+    const activeEmergIds = new Set(emergList.map((e) => e.id));
+    for (const [id, item] of this.emergencyVisuals.entries()) {
+      if (!activeEmergIds.has(id)) {
+        this.vehiclesGroup.remove(item.visual.group);
+        this.emergencyVisuals.delete(id);
+      }
+    }
+    for (const ev of emergList) {
+      let item = this.emergencyVisuals.get(ev.id);
+      if (!item) {
+        const visual = ev.kind === 'fire_truck' ? createFireTruckMesh() : createPoliceCarMesh();
+        visual.group.position.set(ev.x, 0.08, ev.z);
+        visual.group.rotation.y = ev.yaw;
+        this.vehiclesGroup.add(visual.group);
+        item = { kind: ev.kind, visual };
+        this.emergencyVisuals.set(ev.id, item);
+      }
+      item.visual.group.position.x += (ev.x - item.visual.group.position.x) * simLerp;
+      item.visual.group.position.z += (ev.z - item.visual.group.position.z) * simLerp;
+      let dYaw = ev.yaw - item.visual.group.rotation.y;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      item.visual.group.rotation.y += dYaw * simLerp;
+      const flashA = Math.sin(this.elapsed * 16) > 0;
+      item.visual.sirenRed.emissiveIntensity = ev.flashing && flashA ? 3.2 : 0.2;
+      item.visual.sirenBlue.emissiveIntensity = ev.flashing && !flashA ? 3.2 : 0.2;
+      item.visual.headlights.emissiveIntensity = 0.6 + nightFactor * 2.4;
+      if (item.visual.waterJet) {
+        item.visual.waterJet.visible = ev.sprayingWater;
+        if (ev.sprayingWater) {
+          item.visual.waterJet.rotation.z = Math.sin(this.elapsed * 14) * 0.25;
+        }
+      }
     }
 
     // Update school bus, 3D hazard effects (lightning/meteor/fire/shock), delivery trucks & ambient cars

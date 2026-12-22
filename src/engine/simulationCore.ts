@@ -5,12 +5,15 @@ import {
   ChronicleEvent,
   DeathCause,
   EconomicCycle,
+  EmergencyVehicleState,
   FloatingPopup,
   FurnitureType,
   GameStateData,
   GoodType,
+  HouseParty,
   LifeStage,
   MunicipalPolicies,
+  PetItem,
   RelationshipLink,
   SchoolBusState,
   SchoolBusStop,
@@ -31,6 +34,7 @@ import {
   BUILDING_CATALOG,
   CELL_SIZE,
   ECONOMIC_CYCLE_META,
+  FLOOR_MATERIALS,
   FURNITURE_CATALOG,
   GOOD_META,
   GRID_MAX_X,
@@ -40,7 +44,11 @@ import {
   INTERIOR_WALL_MARGIN,
   MAP_SECTORS,
   MUNICIPAL_POLICY_META,
+  PET_ADOPTION_COST,
+  SEASON_META,
   SKILL_META,
+  VEHICLE_CATALOG,
+  WALL_PAINTS,
   canPlaceArchElementAt,
   canPlaceFurnitureAt,
   createDefaultTownEconomy,
@@ -50,6 +58,7 @@ import {
   getArchHalfExtents,
   getBuildingEntranceWorld,
   getBuildingWorldCenter,
+  getBusinessPurchasePrice,
   getExtraSectorsDailyTax,
   getFurnitureHalfExtents,
   getFurnitureInteractionSpot,
@@ -59,11 +68,14 @@ import {
   getHouseNextExpansion,
   getHousePurchasePrice,
   getRotatedFootprint,
+  getSeasonForDay,
+  getSecondFloorCost,
   getSectorGridBounds,
   getSectorKey,
   getSectorPurchaseCost,
   getSimSkillValue,
   getUnlockedWorldBounds,
+  isAsteNagusiaActive,
   isBuiltInRoadCell,
   isCellInUnlockedSectors,
   isRiverOrQuayCell,
@@ -592,6 +604,7 @@ function resolveIndoorCollision(
   b: Building,
   worldX: number,
   worldZ: number,
+  floor: 0 | 1 = 0,
 ): { x: number; z: number } {
   const { innerW, innerD } = getHouseInteriorSize(b);
   const maxX = innerW / 2 - INTERIOR_WALL_MARGIN - SIM_RADIUS;
@@ -602,6 +615,7 @@ function resolveIndoorCollision(
 
   for (let pass = 0; pass < 3; pass++) {
     for (const f of b.furniture) {
+      if ((f.floor ?? 0) !== floor) continue;
       const ext = getFurnitureHalfExtents(f.type, f.rotation);
       const hw = ext.halfW + SIM_RADIUS;
       const hd = ext.halfD + SIM_RADIUS;
@@ -619,6 +633,7 @@ function resolveIndoorCollision(
     }
     // Solid custom interior walls, windows & pillars divide rooms while doors & arches remain freely passable!
     for (const arch of b.archElements ?? []) {
+      if ((arch.floor ?? 0) !== floor) continue;
       if (ARCH_CATALOG[arch.kind]?.passable) continue;
       const ext = getArchHalfExtents(arch.kind, arch.rotation);
       const hw = ext.halfW + SIM_RADIUS * 0.85;
@@ -1989,14 +2004,15 @@ export class AuthoritativeWorldSim {
         let rot = action.rotation ?? 0;
         let fx = action.localX;
         let fz = action.localZ;
+        const targetFloor: 0 | 1 = action.floor === 1 && b.hasSecondFloor ? 1 : 0;
 
         if (fx === undefined || fz === undefined) {
           // Strict non-overlapping auto placement
-          const spot = findFreeFurnitureSpot(b, action.furnitureType, rot);
+          const spot = findFreeFurnitureSpot(b, action.furnitureType, rot, targetFloor);
           if (!spot) {
             return {
               ok: false,
-              error: 'No queda espacio libre sin solapar objetos. ¡Amplía la casa para añadir más muebles!',
+              error: 'No queda espacio libre sin solapar objetos. ¡Amplía la casa o construye la 2ª planta!',
             };
           }
           fx = spot.localX;
@@ -2004,7 +2020,7 @@ export class AuthoritativeWorldSim {
           rot = spot.rotation;
         } else {
           // Strict non-overlapping manual placement validation
-          const check = canPlaceFurnitureAt(b, action.furnitureType, fx, fz, rot);
+          const check = canPlaceFurnitureAt(b, action.furnitureType, fx, fz, rot, undefined, targetFloor);
           if (!check.ok) {
             return { ok: false, error: check.reason ?? 'Ese objeto se solapa con otro.' };
           }
@@ -2020,11 +2036,12 @@ export class AuthoritativeWorldSim {
           localX: Number(fx.toFixed(2)),
           localZ: Number(fz.toFixed(2)),
           rotation: rot,
+          floor: targetFloor,
         });
         // Gently push any unmounted Baski standing inside that spot outside the new object
         for (const sim of this.state.sims) {
-          if (sim.currentBuildingId === b.id && !sim.mountedFurnitureType) {
-            const safe = resolveIndoorCollision(b, sim.x, sim.z);
+          if (sim.currentBuildingId === b.id && !sim.mountedFurnitureType && (sim.currentFloor ?? 0) === targetFloor) {
+            const safe = resolveIndoorCollision(b, sim.x, sim.z, targetFloor);
             sim.x = safe.x;
             sim.z = safe.z;
           }
@@ -2097,7 +2114,8 @@ export class AuthoritativeWorldSim {
         if (!item) return { ok: false, error: 'Elemento arquitectónico desconocido.' };
         const snapX = Math.round(action.localX * 2) / 2;
         const snapZ = Math.round(action.localZ * 2) / 2;
-        const check = canPlaceArchElementAt(b, action.kind, snapX, snapZ, action.rotation);
+        const targetFloor: 0 | 1 = action.floor === 1 && b.hasSecondFloor ? 1 : 0;
+        const check = canPlaceArchElementAt(b, action.kind, snapX, snapZ, action.rotation, targetFloor);
         if (!check.ok) return { ok: false, error: check.reason };
 
         const charge = this.chargeHouseholdOrSim(b, item.cost, actorSim?.id ?? action.payerSimId);
@@ -2109,6 +2127,7 @@ export class AuthoritativeWorldSim {
           localX: snapX,
           localZ: snapZ,
           rotation: action.rotation,
+          floor: targetFloor,
         });
         this.worldRevision += 1;
         return {
@@ -2154,7 +2173,8 @@ export class AuthoritativeWorldSim {
         }
         const furn = b.furniture.find((f) => f.id === action.furnitureId);
         if (!furn) return { ok: false, error: 'Objeto no encontrado.' };
-        const check = canPlaceFurnitureAt(b, furn.type, action.localX, action.localZ, action.rotation, furn.id);
+        const targetFloor: 0 | 1 = (action.floor ?? furn.floor ?? 0) === 1 && b.hasSecondFloor ? 1 : 0;
+        const check = canPlaceFurnitureAt(b, furn.type, action.localX, action.localZ, action.rotation, furn.id, targetFloor);
         if (!check.ok) {
           return { ok: false, error: check.reason ?? 'No se puede mover el objeto a esa posición.' };
         }
@@ -2169,6 +2189,7 @@ export class AuthoritativeWorldSim {
         furn.localX = Number(action.localX.toFixed(2));
         furn.localZ = Number(action.localZ.toFixed(2));
         furn.rotation = action.rotation;
+        furn.floor = targetFloor;
         // Gently push any unmounted Baski out of the moved furniture footprint
         for (const sim of this.state.sims) {
           if (sim.currentBuildingId === b.id && !sim.mountedFurnitureType) {
@@ -2588,6 +2609,7 @@ export class AuthoritativeWorldSim {
                 : 1.3;
 
         const alreadyInside = sim.currentBuildingId === b.id;
+        sim.currentFloor = furn.floor ?? 0;
         if (alreadyInside) {
           const curLoc = worldToBuildingLocal(b, sim.x, sim.z);
           const wps = buildIndoorWaypoints(b, curLoc.localX, curLoc.localZ, spot.localX, spot.localZ);
@@ -3123,6 +3145,471 @@ export class AuthoritativeWorldSim {
         }
         return { ok: false };
       }
+
+      case 'customizeHouse': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b || BUILDING_CATALOG[b.typeId].category !== 'residential') {
+          return { ok: false, error: 'Solo puedes pintar paredes y cambiar suelos en viviendas.' };
+        }
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const hasResidents = this.state.sims.some((s) => s.homeBuildingId === b.id);
+        if (actor && actor.playerId !== 'ai_mayor') {
+          const isOwnHome = Boolean(actorSim && actorSim.homeBuildingId === b.id);
+          const isAdminEmptyHouse = this.isTownAdminAllowed(actor) && !hasResidents;
+          if (!isOwnHome && !isAdminEmptyHouse) {
+            return { ok: false, error: 'Solo puedes decorar la casa de tu propio Baski.' };
+          }
+        }
+        let totalCost = 0;
+        const changes: string[] = [];
+        if (action.floorMaterial && action.floorMaterial !== (b.floorMaterial ?? 'parquet')) {
+          const fm = FLOOR_MATERIALS[action.floorMaterial];
+          if (fm) {
+            totalCost += fm.cost;
+            changes.push(`suelo ${fm.name}`);
+          }
+        }
+        if (action.wallPaint && action.wallPaint !== (b.wallPaint ?? 'crema')) {
+          const wp = WALL_PAINTS[action.wallPaint];
+          if (wp) {
+            totalCost += wp.cost;
+            changes.push(`paredes ${wp.name}`);
+          }
+        }
+        if (changes.length === 0) return { ok: true };
+        if (totalCost > 0) {
+          const charge = this.chargeHouseholdOrSim(b, totalCost, actorSim?.id ?? action.payerSimId);
+          if (!charge.ok) return { ok: false, error: charge.error };
+        }
+        if (action.floorMaterial) b.floorMaterial = action.floorMaterial;
+        if (action.wallPaint) b.wallPaint = action.wallPaint;
+        this.worldRevision += 1;
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `🎨 Reforma en ${b.name}: ${changes.join(' y ')}${totalCost > 0 ? ` (-€${totalCost})` : ''}`,
+        };
+      }
+
+      case 'buildSecondFloor': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b || BUILDING_CATALOG[b.typeId].category !== 'residential') {
+          return { ok: false, error: 'Vivienda no encontrada.' };
+        }
+        if (b.hasSecondFloor) return { ok: false, error: 'Esta vivienda ya cuenta con 2ª planta y escaleras.' };
+        if (!b.ownerSimId) {
+          return { ok: false, error: 'Compra primero la vivienda a la Alcaldía para construir la 2ª planta.' };
+        }
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        if (actor && actor.playerId !== 'ai_mayor' && actorSim && actorSim.homeBuildingId !== b.id) {
+          return { ok: false, error: 'Solo puedes construir la 2ª planta en la casa de tu propio Baski.' };
+        }
+        const cost = getSecondFloorCost(b);
+        const charge = this.chargeHouseholdOrSim(b, cost, actorSim?.id ?? action.payerSimId);
+        if (!charge.ok) return { ok: false, error: charge.error };
+        b.hasSecondFloor = true;
+        this.worldRevision += 1;
+        this.pushChronicle('🏗️', `2ª Planta en ${b.name}`, `${charge.payerLabel} construyó la segunda planta con escalera de roble.`, 'life');
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `🏗️ ¡2ª Planta y escalera construidas en ${b.name}! (-€${cost.toLocaleString('es-ES')})`,
+        };
+      }
+
+      case 'adoptPet': {
+        const sim = this.state.sims.find((s) => s.id === action.simId);
+        if (!sim) return { ok: false, error: 'Baski no encontrado.' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes adoptar mascotas para tu propio Baski.' };
+        }
+        if (!Array.isArray(this.state.pets)) this.state.pets = [];
+        const ownedPets = this.state.pets.filter((p) => p.ownerSimId === sim.id);
+        if (ownedPets.length >= 2) {
+          return { ok: false, error: 'Cada Baski puede tener hasta 2 mascotas a la vez.' };
+        }
+        if (sim.wallet < PET_ADOPTION_COST) {
+          return { ok: false, error: `Necesitas €${PET_ADOPTION_COST} en tu cartera para adoptar una mascota.` };
+        }
+        sim.wallet = Math.round((sim.wallet - PET_ADOPTION_COST) * 100) / 100;
+        const cleanName = action.name.trim().slice(0, 18) || (action.species === 'dog' ? 'Txiki' : 'Misu');
+        const pet: PetItem = {
+          id: uid('pet'),
+          name: cleanName,
+          species: action.species,
+          breedColor: action.breedColor || '#c98e46',
+          ownerSimId: sim.id,
+          homeBuildingId: sim.homeBuildingId,
+          x: sim.x + 0.85,
+          z: sim.z + 0.65,
+          targetX: sim.x + 0.85,
+          targetZ: sim.z + 0.65,
+          facing: 0,
+          happiness: 92,
+          hunger: 88,
+          energy: 90,
+          moodLabel: 'Feliz',
+        };
+        this.state.pets.push(pet);
+        sim.needs.fun = clamp(sim.needs.fun + 24, 0, 100);
+        sim.needs.social = clamp(sim.needs.social + 18, 0, 100);
+        this.worldRevision += 1;
+        this.pushChronicle(
+          action.species === 'dog' ? '🐶' : '🐱',
+          `¡${cleanName} se une a la familia!`,
+          `${sim.name} adoptó a ${cleanName} (${action.species === 'dog' ? 'Perro' : 'Gato'}).`,
+          'life',
+        );
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `${action.species === 'dog' ? '🐶' : '🐱'} ${sim.name.split(' ')[0]} adoptó a ${cleanName} (-€${PET_ADOPTION_COST})`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: pet.x,
+              y: 1.6,
+              z: pet.z,
+              text: `${action.species === 'dog' ? '🐶' : '🐱'} ¡Hola ${cleanName}!`,
+              color: '#fbbf24',
+              createdAt: Date.now(),
+            },
+          ],
+        };
+      }
+
+      case 'carePet': {
+        const sim = this.state.sims.find((s) => s.id === action.simId);
+        const pet = (this.state.pets ?? []).find((p) => p.id === action.petId);
+        if (!sim || !pet) return { ok: false, error: 'Mascota no encontrada.' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes cuidar a las mascotas de tu propio Baski.' };
+        }
+        if (action.care === 'feed') {
+          const cost = 10;
+          if (sim.wallet >= cost) sim.wallet = Math.round((sim.wallet - cost) * 100) / 100;
+          pet.hunger = 100;
+          pet.happiness = clamp(pet.happiness + 14, 0, 100);
+          pet.moodLabel = 'Comiendo feliz';
+          return {
+            ok: true,
+            popups: [{ id: uid('pop'), x: pet.x, y: 1.4, z: pet.z, text: `🍖 ${pet.name} +100%`, color: '#34d399', createdAt: Date.now() }],
+          };
+        }
+        if (action.care === 'play') {
+          pet.happiness = 100;
+          pet.energy = clamp(pet.energy - 10, 15, 100);
+          pet.moodLabel = 'Jugando';
+          sim.needs.fun = clamp(sim.needs.fun + 24, 0, 100);
+          sim.needs.social = clamp(sim.needs.social + 16, 0, 100);
+          return {
+            ok: true,
+            popups: [{ id: uid('pop'), x: pet.x, y: 1.5, z: pet.z, text: `🎾 ¡Jugando con ${pet.name}!`, color: '#fbbf24', createdAt: Date.now() }],
+          };
+        }
+        // Walk pet to nearest Plaza Park (or promenade)
+        const plaza = this.state.buildings.find((b) => b.typeId === 'plaza_park');
+        const dest = plaza
+          ? getBuildingEntranceWorld(plaza.gx, plaza.gz, BUILDING_CATALOG[plaza.typeId].widthCells, BUILDING_CATALOG[plaza.typeId].depthCells, plaza.rotation)
+          : { x: 0, z: -2 };
+        pet.targetX = dest.x + 1.0;
+        pet.targetZ = dest.z + 0.6;
+        pet.happiness = 100;
+        pet.lastWalkDay = this.state.day;
+        pet.moodLabel = 'De paseo por el parque';
+        sim.needs.fun = clamp(sim.needs.fun + 20, 0, 100);
+        sim.skills.fitness = clamp(getSimSkillValue(sim.skills, 'fitness') + 0.25, 0, 10);
+        return {
+          ok: true,
+          announcement: `🐾 ${sim.name.split(' ')[0]} sacó a pasear a ${pet.name} por el parque (+Ánimo y Físico)`,
+          popups: [{ id: uid('pop'), x: pet.x, y: 1.5, z: pet.z, text: `🐾 Paseo con ${pet.name}`, color: '#38bdf8', createdAt: Date.now() }],
+        };
+      }
+
+      case 'buyVehicle': {
+        const sim = this.state.sims.find((s) => s.id === action.simId);
+        const veh = VEHICLE_CATALOG[action.vehicle];
+        if (!sim || !veh) return { ok: false, error: 'Vehículo no válido.' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes comprar vehículos para tu propio Baski.' };
+        }
+        if (sim.ownedVehicle === action.vehicle) return { ok: false, error: 'Ya posees este vehículo.' };
+        const liquid = sim.wallet + (sim.bankSavings ?? 0);
+        if (liquid < veh.cost) {
+          return { ok: false, error: `Necesitas €${veh.cost.toLocaleString('es-ES')} (cartera + ahorros).` };
+        }
+        let rem = veh.cost;
+        const fromW = Math.min(sim.wallet, rem);
+        sim.wallet = Math.round((sim.wallet - fromW) * 100) / 100;
+        rem -= fromW;
+        if (rem > 0) sim.bankSavings = Math.round(((sim.bankSavings ?? 0) - rem) * 100) / 100;
+        sim.ownedVehicle = action.vehicle;
+        this.worldRevision += 1;
+        this.pushChronicle(veh.icon, `${sim.name.split(' ')[0]} estrena vehículo`, `Compró ${veh.name} (+${Math.round((veh.speedMult - 1) * 100)}% velocidad).`, 'life');
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `${veh.icon} ${sim.name.split(' ')[0]} compró ${veh.name} (-€${veh.cost.toLocaleString('es-ES')})`,
+        };
+      }
+
+      case 'useMetro': {
+        const sim = this.state.sims.find((s) => s.id === action.simId);
+        const station = this.state.buildings.find((b) => b.id === action.targetStationId && b.typeId === 'metro_station');
+        if (!sim || !station) return { ok: false, error: 'Estación de Metro Bilbao no encontrada.' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes mover a tu propio Baski.' };
+        }
+        const ticket = 2;
+        if (sim.wallet >= ticket) {
+          sim.wallet = Math.round((sim.wallet - ticket) * 100) / 100;
+          this.state.treasury += ticket;
+        }
+        this.dismountSimIfMounted(sim);
+        this.walkQueues.delete(sim.id);
+        const def = BUILDING_CATALOG[station.typeId];
+        const ent = getBuildingEntranceWorld(station.gx, station.gz, def.widthCells, def.depthCells, station.rotation);
+        sim.currentBuildingId = null;
+        sim.currentFloor = 0;
+        sim.x = ent.x;
+        sim.z = ent.z;
+        sim.targetX = ent.x;
+        sim.targetZ = ent.z;
+        sim.activity = 'idle';
+        sim.activityLabel = `En ${station.name}`;
+        sim.thought = `¡Qué rápido es el Metro Bilbao! Ya llegué a ${station.name}.`;
+        return {
+          ok: true,
+          announcement: `🚇 ${sim.name.split(' ')[0]} viajó en Metro Bilbao hasta ${station.name} (-€${ticket})`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: ent.x,
+              y: 2.6,
+              z: ent.z,
+              text: `🚇 ${station.name}`,
+              color: '#f43f5e',
+              createdAt: Date.now(),
+            },
+          ],
+        };
+      }
+
+      case 'hostParty': {
+        const host = this.state.sims.find((s) => s.id === action.hostSimId);
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!host || !b || BUILDING_CATALOG[b.typeId].category !== 'residential') {
+          return { ok: false, error: 'Solo puedes celebrar fiestas en una vivienda.' };
+        }
+        if (!this.canActorControlSim(host, actor)) {
+          return { ok: false, error: 'Solo puedes organizar fiestas con tu propio Baski.' };
+        }
+        const partyCost = 95;
+        if (host.wallet < partyCost) {
+          return { ok: false, error: `Necesitas €${partyCost} para catering y decoración de la fiesta.` };
+        }
+        host.wallet = Math.round((host.wallet - partyCost) * 100) / 100;
+        const themeLabel =
+          action.theme === 'cena'
+            ? 'Cena en casa'
+            : action.theme === 'cumpleanos'
+              ? 'Fiesta de Cumpleaños'
+              : 'Fiesta Multijugador';
+        const guests = this.state.sims
+          .filter((s) => s.id !== host.id && (action.guestSimIds.length === 0 || action.guestSimIds.includes(s.id)))
+          .slice(0, 6);
+
+        if (!Array.isArray(this.state.activeParties)) this.state.activeParties = [];
+        const party: HouseParty = {
+          id: uid('party'),
+          hostSimId: host.id,
+          hostName: host.name,
+          buildingId: b.id,
+          buildingName: b.name,
+          theme: action.theme,
+          guestSimIds: guests.map((g) => g.id),
+          startedDay: this.state.day,
+          endsAtHour: (this.state.timeOfDay + 3.5) % 24,
+        };
+        this.state.activeParties = this.state.activeParties.filter((p) => p.buildingId !== b.id);
+        this.state.activeParties.push(party);
+
+        // Bring host & invited guests straight into the house to celebrate together!
+        const def = BUILDING_CATALOG[b.typeId];
+        const center = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
+        const participants = [host, ...guests];
+        participants.forEach((pSim, idx) => {
+          this.dismountSimIfMounted(pSim);
+          this.walkQueues.delete(pSim.id);
+          const ang = (idx / Math.max(1, participants.length)) * Math.PI * 2;
+          const pt = resolveIndoorCollision(b, center.x + Math.cos(ang) * 1.8, center.z + Math.sin(ang) * 1.8, 0);
+          pSim.currentBuildingId = b.id;
+          pSim.currentFloor = 0;
+          pSim.x = pt.x;
+          pSim.z = pt.z;
+          pSim.targetX = pt.x;
+          pSim.targetZ = pt.z;
+          pSim.activity = 'partying';
+          pSim.activityLabel = `🎉 ${themeLabel}`;
+          pSim.activityTimer = 3.2;
+          pSim.needs.fun = clamp(pSim.needs.fun + 28, 0, 100);
+          pSim.needs.social = clamp(pSim.needs.social + 34, 0, 100);
+          pSim.needs.hunger = clamp(pSim.needs.hunger + 35, 0, 100);
+          if (pSim.id !== host.id) {
+            const [link, rev] = ensureSocialLink(host, pSim);
+            link.friendship = clamp(link.friendship + 14, 0, 100);
+            rev.friendship = clamp(rev.friendship + 14, 0, 100);
+          }
+        });
+        this.pushChronicle('🎉', `${themeLabel} en ${b.name}`, `${host.name} invitó a ${guests.length} vecinos/jugadores a celebrar.`, 'life');
+        return {
+          ok: true,
+          announcement: `🎉 ¡${themeLabel} en ${b.name}! ${host.name.split(' ')[0]} invitó a ${guests.length} Baskis (-€${partyCost})`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: center.x,
+              y: 3.6,
+              z: center.z,
+              text: `🎉 ¡${themeLabel}!`,
+              color: '#f472b6',
+              createdAt: Date.now(),
+            },
+          ],
+        };
+      }
+
+      case 'buyBusiness': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        if (!b) return { ok: false, error: 'Edificio no encontrado.' };
+        const def = BUILDING_CATALOG[b.typeId];
+        if (def.category !== 'shop' && def.category !== 'industry') {
+          return { ok: false, error: 'Solo puedes comprar tiendas o industrias como negocio privado.' };
+        }
+        if (b.ownerSimId) {
+          return { ok: false, error: `Este negocio ya pertenece a ${b.ownerName ?? 'otro Baski'}.` };
+        }
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const buyer = actorSim ?? this.state.sims.find((s) => s.id === action.simId);
+        if (!buyer) return { ok: false, error: 'No se encontró tu Baski comprador.' };
+        if (buyer.age < 18) return { ok: false, error: 'Los menores de 18 años no pueden comprar empresas.' };
+
+        const eco = (this.state.economy = this.state.economy ?? createDefaultTownEconomy());
+        const price = getBusinessPurchasePrice(b, eco.costOfLivingMult);
+        const liquid = buyer.wallet + (buyer.bankSavings ?? 0);
+        if (liquid < price) {
+          return {
+            ok: false,
+            error: `Necesitas €${price.toLocaleString('es-ES')} (tienes €${Math.round(liquid).toLocaleString('es-ES')} entre cartera y ahorros).`,
+          };
+        }
+        let rem = price;
+        const fromW = Math.min(buyer.wallet, rem);
+        buyer.wallet = Math.round((buyer.wallet - fromW) * 100) / 100;
+        rem -= fromW;
+        if (rem > 0) buyer.bankSavings = Math.round(((buyer.bankSavings ?? 0) - rem) * 100) / 100;
+
+        b.ownerSimId = buyer.id;
+        b.ownerName = buyer.name;
+        this.state.treasury = Math.round(this.state.treasury + price);
+        this.worldRevision += 1;
+        this.pushChronicle('💼', `${buyer.name} compró ${b.name}`, `Negocio privado adquirido por €${price.toLocaleString('es-ES')}.`, 'economy');
+        return {
+          ok: true,
+          meshChanged: true,
+          announcement: `💼 ¡${buyer.name} compró ${b.name}! Ahora controla precios, plantilla y cobra beneficios diarios.`,
+        };
+      }
+
+      case 'hireBusinessBaski': {
+        const b = this.state.buildings.find((x) => x.id === action.buildingId);
+        const target = this.state.sims.find((s) => s.id === action.targetSimId);
+        if (!b || !target) return { ok: false, error: 'Negocio o Baski no encontrado.' };
+        const actorSim = actor ? this.state.sims.find((s) => s.ownerPlayerId === actor.playerId) : undefined;
+        const isOwner = Boolean(actorSim && b.ownerSimId === actorSim.id);
+        const isAdmin = this.isTownAdminAllowed(actor);
+        if (actor && !isOwner && !isAdmin) {
+          return { ok: false, error: 'Solo el dueño del negocio o el Admin puede contratar/despedir personal.' };
+        }
+        if (action.fire) {
+          if (target.workBuildingId !== b.id) return { ok: false, error: 'Este Baski no trabaja aquí.' };
+          target.workBuildingId = null;
+          target.salaryPerShift = 0;
+          return { ok: true, announcement: `📋 ${target.name} dejó la plantilla de ${b.name}.` };
+        }
+        if (target.age < 18) return { ok: false, error: 'Los menores de 18 años deben asistir a la escuela.' };
+        const def = BUILDING_CATALOG[b.typeId];
+        const maxStaff = def.workerSlots + (b.level - 1);
+        const assigned = this.state.sims.filter((s) => s.workBuildingId === b.id && s.id !== target.id).length;
+        if (assigned >= maxStaff) {
+          return { ok: false, error: `Plantilla completa (${maxStaff}/${maxStaff}). Mejora el nivel del edificio para ampliar puestos.` };
+        }
+        if (assigned + b.hiredNpcWorkers >= maxStaff && b.hiredNpcWorkers > 0) {
+          b.hiredNpcWorkers = Math.max(0, maxStaff - assigned - 1);
+        }
+        target.workBuildingId = b.id;
+        target.salaryPerShift = Math.round(135 + (b.level - 1) * 35);
+        return {
+          ok: true,
+          announcement: `🤝 ¡${target.name} contratado en ${b.name} (€${target.salaryPerShift}/turno)!`,
+        };
+      }
+
+      case 'visitHospital': {
+        const sim = this.state.sims.find((s) => s.id === action.simId);
+        if (!sim) return { ok: false, error: 'Baski no encontrado.' };
+        if (!this.canActorControlSim(sim, actor)) {
+          return { ok: false, error: 'Solo puedes llevar al hospital a tu propio Baski.' };
+        }
+        const hosp =
+          this.state.buildings.find((b) => b.id === action.hospitalBuildingId && b.typeId === 'hospital') ??
+          this.state.buildings.find((b) => b.typeId === 'hospital');
+        if (!hosp) return { ok: false, error: 'No hay ningún Hospital construido en el poblado todavía.' };
+        const copay = sim.wallet >= 45 ? 45 : 0;
+        sim.wallet = Math.round((sim.wallet - copay) * 100) / 100;
+        if (copay > 0) this.state.treasury += copay;
+        sim.illness = null;
+        sim.vitalDanger = null;
+        sim.needs.energy = clamp(sim.needs.energy + 45, 0, 100);
+        sim.needs.hygiene = clamp(sim.needs.hygiene + 40, 0, 100);
+        sim.needs.comfort = clamp(sim.needs.comfort + 50, 0, 100);
+        const def = BUILDING_CATALOG[hosp.typeId];
+        const ent = getBuildingEntranceWorld(hosp.gx, hosp.gz, def.widthCells, def.depthCells, hosp.rotation);
+        sim.currentBuildingId = null;
+        sim.x = ent.x;
+        sim.z = ent.z;
+        sim.targetX = ent.x;
+        sim.targetZ = ent.z;
+        sim.activity = 'visiting_hospital';
+        sim.activityLabel = 'Recuperado en Hospital Basurto';
+        sim.activityTimer = 0.6;
+        sim.thought = '¡Me siento como nuevo gracias al Hospital Basurto!';
+        return {
+          ok: true,
+          announcement: `🏥 ${sim.name} fue atendido y curado en ${hosp.name}${copay > 0 ? ` (-€${copay})` : ' (gratis)'}.`,
+          popups: [
+            {
+              id: uid('pop'),
+              x: ent.x,
+              y: 2.8,
+              z: ent.z,
+              text: `🏥 ¡${sim.name.split(' ')[0]} curado!`,
+              color: '#34d399',
+              createdAt: Date.now(),
+            },
+          ],
+        };
+      }
+
+      case 'setSeasonOverride': {
+        this.state.seasonOverride = action.season;
+        const active = getSeasonForDay(this.state.day, action.season);
+        const sm = SEASON_META[active];
+        return {
+          ok: true,
+          announcement: `${sm.icon} Estación actual: ${sm.label} — ${sm.desc}`,
+        };
+      }
     }
   }
 
@@ -3266,6 +3753,49 @@ export class AuthoritativeWorldSim {
       st.dailyStats.loanInterestPaid = (st.dailyStats.loanInterestPaid ?? 0) + loanInterest;
       st.dailyStats.upkeepPaid += totalUpkeep;
       st.treasury = Math.round(st.treasury + taxIncome - totalUpkeep);
+
+      // Pay daily net profits from player-owned Shops & Factories directly to their owner Baski's wallet!
+      for (const b of st.buildings) {
+        const def = BUILDING_CATALOG[b.typeId];
+        if ((def.category !== 'shop' && def.category !== 'industry') || !b.ownerSimId) continue;
+        const owner = st.sims.find((s) => s.id === b.ownerSimId);
+        if (!owner) continue;
+        const ownerNet = Math.max(0, Math.round(b.revenueToday * 0.72 - b.hiredNpcWorkers * 26));
+        if (ownerNet > 0) {
+          owner.wallet = Math.round((owner.wallet + ownerNet) * 100) / 100;
+          const bc = getBuildingWorldCenter(b.gx, b.gz, def.widthCells, def.depthCells, b.rotation);
+          popups.push({
+            id: uid('pop'),
+            x: bc.x,
+            y: 4.5,
+            z: bc.z,
+            text: `💼 ${owner.name.split(' ')[0]}: +€${ownerNet}`,
+            color: '#34d399',
+            createdAt: Date.now(),
+          });
+        }
+      }
+
+      // Announce season transitions & Bilbao Aste Nagusia festival
+      const prevSeason = getSeasonForDay(st.day - 1, st.seasonOverride);
+      const curSeason = getSeasonForDay(st.day, st.seasonOverride);
+      if (curSeason !== prevSeason) {
+        const sm = SEASON_META[curSeason];
+        this.pushChronicle(sm.icon, `Comienza: ${sm.label}`, sm.desc, 'town');
+        announcements.push({
+          title: `${sm.icon} ¡Llega ${sm.label} a ${st.townName}!`,
+          message: sm.desc,
+          tone: 'info',
+        });
+      }
+      if (curSeason === 'summer' && ((st.day - 1) % 5) === 1) {
+        this.pushChronicle('🎆', '¡Aste Nagusia en Bilbao!', 'Fuegos artificiales cada noche sobre La Ría y ambiente festivo en toda la villa.', 'town');
+        announcements.push({
+          title: '🎆 ¡Comienza Aste Nagusia!',
+          message: 'Esta noche a las 21:00 habrá fuegos artificiales 3D sobre La Ría (+Felicidad para todos los Baskis).',
+          tone: 'success',
+        });
+      }
 
       // Dynamic Commodity Market Prices (Supply vs Demand) + BilboSim Stock Index + Economic Cycle!
       const prevIdx = eco.bilboIndexPrice;
@@ -3664,8 +4194,9 @@ export class AuthoritativeWorldSim {
       if (diedOfOldAge) continue;
 
       const simStage = sim.lifeStage ?? getLifeStage(sim.age);
+      const vehSpeedMult = sim.currentBuildingId === null ? (VEHICLE_CATALOG[sim.ownedVehicle ?? 'none']?.speedMult ?? 1) : 1;
       const walkSpeed =
-        simStage === 'elder' ? (sim.age >= 75 ? 2.6 : 3.15) : simStage === 'child' ? 3.2 : 3.8;
+        (simStage === 'elder' ? (sim.age >= 75 ? 2.6 : 3.15) : simStage === 'child' ? 3.2 : 3.8) * vehSpeedMult;
 
       const comfortDecay = sim.currentBuildingId ? 0.75 : 1.0;
       const fitnessVal = getSimSkillValue(sim.skills, 'fitness');
@@ -3944,7 +4475,7 @@ export class AuthoritativeWorldSim {
           if (wq.indoorBuildingId) {
             const indoorB = st.buildings.find((x) => x.id === wq.indoorBuildingId);
             if (indoorB) {
-              const safe = resolveIndoorCollision(indoorB, nextX, nextZ);
+              const safe = resolveIndoorCollision(indoorB, nextX, nextZ, sim.currentFloor ?? 0);
               sim.x = safe.x;
               sim.z = safe.z;
             } else {
@@ -4284,6 +4815,9 @@ export class AuthoritativeWorldSim {
     if ((st.townControlMode ?? 'ai') === 'ai') {
       this.tickAiMayor(dt, power, popups, announcements);
     }
+
+    // Tick living Pets, active House Parties, Fire Truck / Police Patrol dispatches & seasonal illnesses!
+    this.tickPetsPartiesAndServices(dt, gameHours, popups, announcements);
 
     return { dayRolled, popups, announcements };
   }
@@ -4626,7 +5160,32 @@ export class AuthoritativeWorldSim {
     if (kind === 'fire') {
       const target = pickTarget((s) => s.activity === 'eating' && getSimSkillValue(s.skills, 'culinary') < 2.2);
       if (!target) return { triggered: false, popups, announcements };
-      pushEffect('fire', target.x, target.z, 2400);
+      pushEffect('fire', target.x, target.z, 6500);
+
+      // If Bilbao Fire Station is built & open, dispatch the 3D Fire Truck with water spray to save the Baski!
+      const fireStation = st.buildings.find((b) => b.typeId === 'fire_station' && b.isOpen);
+      if (fireStation && !forceFatal) {
+        this.dispatchEmergencyVehicle('fire_truck', fireStation, target.x, target.z, `Apagando incendio en casa de ${target.name.split(' ')[0]}`);
+        target.needs.hygiene = Math.min(target.needs.hygiene, 25);
+        target.needs.comfort = Math.min(target.needs.comfort, 25);
+        target.thought = '¡Menos mal que vinieron los Bomberos de Bilbao a apagar el fuego!';
+        popups.push({
+          id: uid('pop'),
+          x: target.x,
+          y: 3.6,
+          z: target.z,
+          text: `🚒 ¡Bomberos en camino!`,
+          color: '#ef4444',
+          createdAt: Date.now(),
+        });
+        announcements.push({
+          title: '🚒 ¡Bomberos de Bilbao al rescate!',
+          message: `Se declaró un incendio cerca de ${target.name}. El camión 3D de Bomberos acude con sirenas y agua para sofocarlo.`,
+          tone: 'warning',
+        });
+        return { triggered: true, kind: 'fire', popups, announcements };
+      }
+
       const fatal = forceFatal || Math.random() < 0.5;
       if (fatal) {
         this.handleSimDeath(target, 'incendio', popups, announcements);
@@ -5803,5 +6362,197 @@ export class AuthoritativeWorldSim {
     this.state.sims.push(baby);
     this.worldRevision += 1;
     return baby;
+  }
+
+  /** Dispatches a 3D Fire Truck or Police Patrol along paved roads to a target coordinate */
+  private dispatchEmergencyVehicle(
+    kind: 'fire_truck' | 'police_car',
+    station: Building,
+    targetX: number,
+    targetZ: number,
+    missionLabel: string,
+  ) {
+    const st = this.state;
+    if (!Array.isArray(st.emergencyVehicles)) st.emergencyVehicles = [];
+    const def = BUILDING_CATALOG[station.typeId];
+    const startPt = getBuildingEntranceWorld(station.gx, station.gz, def.widthCells, def.depthCells, station.rotation);
+    const roadTarget = { x: targetX, z: targetZ };
+    const wps = buildRoadWaypoints(startPt.x, startPt.z, roadTarget.x, roadTarget.z, st.buildings, st.unlockedSectors);
+    // Keep at most 1 active vehicle per kind so roads stay clean
+    st.emergencyVehicles = st.emergencyVehicles.filter((v) => v.kind !== kind);
+    const veh: EmergencyVehicleState = {
+      id: uid(kind === 'fire_truck' ? 'fire' : 'pol'),
+      kind,
+      stationBuildingId: station.id,
+      x: startPt.x,
+      z: startPt.z,
+      yaw: (station.rotation * Math.PI) / 2,
+      flashing: true,
+      sprayingWater: false,
+      targetX: roadTarget.x,
+      targetZ: roadTarget.z,
+      waypoints: wps.length >= 2 ? wps : [startPt, roadTarget],
+      segmentProgress: 0,
+      activeTimer: kind === 'fire_truck' ? 5.0 : 12.0,
+      missionLabel: missionLabel || def.name,
+    };
+    st.emergencyVehicles.push(veh);
+  }
+
+  /** Updates living Pets, active House Parties, Emergency Services (Fire/Police) & seasonal Illnesses */
+  private tickPetsPartiesAndServices(
+    dt: number,
+    gameHours: number,
+    popups: FloatingPopup[],
+    announcements: TickResult['announcements'],
+  ) {
+    const st = this.state;
+
+    // 1. Living Pets (trot around owner/home, boost nearby owner's fun & comfort)
+    if (Array.isArray(st.pets)) {
+      for (const pet of st.pets) {
+        pet.hunger = clamp(pet.hunger - gameHours * 1.6, 10, 100);
+        pet.happiness = clamp(pet.happiness - gameHours * 1.1, 15, 100);
+        pet.energy = clamp(pet.energy + gameHours * 1.4, 20, 100);
+
+        const owner = st.sims.find((s) => s.id === pet.ownerSimId);
+        const dx = pet.targetX - pet.x;
+        const dz = pet.targetZ - pet.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.22) {
+          const step = Math.min(dist, 2.4 * dt);
+          pet.x += (dx / dist) * step;
+          pet.z += (dz / dist) * step;
+          pet.facing = Math.atan2(dx, dz);
+        } else if (Math.random() < dt * 0.25) {
+          // Pick a nearby playful wander target near owner (when outdoors) or home yard
+          if (owner && owner.currentBuildingId === null) {
+            pet.targetX = owner.x + (Math.random() - 0.5) * 3.2;
+            pet.targetZ = owner.z + (Math.random() - 0.5) * 3.2;
+            pet.moodLabel = `Siguiendo a ${owner.name.split(' ')[0]}`;
+          } else {
+            const home = st.buildings.find((b) => b.id === pet.homeBuildingId);
+            if (home) {
+              const hd = BUILDING_CATALOG[home.typeId];
+              const ent = getBuildingEntranceWorld(home.gx, home.gz, hd.widthCells, hd.depthCells, home.rotation);
+              pet.targetX = ent.x + (Math.random() - 0.5) * 4.2;
+              pet.targetZ = ent.z + (Math.random() - 0.5) * 2.4;
+              pet.moodLabel = pet.happiness > 70 ? 'Juguetón' : 'Quiere mimos';
+            }
+          }
+        }
+        if (owner && Math.hypot(owner.x - pet.x, owner.z - pet.z) < 6) {
+          owner.needs.fun = clamp(owner.needs.fun + gameHours * 2.2, 0, 100);
+          owner.needs.comfort = clamp(owner.needs.comfort + gameHours * 1.5, 0, 100);
+        }
+      }
+    }
+
+    // 2. Active House Parties (keep guests celebrating & expire cleanly after ~3.5h)
+    if (Array.isArray(st.activeParties) && st.activeParties.length > 0) {
+      st.activeParties = st.activeParties.filter((p) => {
+        const elapsedDays = st.day - p.startedDay;
+        if (elapsedDays > 1 || (elapsedDays === 0 && st.timeOfDay > p.endsAtHour && p.endsAtHour > 3.5)) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    // 3. Aste Nagusia summer festival passive happiness boost!
+    if (isAsteNagusiaActive(st.day, st.timeOfDay, st.seasonOverride)) {
+      for (const s of st.sims) {
+        s.needs.fun = clamp(s.needs.fun + gameHours * 5.0, 0, 100);
+      }
+    }
+
+    // 4. Police Safety Index + Autonomous Police Patrol & Fire Truck Movement
+    const policeStation = st.buildings.find((b) => b.typeId === 'police_station' && b.isOpen);
+    st.townSafetyScore = policeStation ? 96 : 64;
+    if (!Array.isArray(st.emergencyVehicles)) st.emergencyVehicles = [];
+
+    if (policeStation && !st.emergencyVehicles.some((v) => v.kind === 'police_car') && Math.random() < dt * 0.04) {
+      const patrolStops = [
+        { x: -24, z: -4 },
+        { x: 0, z: -4 },
+        { x: 28, z: -4 },
+        { x: 0, z: 20 },
+      ];
+      const stop = patrolStops[Math.floor(Math.random() * patrolStops.length)];
+      this.dispatchEmergencyVehicle('police_car', policeStation, stop.x, stop.z, 'Patrullando avenidas de Bilbao');
+    }
+
+    for (let i = st.emergencyVehicles.length - 1; i >= 0; i--) {
+      const v = st.emergencyVehicles[i];
+      const speed = v.kind === 'fire_truck' ? 11.5 : 8.2;
+      if (v.waypoints.length >= 2) {
+        const nextPt = v.waypoints[1];
+        const dx = nextPt.x - v.x;
+        const dz = nextPt.z - v.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= speed * dt + 0.2) {
+          v.x = nextPt.x;
+          v.z = nextPt.z;
+          v.waypoints.shift();
+        } else {
+          v.x += (dx / dist) * speed * dt;
+          v.z += (dz / dist) * speed * dt;
+          v.yaw = Math.atan2(dx, dz);
+        }
+      } else {
+        // Reached destination! Fire truck sprays pressurized water to extinguish blaze!
+        if (v.kind === 'fire_truck') {
+          v.sprayingWater = true;
+          v.activeTimer -= dt;
+          if (v.activeTimer <= 0) {
+            st.hazardEffects = (st.hazardEffects ?? []).filter((h) => h.kind !== 'fire');
+            popups.push({
+              id: uid('pop'),
+              x: v.x,
+              y: 3.2,
+              z: v.z,
+              text: '🚒 ¡Incendio extinguido!',
+              color: '#38bdf8',
+              createdAt: Date.now(),
+            });
+            st.emergencyVehicles.splice(i, 1);
+          }
+        } else {
+          v.activeTimer -= dt;
+          if (v.activeTimer <= 0) {
+            st.emergencyVehicles.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    // 5. Occasional seasonal cold/flu (higher chance in rainy winter) — curable at Hospital Basurto!
+    const season = getSeasonForDay(st.day, st.seasonOverride);
+    const illRate = season === 'winter' && st.weather === 'rain' ? 0.0022 : 0.0005;
+    if (Math.random() < gameHours * illRate && st.sims.length > 0) {
+      const cand = st.sims[Math.floor(Math.random() * st.sims.length)];
+      if (!cand.illness && cand.age >= 10) {
+        const names = ['Resfriado de La Ría', 'Gripe Bilbaína', 'Fatiga Estacional'];
+        cand.illness = { name: names[Math.floor(Math.random() * names.length)], severity: 45 };
+        cand.thought = `¡Achuús! He pillado ${cand.illness.name}, debería pasarme por el Hospital Basurto.`;
+        if (cand.isPlayable) {
+          announcements.push({
+            title: `🤒 ${cand.name.split(' ')[0]} se encuentra enfermo`,
+            message: `Tiene "${cand.illness.name}". Llévalo al Hospital Basurto desde su panel para curarlo al instante.`,
+            tone: 'warning',
+          });
+        }
+      }
+    }
+    // Mild energy drain while sick + autonomous NPC Baskis heal themselves at Hospital
+    const hospital = st.buildings.find((b) => b.typeId === 'hospital' && b.isOpen);
+    for (const s of st.sims) {
+      if (!s.illness) continue;
+      s.needs.energy = clamp(s.needs.energy - gameHours * 3.5, 5, 100);
+      if (s.autonomous && !s.isPlayable && hospital && Math.random() < gameHours * 0.35) {
+        s.illness = null;
+        s.needs.energy = clamp(s.needs.energy + 35, 0, 100);
+      }
+    }
   }
 }

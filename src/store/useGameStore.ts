@@ -5,13 +5,18 @@ import {
   BuildingTypeId,
   BuildingVisionMode,
   FloatingPopup,
+  FloorMaterialId,
   FurnitureType,
   GameMode,
   GameNotification,
   GameStateData,
   GraphicsQuality,
   MunicipalPolicies,
+  PetSpecies,
+  SeasonType,
   TownControlMode,
+  VehicleType,
+  WallPaintId,
   WeatherType,
 } from '../types/game';
 import {
@@ -138,6 +143,14 @@ function cloneState(s: GameStateData): GameStateData {
       : undefined,
     hazardEffects: [...(s.hazardEffects ?? [])],
     chronicle: [...(s.chronicle ?? [])],
+    seasonOverride: s.seasonOverride ?? null,
+    pets: (s.pets ?? []).map((p) => ({ ...p })),
+    activeParties: (s.activeParties ?? []).map((pt) => ({ ...pt, guestSimIds: [...pt.guestSimIds] })),
+    emergencyVehicles: (s.emergencyVehicles ?? []).map((ev) => ({
+      ...ev,
+      waypoints: ev.waypoints.map((w) => ({ ...w })),
+    })),
+    townSafetyScore: s.townSafetyScore ?? 85,
     buildings: s.buildings.map((b) => ({
       ...b,
       stock: { ...b.stock },
@@ -150,6 +163,7 @@ function cloneState(s: GameStateData): GameStateData {
       skills: { ...sim.skills },
       relationships: { ...sim.relationships },
       claimedMilestones: [...(sim.claimedMilestones ?? [])],
+      illness: sim.illness ? { ...sim.illness } : null,
     })),
     deliveries: s.deliveries.map((d) => ({ ...d })),
     townStorage: { ...s.townStorage },
@@ -196,6 +210,7 @@ export interface GameStore extends GameStateData {
   selectedSimId: string | null;
   selectedBuildingId: string | null;
   interiorBuildingId: string | null;
+  activeInteriorFloor: 0 | 1;
   buildToolType: BuildingTypeId | null;
   buildRotation: 0 | 1 | 2 | 3;
   pendingBuildPlacement: PendingBuildPlacement | null;
@@ -210,6 +225,7 @@ export interface GameStore extends GameStateData {
   touchDragMode: 'pan' | 'orbit';
   graphicsQuality: GraphicsQuality;
   soundEnabled: boolean;
+  ambienceEnabled: boolean;
   showEconomyModal: boolean;
   showSaveModal: boolean;
   showServerModal: boolean;
@@ -219,6 +235,7 @@ export interface GameStore extends GameStateData {
   showMapModal: boolean;
   showAspirationsModal: boolean;
   showChronicleModal: boolean;
+  showLifestyleModal: boolean;
   showMiniMap: boolean;
   photoMode: boolean;
   showBaskiCreator: boolean;
@@ -256,6 +273,7 @@ export interface GameStore extends GameStateData {
   selectBuilding: (buildingId: string | null, focusCamera?: boolean) => void;
   enterInterior: (buildingId: string) => void;
   exitInterior: () => void;
+  setActiveInteriorFloor: (floor: 0 | 1) => void;
   setBuildTool: (typeId: BuildingTypeId | null) => void;
   rotateBuildTool: () => void;
   setPendingBuildPlacement: (pending: PendingBuildPlacement | null) => void;
@@ -273,7 +291,9 @@ export interface GameStore extends GameStateData {
   setTouchDragMode: (mode: 'pan' | 'orbit') => void;
   setGraphicsQuality: (q: GraphicsQuality) => void;
   toggleSound: () => void;
+  toggleAmbience: () => void;
   setWeather: (w: WeatherType) => void;
+  setSeasonOverride: (season: SeasonType | null) => void;
   setTimeOfDay: (hour: number) => void;
   setTaxRate: (rate: number) => void;
   setShowEconomyModal: (open: boolean) => void;
@@ -285,6 +305,7 @@ export interface GameStore extends GameStateData {
   setShowMapModal: (open: boolean) => void;
   setShowAspirationsModal: (open: boolean) => void;
   setShowChronicleModal: (open: boolean) => void;
+  setShowLifestyleModal: (open: boolean) => void;
   setShowMiniMap: (open: boolean) => void;
   setPhotoMode: (active: boolean) => void;
   openBaskiCreator: (opts?: { mode?: 'account' | 'edit_sim' | 'spawn'; simId?: string; homeBuildingId?: string }) => void;
@@ -315,6 +336,16 @@ export interface GameStore extends GameStateData {
   removeFurniture: (buildingId: string, furnitureId: string) => void;
   placeArchElement: (buildingId: string, kind: ArchElementKind, localX: number, localZ: number, rotation: number) => boolean;
   removeArchElement: (buildingId: string, elementId: string) => void;
+  customizeHouse: (buildingId: string, opts: { floorMaterial?: FloorMaterialId; wallPaint?: WallPaintId }) => boolean;
+  buildSecondFloor: (buildingId: string) => boolean;
+  adoptPet: (simId: string, species: PetSpecies, name: string, breedColor: string) => boolean;
+  carePet: (simId: string, petId: string, care: 'feed' | 'walk' | 'play') => boolean;
+  buyVehicle: (simId: string, vehicle: VehicleType) => boolean;
+  useMetro: (simId: string, targetStationId: string) => boolean;
+  hostParty: (buildingId: string, hostSimId: string, theme: 'cena' | 'cumpleanos' | 'fiesta', guestSimIds: string[]) => boolean;
+  buyBusiness: (buildingId: string) => boolean;
+  hireBusinessBaski: (buildingId: string, targetSimId: string, fire?: boolean) => boolean;
+  visitHospital: (simId: string, hospitalBuildingId?: string) => boolean;
   spawnNewSim: (homeBuildingId: string, customBaski?: BaskiCustomProfile) => boolean;
   commandSimMove: (simId: string, worldX: number, worldZ: number, silent?: boolean, insideBuildingId?: string | null) => void;
   commandSimAtBuilding: (
@@ -478,6 +509,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     selectedSimId: bootedSolo.ownedSimId,
     selectedBuildingId: null,
     interiorBuildingId: null,
+    activeInteriorFloor: 0,
     buildToolType: null,
     buildRotation: 0,
     pendingBuildPlacement: null,
@@ -492,6 +524,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     touchDragMode: 'pan',
     graphicsQuality: 'high',
     soundEnabled: true,
+    ambienceEnabled: true,
     showEconomyModal: false,
     showSaveModal: false,
     showServerModal: false,
@@ -501,6 +534,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     showMapModal: false,
     showAspirationsModal: false,
     showChronicleModal: false,
+    showLifestyleModal: false,
     showMiniMap: false,
     photoMode: false,
     showBaskiCreator: false,
@@ -645,6 +679,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         mode: 'interior',
         interiorBuildingId: buildingId,
+        activeInteriorFloor: 0,
         selectedBuildingId: buildingId,
         buildToolType: null,
         pendingBuildPlacement: null,
@@ -670,10 +705,21 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         mode: 'life',
         interiorBuildingId: null,
+        activeInteriorFloor: 0,
         furnitureToolType: null,
+        archToolKind: null,
         furnitureMoveMode: false,
         movingFurnitureId: null,
         pendingBuildPlacement: null,
+        pendingFurniturePlacement: null,
+      });
+    },
+
+    setActiveInteriorFloor: (activeInteriorFloor) => {
+      soundManager.playClick();
+      set({
+        activeInteriorFloor,
+        movingFurnitureId: null,
         pendingFurniturePlacement: null,
       });
     },
@@ -861,13 +907,24 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     toggleSound: () => {
       const next = !get().soundEnabled;
-      soundManager.enabled = next;
+      soundManager.setEnabled(next);
       if (next) soundManager.playClick();
       set({ soundEnabled: next });
     },
 
+    toggleAmbience: () => {
+      const next = !get().ambienceEnabled;
+      soundManager.setAmbienceEnabled(next);
+      soundManager.playClick();
+      set({ ambienceEnabled: next });
+    },
+
     setWeather: (weather) => {
       runAction({ type: 'setWeather', weather });
+    },
+
+    setSeasonOverride: (season) => {
+      runAction({ type: 'setSeasonOverride', season });
     },
 
     setTimeOfDay: (hour) => {
@@ -886,6 +943,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     setShowSaveModal: (showSaveModal) => {
       soundManager.playClick();
       set({ showSaveModal });
+    },
+
+    setShowLifestyleModal: (showLifestyleModal) => {
+      soundManager.playClick();
+      set({ showLifestyleModal });
     },
 
     setShowServerModal: (showServerModal) => {
@@ -1209,14 +1271,17 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     buyFurniture: (buildingId, furnitureType, localX, localZ, rotation) => {
       const payerSimId = get().selectedSimId ?? undefined;
+      const floor = get().activeInteriorFloor;
       return runAction(
-        { type: 'buyFurniture', buildingId, furnitureType, localX, localZ, rotation, payerSimId },
+        { type: 'buyFurniture', buildingId, furnitureType, localX, localZ, rotation, floor, payerSimId },
         'build',
       );
     },
 
-    moveFurniture: (buildingId, furnitureId, localX, localZ, rotation) =>
-      runAction({ type: 'moveFurniture', buildingId, furnitureId, localX, localZ, rotation }, 'build'),
+    moveFurniture: (buildingId, furnitureId, localX, localZ, rotation) => {
+      const floor = get().activeInteriorFloor;
+      return runAction({ type: 'moveFurniture', buildingId, furnitureId, localX, localZ, rotation, floor }, 'build');
+    },
 
     removeFurniture: (buildingId, furnitureId) => {
       const payerSimId = get().selectedSimId ?? undefined;
@@ -1225,8 +1290,9 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     placeArchElement: (buildingId, kind, localX, localZ, rotation) => {
       const payerSimId = get().selectedSimId ?? undefined;
+      const floor = get().activeInteriorFloor;
       return runAction(
-        { type: 'placeArchElement', buildingId, kind, localX, localZ, rotation, payerSimId },
+        { type: 'placeArchElement', buildingId, kind, localX, localZ, rotation, floor, payerSimId },
         'build',
       );
     },
@@ -1235,6 +1301,67 @@ export const useGameStore = create<GameStore>((set, get) => {
       const payerSimId = get().selectedSimId ?? undefined;
       runAction({ type: 'removeArchElement', buildingId, elementId, payerSimId });
     },
+
+    customizeHouse: (buildingId, opts) => {
+      const payerSimId = get().selectedSimId ?? undefined;
+      return runAction(
+        { type: 'customizeHouse', buildingId, floorMaterial: opts.floorMaterial, wallPaint: opts.wallPaint, payerSimId },
+        'build',
+      );
+    },
+
+    buildSecondFloor: (buildingId) => {
+      const payerSimId = get().selectedSimId ?? undefined;
+      const ok = runAction({ type: 'buildSecondFloor', buildingId, payerSimId }, 'build');
+      if (ok) set({ activeInteriorFloor: 1 });
+      return ok;
+    },
+
+    adoptPet: (simId, species, name, breedColor) => {
+      const ok = runAction({ type: 'adoptPet', simId, species, name, breedColor }, 'none');
+      if (ok) soundManager.playPet(species);
+      return ok;
+    },
+
+    carePet: (simId, petId, care) => {
+      const pet = (get().pets ?? []).find((p) => p.id === petId);
+      const ok = runAction({ type: 'carePet', simId, petId, care }, 'none');
+      if (ok) soundManager.playPet(pet?.species ?? 'dog');
+      return ok;
+    },
+
+    buyVehicle: (simId, vehicle) => runAction({ type: 'buyVehicle', simId, vehicle }, 'build'),
+
+    useMetro: (simId, targetStationId) => {
+      const ok = runAction({ type: 'useMetro', simId, targetStationId }, 'none');
+      if (ok) {
+        soundManager.playMetro();
+        const st = get().buildings.find((b) => b.id === targetStationId);
+        if (st) {
+          const def = BUILDING_CATALOG[st.typeId];
+          const c = getBuildingWorldCenter(st.gx, st.gz, def.widthCells, def.depthCells, st.rotation);
+          get().requestCameraFocus(c.x, c.z, 26, 0.88);
+        }
+      }
+      return ok;
+    },
+
+    hostParty: (buildingId, hostSimId, theme, guestSimIds) => {
+      const ok = runAction({ type: 'hostParty', buildingId, hostSimId, theme, guestSimIds }, 'none');
+      if (ok) soundManager.playParty();
+      return ok;
+    },
+
+    buyBusiness: (buildingId) => {
+      const simId = get().selectedSimId ?? undefined;
+      return runAction({ type: 'buyBusiness', buildingId, simId }, 'build');
+    },
+
+    hireBusinessBaski: (buildingId, targetSimId, fire = false) =>
+      runAction({ type: 'hireBusinessBaski', buildingId, targetSimId, fire }, 'click'),
+
+    visitHospital: (simId, hospitalBuildingId) =>
+      runAction({ type: 'visitHospital', simId, hospitalBuildingId }, 'build'),
 
     spawnNewSim: (homeBuildingId, customBaski) =>
       runAction({ type: 'spawnNewSim', homeBuildingId, customBaski }, 'build'),

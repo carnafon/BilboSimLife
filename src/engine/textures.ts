@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FloorMaterialId, SeasonType, WallPaintId } from '../types/game';
 
 function hash2(x: number, y: number, seed = 1337): number {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
@@ -43,6 +44,36 @@ function fbmTileable(u: number, v: number, baseFreq: number, octaves: number, se
     freq *= 2;
   }
   return val / norm;
+}
+
+/** Fast precomputed 256×256 seamless FBM cache enabling razor-sharp 1024×1024 PBR maps in milliseconds */
+function buildNoiseGrid256(baseFreq: number, octaves: number, seed: number): Float32Array {
+  const N = 256;
+  const grid = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) {
+    const v = y / N;
+    const rowOff = y * N;
+    for (let x = 0; x < N; x++) {
+      grid[rowOff + x] = fbmTileable(x / N, v, baseFreq, octaves, seed);
+    }
+  }
+  return grid;
+}
+
+function sampleGrid256(grid: Float32Array, u: number, v: number): number {
+  const fx = (((u % 1) + 1) % 1) * 256;
+  const fy = (((v % 1) + 1) % 1) * 256;
+  const x0 = fx | 0;
+  const y0 = fy | 0;
+  const x1 = (x0 + 1) & 255;
+  const y1 = (y0 + 1) & 255;
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const r0 = y0 << 8;
+  const r1 = y1 << 8;
+  const a = grid[r0 + x0] + (grid[r0 + x1] - grid[r0 + x0]) * tx;
+  const b = grid[r1 + x0] + (grid[r1 + x1] - grid[r1 + x0]) * tx;
+  return a + (b - a) * ty;
 }
 
 function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -171,42 +202,46 @@ export interface PBRMaterialSet {
   windowGlass: THREE.MeshStandardMaterial;
   shopGlass: THREE.MeshPhysicalMaterial;
   waterNormals: THREE.CanvasTexture;
+  floorMats: Record<FloorMaterialId, THREE.MeshStandardMaterial>;
+  wallMats: Record<WallPaintId, THREE.MeshStandardMaterial>;
 }
 
 export class TextureLibrary {
   public mats: PBRMaterialSet;
   private texturesToDispose: THREE.Texture[] = [];
   private materialsToDispose: THREE.Material[] = [];
+  private lastSeason: SeasonType | null = null;
 
   constructor(maxAnisotropy = 8) {
     const aniso = Math.min(8, Math.max(1, maxAnisotropy));
 
-    const limestone = this.buildMasonry(512, aniso, {
+    // Hero architectural PBR textures generated at 1024×1024 with real Normal + Roughness maps
+    const limestone = this.buildMasonry(1024, aniso, {
       rows: 8,
       cols: 4,
       baseRGB: [222, 211, 192],
       varRGB: [18, 16, 14],
       mortarRGB: [158, 150, 138],
       roughness: 0.86,
-      normalStrength: 2.1,
+      normalStrength: 2.3,
       seed: 11,
     });
 
-    const brick = this.buildMasonry(512, aniso, {
+    const brick = this.buildMasonry(1024, aniso, {
       rows: 16,
       cols: 6,
       baseRGB: [158, 78, 56],
       varRGB: [28, 18, 14],
       mortarRGB: [198, 189, 174],
       roughness: 0.88,
-      normalStrength: 2.5,
+      normalStrength: 2.7,
       seed: 29,
     });
 
-    const plasterCream = this.buildPlaster(384, aniso, [238, 230, 214], 0.82, 41);
-    const plasterTerracotta = this.buildPlaster(384, aniso, [209, 139, 104], 0.84, 53);
-    const concrete = this.buildPlaster(384, aniso, [164, 168, 172], 0.88, 67);
-    const darkConcrete = this.buildPlaster(384, aniso, [104, 108, 114], 0.9, 73);
+    const plasterCream = this.buildPlaster(512, aniso, [238, 230, 214], 0.82, 41);
+    const plasterTerracotta = this.buildPlaster(512, aniso, [209, 139, 104], 0.84, 53);
+    const concrete = this.buildPlaster(512, aniso, [164, 168, 172], 0.88, 67);
+    const darkConcrete = this.buildPlaster(512, aniso, [104, 108, 114], 0.9, 73);
 
     const corrugatedSteel = this.buildCorrugatedMetal(384, aniso, [118, 130, 142], 0.42, 0.74);
     const darkSteel = this.buildCorrugatedMetal(384, aniso, [48, 56, 66], 0.4, 0.8);
@@ -217,15 +252,50 @@ export class TextureLibrary {
       envMapIntensity: 1.25,
     });
 
-    const roofTerracotta = this.buildRoofTiles(512, aniso, [172, 74, 48], 2.8, 91);
-    const roofSlate = this.buildRoofTiles(512, aniso, [64, 74, 88], 2.1, 103);
-    const asphalt = this.buildAsphalt(512, aniso);
+    const roofTerracotta = this.buildRoofTiles(1024, aniso, [172, 74, 48], 3.0, 91);
+    const roofSlate = this.buildRoofTiles(512, aniso, [64, 74, 88], 2.2, 103);
+    const asphalt = this.buildAsphalt(1024, aniso);
     const cobble = this.buildCobble(512, aniso);
-    const grass = this.buildGrass(512, aniso);
-    const woodFloor = this.buildWoodPlanks(512, aniso, [178, 134, 88], 0.54);
-    const woodWarm = this.buildWoodPlanks(384, aniso, [122, 82, 50], 0.64);
+    const grass = this.buildGrass(1024, aniso);
+    const woodFloor = this.buildWoodPlanks(1024, aniso, [178, 134, 88], 0.5);
+    const woodWarm = this.buildWoodPlanks(512, aniso, [122, 82, 50], 0.62);
     const solarPanel = this.buildSolarPanel(384, aniso);
     const windowGlass = this.buildArchitecturalWindow(512, aniso);
+
+    // Custom interior floor finishes (1024×1024 PBR)
+    const floorHidraulica = this.buildHydraulicTiles(1024, aniso);
+    const floorMarmol = this.buildCarraraMarble(1024, aniso);
+    const floorMicrocemento = this.buildPlaster(512, aniso, [152, 158, 164], 0.46, 709);
+    floorMicrocemento.envMapIntensity = 0.7;
+    const floorTerracota = this.buildTerracottaFloor(512, aniso);
+
+    const floorMats: Record<FloorMaterialId, THREE.MeshStandardMaterial> = {
+      parquet: woodFloor,
+      hidraulica: floorHidraulica,
+      marmol: floorMarmol,
+      microcemento: floorMicrocemento,
+      terracota: floorTerracota,
+    };
+
+    // Custom interior wall paints sharing fine plaster normalMap (plus real exposed brick!)
+    const makeWallPaint = (hex: string, rough = 0.84) =>
+      new THREE.MeshStandardMaterial({
+        color: hex,
+        normalMap: plasterCream.normalMap,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughness: rough,
+        metalness: 0.02,
+      });
+
+    const wallMats: Record<WallPaintId, THREE.MeshStandardMaterial> = {
+      crema: plasterCream,
+      blanco: makeWallPaint('#f6f8fa', 0.8),
+      ladrillo: brick,
+      azul_ria: makeWallPaint('#3d6382', 0.82),
+      terracota: plasterTerracotta,
+      verde_salvia: makeWallPaint('#6d8b74', 0.84),
+      grafito: makeWallPaint('#3c4654', 0.78),
+    };
 
     const shopGlass = new THREE.MeshPhysicalMaterial({
       color: '#a8d0e6',
@@ -261,11 +331,37 @@ export class TextureLibrary {
       windowGlass,
       shopGlass,
       waterNormals,
+      floorMats,
+      wallMats,
     };
 
+    const uniqueMats = new Set<THREE.Material>();
     Object.values(this.mats).forEach((m) => {
-      if (m instanceof THREE.Material) this.materialsToDispose.push(m);
+      if (m instanceof THREE.Material) uniqueMats.add(m);
     });
+    Object.values(floorMats).forEach((m) => uniqueMats.add(m));
+    Object.values(wallMats).forEach((m) => uniqueMats.add(m));
+    uniqueMats.forEach((m) => this.materialsToDispose.push(m));
+  }
+
+  /** Smooth seasonal color shift on terrain grass (no texture regeneration hitch!) */
+  public setSeason(season: SeasonType) {
+    if (this.lastSeason === season) return;
+    this.lastSeason = season;
+    if (season === 'spring') {
+      this.mats.grass.color.set('#ecffea');
+      this.mats.grass.roughness = 0.92;
+    } else if (season === 'summer') {
+      this.mats.grass.color.set('#fffdf2');
+      this.mats.grass.roughness = 0.94;
+    } else if (season === 'autumn') {
+      this.mats.grass.color.set('#dfca88');
+      this.mats.grass.roughness = 0.95;
+    } else {
+      // Winter snow-frosted grass
+      this.mats.grass.color.set('#dbe9f6');
+      this.mats.grass.roughness = 0.82;
+    }
   }
 
   /** Adjusts glowing windows and asphalt/puddle wetness smoothly with time of day and weather */
@@ -307,35 +403,38 @@ export class TextureLibrary {
     const roughs = new Float32Array(size * size);
     const rowH = size / cfg.rows;
     const colW = size / cfg.cols;
+    const grainGrid = buildNoiseGrid256(14, 3, cfg.seed + 5);
 
     for (let y = 0; y < size; y++) {
       const row = Math.floor(y / rowH);
       const localY = (y % rowH) / rowH;
       const offset = (row % 2) * (colW * 0.5);
+      const v = y / size;
       for (let x = 0; x < size; x++) {
         const sx = (x + offset) % size;
         const col = Math.floor(sx / colW);
         const localX = (sx % colW) / colW;
 
-        const isMortar = localY < 0.085 || localX < 0.042;
+        const isMortar = localY < 0.08 || localX < 0.038;
         const blockHash = hash2(col, row, cfg.seed);
-        const grain = fbmTileable(x / size, y / size, 14, 3, cfg.seed + 5);
+        const grain = sampleGrid256(grainGrid, x / size, v);
+        const fine = (hash2(x, y, cfg.seed + 19) - 0.5) * 0.08;
 
         let r: number, g: number, b: number, h: number, rg: number;
         if (isMortar) {
           r = cfg.mortarRGB[0] * (0.9 + grain * 0.2);
           g = cfg.mortarRGB[1] * (0.9 + grain * 0.2);
           b = cfg.mortarRGB[2] * (0.9 + grain * 0.2);
-          h = 0.16 + grain * 0.1;
+          h = 0.14 + grain * 0.1;
           rg = 0.98;
         } else {
           const shift = (blockHash - 0.5) * 2;
-          const micro = (grain - 0.5) * 24;
+          const micro = (grain - 0.5) * 26 + fine * 28;
           r = cfg.baseRGB[0] + shift * cfg.varRGB[0] + micro;
           g = cfg.baseRGB[1] + shift * cfg.varRGB[1] + micro;
           b = cfg.baseRGB[2] + shift * cfg.varRGB[2] + micro;
-          h = 0.72 + blockHash * 0.14 + grain * 0.14;
-          rg = 0.74 + (1 - blockHash) * 0.16 + grain * 0.08;
+          h = 0.72 + blockHash * 0.14 + grain * 0.14 + fine;
+          rg = 0.72 + (1 - blockHash) * 0.16 + grain * 0.08;
         }
 
         const idx = (y * size + x) * 4;
@@ -453,11 +552,13 @@ export class TextureLibrary {
     const heights = new Float32Array(size * size);
     const rows = 10;
     const cols = 12;
+    const mossGrid = buildNoiseGrid256(8, 3, seed + 13);
 
     for (let y = 0; y < size; y++) {
       const ry = (y / size) * rows;
       const rowIdx = Math.floor(ry);
       const fracY = ry - rowIdx;
+      const v = y / size;
       for (let x = 0; x < size; x++) {
         const rx = (x / size) * cols;
         const colIdx = Math.floor(rx);
@@ -467,7 +568,7 @@ export class TextureLibrary {
         const step = fracY < 0.12 ? 0.2 : 0.65 + fracY * 0.35;
         const h = arch * 0.65 + step * 0.35;
         const tileVar = (hash2(colIdx, rowIdx, seed) - 0.5) * 28;
-        const moss = fbmTileable(x / size, y / size, 8, 3, seed + 13);
+        const moss = sampleGrid256(mossGrid, x / size, v);
         const shade = 0.72 + h * 0.35;
 
         const idx = (y * size + x) * 4;
@@ -497,13 +598,15 @@ export class TextureLibrary {
     const img = ctx.createImageData(size, size);
     const heights = new Float32Array(size * size);
     const roughs = new Float32Array(size * size);
+    const coarseGrid = buildNoiseGrid256(8, 4, 307);
+    const puddleGrid = buildNoiseGrid256(4, 3, 353);
 
     for (let y = 0; y < size; y++) {
+      const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        const v = y / size;
-        const coarse = fbmTileable(u, v, 8, 4, 307);
-        const puddleNoise = fbmTileable(u, v, 4, 3, 353);
+        const coarse = sampleGrid256(coarseGrid, u, v);
+        const puddleNoise = sampleGrid256(puddleGrid, u, v);
         const pebble = hash2(x, y, 311);
         // Subtle puddle depression spots that turn mirror-glossy during rain
         const isPuddle = puddleNoise > 0.62;
@@ -589,13 +692,15 @@ export class TextureLibrary {
     const [canvas, ctx] = makeCanvas(size);
     const img = ctx.createImageData(size, size);
     const heights = new Float32Array(size * size);
+    const macroGrid = buildNoiseGrid256(4, 4, 503);
+    const microGrid = buildNoiseGrid256(18, 3, 521);
 
     for (let y = 0; y < size; y++) {
+      const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
-        const v = y / size;
-        const macro = fbmTileable(u, v, 4, 4, 503);
-        const micro = fbmTileable(u, v, 18, 3, 521);
+        const macro = sampleGrid256(macroGrid, u, v);
+        const micro = sampleGrid256(microGrid, u, v);
         const blade = hash2(x, y, 509);
         const idx = (y * size + x) * 4;
         // Rich organic Atlantic Basque meadow with clover & warm sunlit grass variations
@@ -633,17 +738,19 @@ export class TextureLibrary {
     const heights = new Float32Array(size * size);
     const roughs = new Float32Array(size * size);
     const planks = 8;
+    const grainGrid = buildNoiseGrid256(10, 3, 613);
 
     for (let y = 0; y < size; y++) {
       const py = (y / size) * planks;
       const pIdx = Math.floor(py);
       const fy = py - pIdx;
       const plankShift = (hash2(pIdx, 7, 601) - 0.5) * 28;
-      const plankSheen = 0.62 + hash2(pIdx, 19, 607) * 0.24;
+      const plankSheen = 0.58 + hash2(pIdx, 19, 607) * 0.24;
+      const vGrain = (y / size) * 4;
       for (let x = 0; x < size; x++) {
-        const grain = fbmTileable((x / size) * 0.5, (y / size) * 4, 10, 3, 613);
-        const isSeam = fy < 0.04;
-        const shade = isSeam ? 0.5 : 0.86 + grain * 0.26;
+        const grain = sampleGrid256(grainGrid, (x / size) * 0.5, vGrain);
+        const isSeam = fy < 0.035;
+        const shade = isSeam ? 0.48 : 0.86 + grain * 0.26;
         const idx = (y * size + x) * 4;
         img.data[idx] = Math.max(0, Math.min(255, (baseRGB[0] + plankShift) * shade));
         img.data[idx + 1] = Math.max(0, Math.min(255, (baseRGB[1] + plankShift * 0.8) * shade));
@@ -787,6 +894,154 @@ export class TextureLibrary {
       }
     }
     return this.track(heightToNormalTexture(heights, size, 2.2, aniso));
+  }
+
+  /** Classic Bilbao Ensanche modernist hydraulic mosaic floor tiles (1024×1024 PBR) */
+  private buildHydraulicTiles(size: number, aniso: number): THREE.MeshStandardMaterial {
+    const [canvas, ctx] = makeCanvas(size);
+    const tiles = 4;
+    const tSize = size / tiles;
+    const heights = new Float32Array(size * size);
+    const roughs = new Float32Array(size * size);
+
+    ctx.fillStyle = '#e7dfd1';
+    ctx.fillRect(0, 0, size, size);
+
+    for (let ty = 0; ty < tiles; ty++) {
+      for (let tx = 0; tx < tiles; tx++) {
+        const ox = tx * tSize;
+        const oy = ty * tSize;
+        const cx = ox + tSize * 0.5;
+        const cy = oy + tSize * 0.5;
+        // Subtle warm stone tile border
+        ctx.fillStyle = '#e8e0d2';
+        ctx.fillRect(ox + 3, oy + 3, tSize - 6, tSize - 6);
+        ctx.strokeStyle = '#3b647d';
+        ctx.lineWidth = Math.max(3, tSize * 0.032);
+        ctx.strokeRect(ox + tSize * 0.08, oy + tSize * 0.08, tSize * 0.84, tSize * 0.84);
+
+        // Bilbao floral/geometric diamond medallion
+        ctx.fillStyle = '#4c7c99';
+        ctx.beginPath();
+        ctx.moveTo(cx, oy + tSize * 0.14);
+        ctx.lineTo(ox + tSize * 0.86, cy);
+        ctx.lineTo(cx, oy + tSize * 0.86);
+        ctx.lineTo(ox + tSize * 0.14, cy);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner cream rosette & ochre center
+        ctx.fillStyle = '#efe9dd';
+        ctx.beginPath();
+        ctx.arc(cx, cy, tSize * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#c4834b';
+        ctx.beginPath();
+        ctx.arc(cx, cy, tSize * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Corner quarter petals
+        ctx.fillStyle = '#2e4e63';
+        for (const [dx, dy] of [
+          [0, 0],
+          [tSize, 0],
+          [0, tSize],
+          [tSize, tSize],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(ox + dx, oy + dy, tSize * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Grout lines & micro-bevel heights/roughness
+    for (let y = 0; y < size; y++) {
+      const fy = (y % tSize) / tSize;
+      for (let x = 0; x < size; x++) {
+        const fx = (x % tSize) / tSize;
+        const isGrout = fx < 0.025 || fx > 0.975 || fy < 0.025 || fy > 0.975;
+        heights[y * size + x] = isGrout ? 0.18 : 0.84;
+        roughs[y * size + x] = isGrout ? 0.95 : 0.42;
+      }
+    }
+
+    const map = this.track(finalizeColorTex(canvas, aniso, 3, 3));
+    const normalMap = this.track(heightToNormalTexture(heights, size, 1.8, aniso));
+    normalMap.repeat.set(3, 3);
+    const roughnessMap = this.track(makeRoughnessTexture(roughs, size, aniso, 3, 3));
+
+    return new THREE.MeshStandardMaterial({
+      map,
+      normalMap,
+      roughnessMap,
+      roughness: 0.48,
+      metalness: 0.04,
+      envMapIntensity: 0.78,
+    });
+  }
+
+  /** Polished Carrara white marble slabs with organic veins & mirror sheen (1024×1024 PBR) */
+  private buildCarraraMarble(size: number, aniso: number): THREE.MeshStandardMaterial {
+    const [canvas, ctx] = makeCanvas(size);
+    const img = ctx.createImageData(size, size);
+    const heights = new Float32Array(size * size);
+    const roughs = new Float32Array(size * size);
+    const warpGrid = buildNoiseGrid256(4, 4, 919);
+    const veinGrid = buildNoiseGrid256(7, 4, 937);
+    const tiles = 2;
+    const tSize = size / tiles;
+
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const fy = (y % tSize) / tSize;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const fx = (x % tSize) / tSize;
+        const isSeam = fx < 0.008 || fy < 0.008;
+        const warp = sampleGrid256(warpGrid, u, v);
+        const fine = sampleGrid256(veinGrid, u + warp * 0.22, v - warp * 0.16);
+        const wave = Math.abs(Math.sin((u * 3.0 + v * 2.0 + warp * 2.4) * Math.PI));
+        const vein = Math.pow(Math.max(0, 1 - wave), 6) * 0.72 + Math.pow(Math.max(0, 1 - Math.abs(fine - 0.5) * 4), 4) * 0.25;
+        const base = isSeam ? 176 : 242 - vein * 72 - (1 - warp) * 10;
+        const idx = (y * size + x) * 4;
+        img.data[idx] = Math.max(120, Math.min(252, base + 2));
+        img.data[idx + 1] = Math.max(120, Math.min(252, base + 1));
+        img.data[idx + 2] = Math.max(124, Math.min(255, base + 5));
+        img.data[idx + 3] = 255;
+        heights[y * size + x] = isSeam ? 0.22 : 0.88 - vein * 0.05;
+        roughs[y * size + x] = isSeam ? 0.85 : 0.14 + vein * 0.12;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    const map = this.track(finalizeColorTex(canvas, aniso, 2, 2));
+    const normalMap = this.track(heightToNormalTexture(heights, size, 1.0, aniso));
+    normalMap.repeat.set(2, 2);
+    const roughnessMap = this.track(makeRoughnessTexture(roughs, size, aniso, 2, 2));
+
+    return new THREE.MeshStandardMaterial({
+      map,
+      normalMap,
+      roughnessMap,
+      roughness: 0.22,
+      metalness: 0.06,
+      envMapIntensity: 1.25,
+    });
+  }
+
+  /** Warm handcrafted Basque terracotta floor tiles */
+  private buildTerracottaFloor(size: number, aniso: number): THREE.MeshStandardMaterial {
+    return this.buildMasonry(size, aniso, {
+      rows: 6,
+      cols: 6,
+      baseRGB: [184, 102, 68],
+      varRGB: [18, 12, 8],
+      mortarRGB: [165, 152, 138],
+      roughness: 0.68,
+      normalStrength: 2.0,
+      seed: 757,
+    });
   }
 
   public dispose() {

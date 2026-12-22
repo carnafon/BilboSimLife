@@ -13,8 +13,10 @@ import {
   GraduationCap,
   Home,
   Key,
+  Layers,
   Lock,
   Move,
+  Paintbrush,
   Play,
   RotateCw,
   ShoppingBag,
@@ -31,15 +33,18 @@ import {
   ARCH_LIST,
   BUILDING_CATALOG,
   BUILDING_LIST,
+  FLOOR_MATERIAL_LIST,
   FURNITURE_CATALOG,
   FURNITURE_LIST,
   GOOD_META,
   SKILL_META,
+  WALL_PAINT_LIST,
   createDefaultTownEconomy,
   getHouseDailyRent,
   getHouseInteriorSize,
   getHouseNextExpansion,
   getHousePurchasePrice,
+  getSecondFloorCost,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { BuildingCategory, FurnitureCategory } from '../types/game';
@@ -61,6 +66,7 @@ export const BuildMenu: React.FC = () => {
   const buildRotation = useGameStore((s) => s.buildRotation);
   const pendingBuildPlacement = useGameStore((s) => s.pendingBuildPlacement);
   const interiorBuildingId = useGameStore((s) => s.interiorBuildingId);
+  const activeInteriorFloor = useGameStore((s) => s.activeInteriorFloor);
   const furnitureToolType = useGameStore((s) => s.furnitureToolType);
   const archToolKind = useGameStore((s) => s.archToolKind);
   const furnitureRotation = useGameStore((s) => s.furnitureRotation);
@@ -78,10 +84,13 @@ export const BuildMenu: React.FC = () => {
   const setMode = useGameStore((s) => s.setMode);
   const setTownControlMode = useGameStore((s) => s.setTownControlMode);
   const exitInterior = useGameStore((s) => s.exitInterior);
+  const setActiveInteriorFloor = useGameStore((s) => s.setActiveInteriorFloor);
   const requestCameraFocus = useGameStore((s) => s.requestCameraFocus);
   const setFurnitureTool = useGameStore((s) => s.setFurnitureTool);
   const setArchTool = useGameStore((s) => s.setArchTool);
   const removeArchElement = useGameStore((s) => s.removeArchElement);
+  const customizeHouse = useGameStore((s) => s.customizeHouse);
+  const buildSecondFloor = useGameStore((s) => s.buildSecondFloor);
   const setFurnitureMoveMode = useGameStore((s) => s.setFurnitureMoveMode);
   const startMovingFurniture = useGameStore((s) => s.startMovingFurniture);
   const cancelMovingFurniture = useGameStore((s) => s.cancelMovingFurniture);
@@ -96,7 +105,7 @@ export const BuildMenu: React.FC = () => {
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
 
   const [tab, setTab] = useState<BuildingCategory>('residential');
-  const [furnTab, setFurnTab] = useState<'all' | FurnitureCategory | 'arch'>('all');
+  const [furnTab, setFurnTab] = useState<'all' | FurnitureCategory | 'arch' | 'finish'>('all');
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
 
   const jumpToIndustry = () => {
@@ -192,9 +201,10 @@ export const BuildMenu: React.FC = () => {
     const visibleFurniture =
       furnTab === 'all'
         ? FURNITURE_LIST
-        : furnTab === 'arch'
+        : furnTab === 'arch' || furnTab === 'finish'
           ? []
           : FURNITURE_LIST.filter((f) => f.category === furnTab);
+    const secondFloorCost = getSecondFloorCost(b);
     const activeArchMeta = archToolKind ? ARCH_CATALOG[archToolKind] : null;
     const archList = b.archElements ?? [];
     const pendingFurnMeta = pendingFurniturePlacement
@@ -398,11 +408,47 @@ export const BuildMenu: React.FC = () => {
                   </button>
                 )
               ) : (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30 shrink-0">
-                  Palacio Máx.
-                </span>
-              )}
-            </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30 shrink-0">
+                    Palacio Máx.
+                  </span>
+                )}
+
+                {b.hasSecondFloor ? (
+                  <div className="flex items-center gap-0.5 bg-slate-900/80 p-0.5 rounded-xl border border-indigo-400/40 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveInteriorFloor(0)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold cursor-pointer transition ${
+                        activeInteriorFloor === 0 ? 'bg-indigo-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Planta Baja
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveInteriorFloor(1)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold cursor-pointer transition ${
+                        activeInteriorFloor === 1 ? 'bg-indigo-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      2ª Planta
+                    </button>
+                  </div>
+                ) : (
+                  !isRentedMunicipal && (
+                    <button
+                      type="button"
+                      onClick={() => buildSecondFloor(b.id)}
+                      disabled={householdBudget < secondFloorCost}
+                      title="Construir 2ª Planta con escalera de roble para dormitorios y despacho arriba"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/35 disabled:opacity-45 border border-indigo-400/50 text-indigo-200 text-[11px] font-extrabold transition cursor-pointer shrink-0"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-indigo-300" />
+                      + 2ª Planta (€{secondFloorCost.toLocaleString('es-ES')})
+                    </button>
+                  )
+                )}
+              </div>
 
             {/* Quick Navigation Out of House + Move Existing Furniture Mode Toggle */}
             <div className="flex items-center gap-1.5 shrink-0">
@@ -472,27 +518,30 @@ export const BuildMenu: React.FC = () => {
                       { id: 'ocio', label: 'Ocio/Skills' },
                       { id: 'lujo', label: 'Lujo/Fit' },
                       { id: 'arch', label: `Paredes/Puertas (${ARCH_LIST.length})` },
+                      { id: 'finish', label: 'Pintura y Suelos' },
                     ] as const
                   ).map((c) => (
                     <button
                       key={c.id}
                       onClick={() => {
                         setFurnTab(c.id);
-                        if (c.id === 'arch') {
+                        if (c.id === 'arch' || c.id === 'finish') {
                           if (furnitureToolType) setFurnitureTool(null);
-                        } else if (archToolKind) {
+                        }
+                        if (c.id !== 'arch' && archToolKind) {
                           setArchTool(null);
                         }
                       }}
                       className={`px-2 py-1 sm:py-0.5 rounded-lg font-semibold cursor-pointer shrink-0 flex items-center gap-1 ${
                         furnTab === c.id
                           ? 'bg-amber-400 text-slate-950'
-                          : c.id === 'arch'
+                          : c.id === 'arch' || c.id === 'finish'
                             ? 'text-amber-200 hover:text-white hover:bg-amber-500/15'
                             : 'text-slate-300 hover:text-white'
                       }`}
                     >
                       {c.id === 'arch' && <BrickWall className="w-3 h-3" />}
+                      {c.id === 'finish' && <Paintbrush className="w-3 h-3" />}
                       {c.label}
                     </button>
                   ))}
@@ -500,11 +549,80 @@ export const BuildMenu: React.FC = () => {
                 <span className="text-[10px] sm:text-[11px] text-sky-300/90 hidden md:inline">
                   {furnTab === 'arch'
                     ? 'Diseña habitaciones con tabiques, puertas, ventanas y arcos · Clic en el suelo (R girar 90°).'
-                    : 'Sin solapamientos · Toca un objeto 3D para usarlo o el suelo para caminar sin atravesar muebles.'}
+                    : furnTab === 'finish'
+                      ? 'Personaliza el suelo (parquet, baldosa hidráulica, mármol) y pintura de paredes al instante.'
+                      : 'Sin solapamientos · Toca un objeto 3D para usarlo o el suelo para caminar sin atravesar muebles.'}
                 </span>
               </div>
 
-              {furnTab === 'arch' ? (
+              {furnTab === 'finish' ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold shrink-0">
+                      Suelo:
+                    </span>
+                    {FLOOR_MATERIAL_LIST.map((fm) => {
+                      const active = (b.floorMaterial ?? 'parquet') === fm.id;
+                      return (
+                        <button
+                          key={fm.id}
+                          type="button"
+                          onClick={() => customizeHouse(b.id, { floorMaterial: fm.id })}
+                          title={fm.desc}
+                          className={`shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-left transition cursor-pointer ${
+                            active
+                              ? 'bg-amber-500/25 border-amber-400 text-white'
+                              : 'bg-slate-900/80 border-slate-700/70 hover:border-slate-500 text-slate-200'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-md border border-white/30 shrink-0"
+                            style={{ backgroundColor: fm.swatch }}
+                          />
+                          <div>
+                            <div className="text-[11px] font-bold leading-tight">{fm.name}</div>
+                            <div className="text-[9px] text-emerald-400 font-semibold">
+                              {active ? 'Activo' : fm.cost === 0 ? 'Gratis' : `€${fm.cost}`}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold shrink-0">
+                      Paredes:
+                    </span>
+                    {WALL_PAINT_LIST.map((wp) => {
+                      const active = (b.wallPaint ?? 'crema') === wp.id;
+                      return (
+                        <button
+                          key={wp.id}
+                          type="button"
+                          onClick={() => customizeHouse(b.id, { wallPaint: wp.id })}
+                          title={wp.desc}
+                          className={`shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-left transition cursor-pointer ${
+                            active
+                              ? 'bg-amber-500/25 border-amber-400 text-white'
+                              : 'bg-slate-900/80 border-slate-700/70 hover:border-slate-500 text-slate-200'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full border border-white/30 shrink-0"
+                            style={{ backgroundColor: wp.swatch }}
+                          />
+                          <div>
+                            <div className="text-[11px] font-bold leading-tight">{wp.name}</div>
+                            <div className="text-[9px] text-emerald-400 font-semibold">
+                              {active ? 'Activo' : wp.cost === 0 ? 'Gratis' : `€${wp.cost}`}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : furnTab === 'arch' ? (
                 <>
                   <HorizontalScroller
                     depsKey={`arch_${ARCH_LIST.length}`}

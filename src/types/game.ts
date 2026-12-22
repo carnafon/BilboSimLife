@@ -10,6 +10,23 @@ export type GoodType = 'food' | 'goods' | 'tech' | 'energy';
 
 export type WeatherType = 'sunny' | 'cloudy' | 'rain';
 
+export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export type FloorMaterialId = 'parquet' | 'hidraulica' | 'marmol' | 'microcemento' | 'terracota';
+
+export type WallPaintId =
+  | 'crema'
+  | 'blanco'
+  | 'ladrillo'
+  | 'azul_ria'
+  | 'terracota'
+  | 'verde_salvia'
+  | 'grafito';
+
+export type VehicleType = 'none' | 'bike' | 'scooter' | 'ev_car';
+
+export type PetSpecies = 'dog' | 'cat';
+
 export type GraphicsQuality = 'high' | 'medium' | 'low';
 
 export type SimActivity =
@@ -33,7 +50,9 @@ export type SimActivity =
   | 'gardening'
   | 'at_school'
   | 'waiting_bus'
-  | 'riding_bus';
+  | 'riding_bus'
+  | 'partying'
+  | 'visiting_hospital';
 
 export type LifeStage = 'child' | 'teen' | 'adult' | 'elder';
 
@@ -175,9 +194,63 @@ export interface Sim {
   careerRank?: number;
   /** IDs of claimed life aspirations/milestones */
   claimedMilestones?: string[];
+  /** Personal transport owned by this Baski (speeds up outdoor commuting & rendered in 3D) */
+  ownedVehicle?: VehicleType;
+  /** Active illness that can be cured at the Hospital */
+  illness?: { name: string; severity: number } | null;
+  /** Floor index when standing inside a 2-story home (0 = ground, 1 = 2nd floor) */
+  currentFloor?: 0 | 1;
   ownerPlayerId?: string;
   ownerPlayerName?: string;
   ownerColor?: string;
+}
+
+export interface PetItem {
+  id: string;
+  name: string;
+  species: PetSpecies;
+  breedColor: string;
+  ownerSimId: string;
+  homeBuildingId: string | null;
+  x: number;
+  z: number;
+  targetX: number;
+  targetZ: number;
+  facing: number;
+  happiness: number; // 0..100
+  hunger: number; // 0..100
+  energy: number; // 0..100
+  moodLabel: string;
+  lastWalkDay?: number;
+}
+
+export interface HouseParty {
+  id: string;
+  hostSimId: string;
+  hostName: string;
+  buildingId: string;
+  buildingName: string;
+  theme: 'cena' | 'cumpleanos' | 'fiesta';
+  guestSimIds: string[];
+  startedDay: number;
+  endsAtHour: number;
+}
+
+export interface EmergencyVehicleState {
+  id: string;
+  kind: 'fire_truck' | 'police_car';
+  stationBuildingId: string;
+  x: number;
+  z: number;
+  yaw: number;
+  flashing: boolean;
+  sprayingWater: boolean;
+  targetX: number;
+  targetZ: number;
+  waypoints: Array<{ x: number; z: number }>;
+  segmentProgress: number;
+  activeTimer: number;
+  missionLabel: string;
 }
 
 export type FurnitureCategory = 'descanso' | 'cocina_bano' | 'ocio' | 'lujo';
@@ -199,6 +272,8 @@ export type FurnitureType =
   | 'treadmill'
   | 'workbench'
   | 'fireplace'
+  | 'floor_lamp'
+  | 'ceiling_lamp'
   | 'plant';
 
 export interface FurnitureItem {
@@ -208,6 +283,8 @@ export interface FurnitureItem {
   localX: number;
   localZ: number;
   rotation: number;
+  /** Floor index inside 2-story homes (0 = Planta Baja, 1 = 2ª Planta) */
+  floor?: 0 | 1;
 }
 
 export type ArchElementKind = 'wall' | 'door' | 'window' | 'arch' | 'pillar';
@@ -218,6 +295,8 @@ export interface ArchElementItem {
   localX: number;
   localZ: number;
   rotation: number; // radians: 0, PI/2, PI, 3*PI/2
+  /** Floor index inside 2-story homes (0 = Planta Baja, 1 = 2ª Planta) */
+  floor?: 0 | 1;
 }
 
 export interface ArchCatalogItem {
@@ -278,6 +357,10 @@ export type BuildingTypeId =
   | 'logistics_hub'
   | 'plaza_park'
   | 'school'
+  | 'metro_station'
+  | 'hospital'
+  | 'fire_station'
+  | 'police_station'
   | 'road_tile';
 
 export interface BuildingDefinition {
@@ -324,9 +407,14 @@ export interface Building {
   furniture: FurnitureItem[];
   /** Custom interior walls, doors, windows, arches and pillars built by players inside residential homes */
   archElements?: ArchElementItem[];
+  /** Custom floor & wall interior finishes */
+  floorMaterial?: FloorMaterialId;
+  wallPaint?: WallPaintId;
+  /** Whether an owned residential house has built a walkable 2nd floor with oak staircase */
+  hasSecondFloor?: boolean;
   isOpen: boolean;
   builtBy?: string;
-  /** Private homeowner Baski ID; null/undefined means owned by Alcaldía (tenants pay daily rent & cannot expand yet) */
+  /** Private owner Baski ID (for owned houses OR player-owned shops/factories); null/undefined means municipal Alcaldía */
   ownerSimId?: string | null;
   ownerName?: string | null;
 }
@@ -497,6 +585,16 @@ export interface GameStateData {
   hazardEffects?: WorldHazardEffect[];
   /** Persistent town history log (births, weddings, promotions, house purchases, cycles, hazards) */
   chronicle?: ChronicleEvent[];
+  /** Optional season override (otherwise cycles automatically every 5 in-game days) */
+  seasonOverride?: SeasonType | null;
+  /** Adoptable 3D pets (dogs & cats) living in homes and strolling parks */
+  pets?: PetItem[];
+  /** Active multiplayer/neighbor house parties & dinners */
+  activeParties?: HouseParty[];
+  /** Dispatched 3D emergency vehicles (Fire Trucks & Police Patrols) */
+  emergencyVehicles?: EmergencyVehicleState[];
+  /** Municipal public safety index (0..100), boosted by Police Station */
+  townSafetyScore?: number;
   dailyStats: {
     shopRevenue: number;
     industryExportRevenue: number;

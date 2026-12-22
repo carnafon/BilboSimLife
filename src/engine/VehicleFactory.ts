@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PetItem, VehicleType } from '../types/game';
 import { createSoftShadowTexture } from './textures';
 
 export interface VehicleVisual {
@@ -11,6 +12,20 @@ export interface SchoolBusVisual extends VehicleVisual {
   flashers: THREE.MeshStandardMaterial;
   stopSignPivot: THREE.Group;
   passengerHeads: THREE.Object3D[];
+}
+
+export interface EmergencyVehicleVisual extends VehicleVisual {
+  sirenRed: THREE.MeshStandardMaterial;
+  sirenBlue: THREE.MeshStandardMaterial;
+  waterJet?: THREE.Mesh;
+}
+
+export interface PetVisualRig {
+  root: THREE.Group;
+  legs: THREE.Mesh[];
+  tailPivot: THREE.Group;
+  headGroup: THREE.Group;
+  species: 'dog' | 'cat';
 }
 
 const WHEEL_GEO = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
@@ -441,4 +456,262 @@ export function samplePolyline(
   }
   const last = pts[pts.length - 1];
   return { x: last.x, z: last.z, yaw: 0 };
+}
+
+/** 3D Bilbao Red Fire Engine with roof ladder, flashing beacons & water spray jet! */
+export function createFireTruckMesh(): EmergencyVehicleVisual {
+  const group = new THREE.Group();
+  addGroundContactShadow(group, 2.7, 6.0);
+
+  const redMat = new THREE.MeshPhysicalMaterial({
+    color: '#dc2626',
+    roughness: 0.2,
+    metalness: 0.25,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.35,
+  });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.65, metalness: 0.35 });
+
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.32, 5.2), darkMat);
+  chassis.position.set(0, 0.48, 0);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.92, 1.48, 1.55), redMat);
+  cab.position.set(0, 1.34, 1.72);
+  cab.castShadow = true;
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.68, 0.08), GLASS_MAT);
+  windshield.position.set(0, 1.62, 2.5);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.96, 1.56, 3.35), redMat);
+  body.position.set(0, 1.38, -0.78);
+  body.castShadow = true;
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.22, 4.95), whiteMat);
+  stripe.position.set(0, 1.18, 0.02);
+  const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.24, 0.18), CHROME_MAT);
+  bumper.position.set(0, 0.56, 2.62);
+
+  // Chrome extendable roof ladder
+  [-0.26, 0.26].forEach((lx) => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 3.55), CHROME_MAT);
+    rail.position.set(lx, 2.3, -0.6);
+    group.add(rail);
+  });
+  for (let r = -2.1; r <= 0.9; r += 0.42) {
+    const rung = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.05, 0.06), CHROME_MAT);
+    rung.position.set(0, 2.3, r);
+    group.add(rung);
+  }
+
+  // Flashing red & blue roof lightbar
+  const sirenRed = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 0.4 });
+  const sirenBlue = new THREE.MeshStandardMaterial({ color: '#3b82f6', emissive: '#38bdf8', emissiveIntensity: 0.4 });
+  const barL = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.18, 0.24), sirenRed);
+  barL.position.set(-0.36, 2.18, 1.9);
+  const barR = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.18, 0.24), sirenBlue);
+  barR.position.set(0.36, 2.18, 1.9);
+
+  // Pressurized water spray cone (visible while extinguishing a fire!)
+  const waterJet = new THREE.Mesh(
+    new THREE.ConeGeometry(0.95, 5.2, 12, 1, true),
+    new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#38bdf8',
+      emissiveIntensity: 0.55,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+    }),
+  );
+  waterJet.rotation.x = Math.PI / 2 - 0.15;
+  waterJet.position.set(0, 2.15, 4.4);
+  waterJet.visible = false;
+
+  const headlights = new THREE.MeshStandardMaterial({ color: '#fef9c3', emissive: '#fef08a', emissiveIntensity: 0.5 });
+  const taillights = new THREE.MeshStandardMaterial({ color: '#dc2626', emissive: '#ef4444', emissiveIntensity: 0.5 });
+  [-0.64, 0.64].forEach((x) => {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.08), headlights);
+    hl.position.set(x, 0.88, 2.52);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.08), taillights);
+    tl.position.set(x, 0.86, -2.48);
+    group.add(hl, tl);
+  });
+
+  group.add(chassis, cab, windshield, body, stripe, bumper, barL, barR, waterJet);
+  addWheels(group, [
+    [-0.95, 0.34, 1.65],
+    [0.95, 0.34, 1.65],
+    [-0.95, 0.34, -1.35],
+    [0.95, 0.34, -1.35],
+  ]);
+
+  return { group, headlights, taillights, sirenRed, sirenBlue, waterJet };
+}
+
+/** 3D Bilbao Municipal Police Patrol Car with flashing blue/red lightbar */
+export function createPoliceCarMesh(): EmergencyVehicleVisual {
+  const base = createTownCarMesh('#f8fafc');
+  const navyMat = new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.3, metalness: 0.35 });
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.22, 3.48), navyMat);
+  stripe.position.set(0, 0.58, 0);
+  const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 1.15), navyMat);
+  hoodStripe.position.set(0, 0.85, 1.05);
+
+  const sirenRed = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 0.5 });
+  const sirenBlue = new THREE.MeshStandardMaterial({ color: '#2563eb', emissive: '#38bdf8', emissiveIntensity: 0.5 });
+  const barL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.2), sirenBlue);
+  barL.position.set(-0.28, 1.37, -0.14);
+  const barR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.2), sirenRed);
+  barR.position.set(0.28, 1.37, -0.14);
+
+  base.group.add(stripe, hoodStripe, barL, barR);
+  return { ...base, sirenRed, sirenBlue };
+}
+
+/** Personal Baski outdoor transport attached cleanly underneath a commuting Baski */
+export function createPersonalVehicleMesh(type: Exclude<VehicleType, 'none'>): THREE.Group {
+  const g = new THREE.Group();
+  const tireMat = WHEEL_MAT;
+  const frameColor = type === 'bike' ? '#10b981' : type === 'scooter' ? '#0284c7' : '#ef4444';
+  const frameMat = new THREE.MeshPhysicalMaterial({
+    color: frameColor,
+    roughness: 0.22,
+    metalness: 0.55,
+    clearcoat: 0.9,
+  });
+
+  if (type === 'bike') {
+    const wGeo = new THREE.TorusGeometry(0.26, 0.045, 8, 16);
+    wGeo.rotateY(Math.PI / 2);
+    const wF = new THREE.Mesh(wGeo, tireMat);
+    wF.position.set(0, 0.26, 0.52);
+    const wB = new THREE.Mesh(wGeo, tireMat);
+    wB.position.set(0, 0.26, -0.52);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 1.08), frameMat);
+    bar.position.set(0, 0.52, 0);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.52, 6), CHROME_MAT);
+    stem.position.set(0, 0.64, 0.44);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.04, 0.05), tireMat);
+    handle.position.set(0, 0.88, 0.44);
+    g.add(wF, wB, bar, stem, handle);
+  } else if (type === 'scooter') {
+    const wGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.14, 12);
+    wGeo.rotateZ(Math.PI / 2);
+    const wF = new THREE.Mesh(wGeo, tireMat);
+    wF.position.set(0, 0.2, 0.62);
+    const wB = new THREE.Mesh(wGeo, tireMat);
+    wB.position.set(0, 0.2, -0.55);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 1.2), frameMat);
+    deck.position.set(0, 0.34, 0);
+    const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.66, 0.24), frameMat);
+    frontShield.position.set(0, 0.66, 0.52);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.58), tireMat);
+    seat.position.set(0, 0.58, -0.22);
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08, 8, 8),
+      new THREE.MeshStandardMaterial({ color: '#fef9c3', emissive: '#fef08a', emissiveIntensity: 1.5 }),
+    );
+    lamp.position.set(0, 0.82, 0.65);
+    g.add(wF, wB, deck, frontShield, seat, lamp);
+  } else {
+    // Sleek compact EV car (open-top sporty convertible so your Baski stays clearly visible inside!)
+    const car = createTownCarMesh('#0ea5e9');
+    car.group.scale.setScalar(0.76);
+    g.add(car.group);
+  }
+  return g;
+}
+
+/** Adorable 3D Pet Rig (Dog or Cat) with ears, snout, collar, trotting legs & wagging tail */
+export function createPetRig(pet: PetItem): PetVisualRig {
+  const root = new THREE.Group();
+  const isDog = pet.species === 'dog';
+  const furMat = new THREE.MeshStandardMaterial({ color: pet.breedColor || '#c98e46', roughness: 0.85 });
+  const noseMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.35 });
+  const collarMat = new THREE.MeshStandardMaterial({ color: isDog ? '#ef4444' : '#38bdf8', roughness: 0.4 });
+  const scale = isDog ? 1.0 : 0.78;
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.32 * scale, 0.26 * scale, 0.56 * scale), furMat);
+  body.position.set(0, 0.3 * scale, 0);
+  body.castShadow = true;
+  root.add(body);
+
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.14 * scale, 0.025 * scale, 6, 12), collarMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 0.36 * scale, 0.24 * scale);
+  root.add(collar);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.44 * scale, 0.3 * scale);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.26 * scale, 0.24 * scale, 0.26 * scale), furMat);
+  head.castShadow = true;
+  const snout = new THREE.Mesh(
+    new THREE.BoxGeometry((isDog ? 0.14 : 0.1) * scale, 0.11 * scale, (isDog ? 0.14 : 0.08) * scale),
+    furMat,
+  );
+  snout.position.set(0, -0.04 * scale, 0.16 * scale);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.03 * scale, 6, 6), noseMat);
+  nose.position.set(0, -0.01 * scale, (isDog ? 0.23 : 0.2) * scale);
+  headGroup.add(head, snout, nose);
+
+  // Eyes
+  [-0.065, 0.065].forEach((ex) => {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024 * scale, 6, 6), noseMat);
+    eye.position.set(ex * scale, 0.04 * scale, 0.13 * scale);
+    headGroup.add(eye);
+  });
+
+  // Ears (floppy for dog, pointy triangles for cat)
+  [-0.1, 0.1].forEach((ex) => {
+    const ear = isDog
+      ? new THREE.Mesh(new THREE.BoxGeometry(0.07 * scale, 0.16 * scale, 0.09 * scale), furMat)
+      : new THREE.Mesh(new THREE.ConeGeometry(0.065 * scale, 0.14 * scale, 4), furMat);
+    ear.position.set(ex * scale, (isDog ? 0.03 : 0.16) * scale, 0.01);
+    headGroup.add(ear);
+  });
+  root.add(headGroup);
+
+  // 4 animated legs
+  const legGeo = new THREE.BoxGeometry(0.08 * scale, 0.22 * scale, 0.08 * scale);
+  const legs: THREE.Mesh[] = [];
+  for (const [lx, lz] of [
+    [-0.1, 0.18],
+    [0.1, 0.18],
+    [-0.1, -0.18],
+    [0.1, -0.18],
+  ]) {
+    const leg = new THREE.Mesh(legGeo, furMat);
+    leg.position.set(lx * scale, 0.11 * scale, lz * scale);
+    leg.castShadow = true;
+    root.add(leg);
+    legs.push(leg);
+  }
+
+  // Animated wagging tail
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.36 * scale, -0.28 * scale);
+  const tail = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06 * scale, 0.06 * scale, (isDog ? 0.26 : 0.36) * scale),
+    furMat,
+  );
+  tail.position.set(0, 0.08 * scale, -(isDog ? 0.12 : 0.16) * scale);
+  tail.rotation.x = isDog ? 0.6 : 0.95;
+  tailPivot.add(tail);
+  root.add(tailPivot);
+
+  return { root, legs, tailPivot, headGroup, species: pet.species };
+}
+
+export function animatePetRig(rig: PetVisualRig, isMoving: boolean, elapsed: number) {
+  const phase = elapsed * (isMoving ? 13 : 3.2);
+  if (isMoving) {
+    rig.legs[0].rotation.x = Math.sin(phase) * 0.55;
+    rig.legs[3].rotation.x = Math.sin(phase) * 0.55;
+    rig.legs[1].rotation.x = -Math.sin(phase) * 0.55;
+    rig.legs[2].rotation.x = -Math.sin(phase) * 0.55;
+    rig.root.position.y = Math.abs(Math.sin(phase)) * 0.04;
+  } else {
+    rig.legs.forEach((l) => (l.rotation.x *= 0.85));
+    rig.root.position.y = 0;
+  }
+  rig.tailPivot.rotation.y = Math.sin(elapsed * (rig.species === 'dog' ? 9.5 : 3.2)) * (rig.species === 'dog' ? 0.55 : 0.32);
+  rig.headGroup.rotation.y = Math.sin(elapsed * 1.4) * 0.12;
 }

@@ -18,6 +18,7 @@ import {
   Map,
   Menu,
   Moon,
+  Music,
   Newspaper,
   Pause,
   Play,
@@ -35,8 +36,15 @@ import {
   Zap,
 } from 'lucide-react';
 import { useGameStore, computePowerSummary } from '../store/useGameStore';
-import { BuildingVisionMode, GraphicsQuality, WeatherType } from '../types/game';
-import { MAP_SECTORS, createDefaultTownEconomy, normalizeUnlockedSectors } from '../data/catalog';
+import { BuildingVisionMode, GraphicsQuality, SeasonType, WeatherType } from '../types/game';
+import {
+  MAP_SECTORS,
+  SEASON_META,
+  createDefaultTownEconomy,
+  getSeasonForDay,
+  isAsteNagusiaActive,
+  normalizeUnlockedSectors,
+} from '../data/catalog';
 
 function formatClock(hours: number): string {
   const h = Math.floor(hours) % 24;
@@ -60,6 +68,8 @@ export const TopBar: React.FC = () => {
   const unlockedSectors = useGameStore((s) => s.unlockedSectors);
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
   const soundEnabled = useGameStore((s) => s.soundEnabled);
+  const ambienceEnabled = useGameStore((s) => s.ambienceEnabled);
+  const seasonOverride = useGameStore((s) => s.seasonOverride);
   const touchControlsVisible = useGameStore((s) => s.touchControlsVisible);
 
   const setMode = useGameStore((s) => s.setMode);
@@ -67,9 +77,11 @@ export const TopBar: React.FC = () => {
   const exitInterior = useGameStore((s) => s.exitInterior);
   const setSimSpeed = useGameStore((s) => s.setSimSpeed);
   const setWeather = useGameStore((s) => s.setWeather);
+  const setSeasonOverride = useGameStore((s) => s.setSeasonOverride);
   const setTimeOfDay = useGameStore((s) => s.setTimeOfDay);
   const setGraphicsQuality = useGameStore((s) => s.setGraphicsQuality);
   const toggleSound = useGameStore((s) => s.toggleSound);
+  const toggleAmbience = useGameStore((s) => s.toggleAmbience);
   const setTouchControlsVisible = useGameStore((s) => s.setTouchControlsVisible);
   const setShowEconomyModal = useGameStore((s) => s.setShowEconomyModal);
   const setShowMapModal = useGameStore((s) => s.setShowMapModal);
@@ -105,6 +117,14 @@ export const TopBar: React.FC = () => {
   const cycleWeather = () => {
     const order: WeatherType[] = ['sunny', 'cloudy', 'rain'];
     setWeather(order[(order.indexOf(weather) + 1) % order.length]);
+  };
+
+  const activeSeason = getSeasonForDay(day, seasonOverride);
+  const seasonMeta = SEASON_META[activeSeason];
+  const asteNagusia = isAsteNagusiaActive(day, timeOfDay, seasonOverride);
+  const cycleSeason = () => {
+    const order: SeasonType[] = ['spring', 'summer', 'autumn', 'winter'];
+    setSeasonOverride(order[(order.indexOf(activeSeason) + 1) % order.length]);
   };
 
   const cycleTimePreset = () => {
@@ -151,7 +171,7 @@ export const TopBar: React.FC = () => {
             <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-gradient-to-br from-emerald-400 via-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20 font-display font-extrabold text-[11px] sm:text-xs text-white">
               BS
             </div>
-            <div className="leading-tight hidden xl:block">
+            <div className="leading-tight hidden 2xl:block">
               <div className="font-display font-bold text-sm tracking-tight text-white">
                 BilboSimLife <span className="text-sky-400">3D</span>
               </div>
@@ -204,10 +224,11 @@ export const TopBar: React.FC = () => {
             <button
               onClick={exitInterior}
               title="Salir de la Vista Interior"
-              className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Salir Interior
+              <span className="hidden xl:inline">Salir Interior</span>
+              <span className="xl:hidden">Salir</span>
             </button>
           ) : (
             <button
@@ -267,11 +288,21 @@ export const TopBar: React.FC = () => {
 
           <button
             onClick={cycleWeather}
-            title="Cambiar clima de Bilbao"
-            className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-800/60 hover:bg-slate-700/70 text-xs font-medium text-slate-200 transition cursor-pointer whitespace-nowrap"
+            title={`Clima: ${weatherLabel} (Clic para cambiar)`}
+            className="flex items-center gap-1 px-1.5 py-1 rounded-xl bg-slate-800/60 hover:bg-slate-700/70 text-xs font-medium text-slate-200 transition cursor-pointer whitespace-nowrap"
           >
             {weatherIcon}
-            <span>{weatherLabel}</span>
+            <span className="hidden xl:inline">{weatherLabel}</span>
+          </button>
+
+          <button
+            onClick={cycleSeason}
+            title={`${seasonMeta.label}: ${seasonMeta.desc} (Clic para cambiar estación)`}
+            className="flex items-center gap-1 px-1.5 py-1 rounded-xl bg-slate-800/60 hover:bg-slate-700/70 text-xs font-bold text-slate-100 transition cursor-pointer whitespace-nowrap"
+          >
+            <span>{seasonMeta.icon}</span>
+            <span className="hidden 2xl:inline">{seasonMeta.label.slice(0, 4)}</span>
+            {asteNagusia && <span className="text-[10px] text-amber-300">🎆</span>}
           </button>
         </div>
 
@@ -431,6 +462,14 @@ export const TopBar: React.FC = () => {
           </button>
 
           <button
+            onClick={toggleAmbience}
+            title={ambienceEnabled ? 'Pausar música y ambiente 3D' : 'Activar música relajante y ambiente 3D'}
+            className="hidden 2xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+          >
+            <Music className={`w-3.5 h-3.5 ${ambienceEnabled && soundEnabled ? 'text-amber-300' : 'text-slate-500'}`} />
+          </button>
+
+          <button
             onClick={toggleSound}
             title={soundEnabled ? 'Silenciar efectos' : 'Activar efectos'}
             className="hidden 2xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
@@ -518,6 +557,14 @@ export const TopBar: React.FC = () => {
             }`}
           >
             <Gamepad2 className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={toggleAmbience}
+            title={ambienceEnabled ? 'Pausar música y ambiente 3D' : 'Activar música relajante y ambiente 3D'}
+            className="hidden 2xl:flex p-1.5 rounded-xl bg-slate-800/70 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+          >
+            <Music className={`w-3.5 h-3.5 ${ambienceEnabled && soundEnabled ? 'text-amber-300' : 'text-slate-500'}`} />
           </button>
 
           <button
@@ -615,6 +662,22 @@ export const TopBar: React.FC = () => {
             >
               <Camera className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               Modo Foto
+            </button>
+
+            <button
+              onClick={toggleAmbience}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-100 font-semibold cursor-pointer"
+            >
+              <Music className={`w-3.5 h-3.5 shrink-0 ${ambienceEnabled ? 'text-amber-300' : 'text-slate-500'}`} />
+              Música: {ambienceEnabled ? 'ON' : 'OFF'}
+            </button>
+
+            <button
+              onClick={cycleSeason}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-100 font-semibold cursor-pointer"
+            >
+              <span>{seasonMeta.icon}</span>
+              {seasonMeta.label}
             </button>
 
             <button

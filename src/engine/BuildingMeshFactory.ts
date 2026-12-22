@@ -13,7 +13,9 @@ export interface BuildingMeshHandle {
   root: THREE.Group;
   exteriorShell: THREE.Group | null;
   interiorGroup: THREE.Group | null;
+  secondFloorGroup: THREE.Group | null;
   interiorLight: THREE.PointLight | null;
+  lampLights: Array<{ light: THREE.PointLight; bulbMat: THREE.MeshStandardMaterial; floor: 0 | 1 }>;
   alwaysShowInterior: boolean;
   selectionOutline: THREE.Mesh;
   animatedParts: Array<{
@@ -53,6 +55,7 @@ function buildFurnitureMesh(
   buildingId: string,
   tex: TextureLibrary,
   animatedParts: BuildingMeshHandle['animatedParts'],
+  lampLights?: BuildingMeshHandle['lampLights'],
 ): THREE.Group {
   const g = new THREE.Group();
   g.position.set(item.localX, 0.24, item.localZ);
@@ -421,6 +424,63 @@ function buildFurnitureMesh(
       g.add(addShadow(hearth), addShadow(mantle), firebox, flame);
       break;
     }
+    case 'floor_lamp': {
+      const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a038', roughness: 0.26, metalness: 0.82 });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.06, 14), brassMat);
+      base.position.y = 0.03;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.62, 10), brassMat);
+      pole.position.y = 0.84;
+      const bulbMat = new THREE.MeshStandardMaterial({
+        color: '#fef3c7',
+        emissive: '#ffb84d',
+        emissiveIntensity: 1.4,
+        roughness: 0.35,
+      });
+      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 0.36, 14, 1, true), bulbMat);
+      shade.material.side = THREE.DoubleSide;
+      shade.position.y = 1.66;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), bulbMat);
+      bulb.position.y = 1.62;
+      g.add(addShadow(base), addShadow(pole), shade, bulb);
+      if (lampLights && lampLights.length < 3) {
+        const pl = new THREE.PointLight('#ffcf7c', 0, 11, 1.5);
+        pl.position.set(0, 1.72, 0);
+        g.add(pl);
+        lampLights.push({ light: pl, bulbMat, floor: item.floor ?? 0 });
+      }
+      break;
+    }
+    case 'ceiling_lamp': {
+      const brassMat = new THREE.MeshStandardMaterial({ color: '#c99b3b', roughness: 0.24, metalness: 0.86 });
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.65, 8), IRON_MAT);
+      cord.position.y = 2.24;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.025, 8, 18), brassMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 1.92;
+      const bulbMat = new THREE.MeshStandardMaterial({
+        color: '#fffbeb',
+        emissive: '#ffc46b',
+        emissiveIntensity: 1.65,
+        roughness: 0.2,
+      });
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 12), bulbMat);
+      dome.position.y = 1.92;
+      // Subtle floor medallion marking spot cleanly for clicking/moving
+      const marker = new THREE.Mesh(
+        new THREE.RingGeometry(0.18, 0.24, 16),
+        new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.28, side: THREE.DoubleSide }),
+      );
+      marker.rotation.x = -Math.PI / 2;
+      marker.position.y = 0.02;
+      g.add(cord, ring, dome, marker);
+      if (lampLights && lampLights.length < 3) {
+        const pl = new THREE.PointLight('#ffd691', 0, 14, 1.4);
+        pl.position.set(0, 1.85, 0);
+        g.add(pl);
+        lampLights.push({ light: pl, bulbMat, floor: item.floor ?? 0 });
+      }
+      break;
+    }
   }
 
   g.traverse((child) => {
@@ -620,6 +680,7 @@ function buildArchElementMesh(
   el: ArchElementItem,
   buildingId: string,
   tex: TextureLibrary,
+  customWallMat?: THREE.Material,
 ): THREE.Group {
   const g = new THREE.Group();
   g.position.set(el.localX, 0.24, el.localZ);
@@ -628,7 +689,7 @@ function buildArchElementMesh(
   const h = 2.55;
   const w = 2.0;
   const t = 0.22;
-  const wallMat = tex.mats.plasterCream;
+  const wallMat = customWallMat ?? tex.mats.plasterCream;
   const woodMat = tex.mats.woodWarm;
   const stoneMat = tex.mats.limestone;
   const brassMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.25, metalness: 0.85 });
@@ -853,7 +914,9 @@ export function createBuildingMesh(
   };
   let exteriorShell: THREE.Group | null = null;
   let interiorGroup: THREE.Group | null = null;
+  let secondFloorGroup: THREE.Group | null = null;
   let interiorLight: THREE.PointLight | null = null;
+  const lampLights: BuildingMeshHandle['lampLights'] = [];
   let alwaysShowInterior = false;
 
   // Ground sidewalk / stone plinth (residential gets a lush private garden yard instead!)
@@ -1018,13 +1081,15 @@ export function createBuildingMesh(
     // 1) Cutaway Interior Group (grows dynamically inside the garden with house expansions!)
     interiorGroup = new THREE.Group();
 
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.16, 0.08, innerD - 0.16), tex.mats.woodFloor);
+    const floorMat = tex.mats.floorMats[building.floorMaterial ?? 'parquet'] ?? tex.mats.woodFloor;
+    const wallMat = tex.mats.wallMats[building.wallPaint ?? 'crema'] ?? tex.mats.plasterCream;
+
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.16, 0.08, innerD - 0.16), floorMat);
     floor.position.y = 0.24;
     floor.receiveShadow = true;
     interiorGroup.add(floor);
 
     // Back & Left full interior walls, Front & Right low cutaway walls so camera sees right inside
-    const wallMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.85 });
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.12, 2.35, 0.16), wallMat);
     backWall.position.set(0, 1.4, -(innerD / 2 - 0.14));
     const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.35, innerD - 0.12), wallMat);
@@ -1052,12 +1117,64 @@ export function createBuildingMesh(
       interiorGroup.add(loungeRug);
     }
 
-    // Populate actual 3D interactive furniture & custom interior architecture from building state
+    // Ground-floor (floor === 0) interactive furniture & custom architecture
     for (const item of building.furniture) {
-      interiorGroup.add(buildFurnitureMesh(item, building.id, tex, animatedParts));
+      if ((item.floor ?? 0) !== 0) continue;
+      interiorGroup.add(buildFurnitureMesh(item, building.id, tex, animatedParts, lampLights));
     }
     for (const archEl of building.archElements ?? []) {
-      interiorGroup.add(buildArchElementMesh(archEl, building.id, tex));
+      if ((archEl.floor ?? 0) !== 0) continue;
+      interiorGroup.add(buildArchElementMesh(archEl, building.id, tex, wallMat));
+    }
+
+    // Oak Staircase + Walkable 2nd Floor when built on an owned home!
+    if (building.hasSecondFloor) {
+      const stairX = innerW / 2 - 1.35;
+      const stairZ = -innerD / 2 + 1.95;
+      const steps = 11;
+      for (let s = 0; s < steps; s++) {
+        const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.28), tex.mats.woodWarm);
+        stepMesh.position.set(stairX, 0.36 + s * 0.24, stairZ + 1.25 - s * 0.24);
+        interiorGroup.add(addShadow(stepMesh));
+      }
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 3.05), tex.mats.woodWarm);
+      rail.position.set(stairX - 0.56, 2.15, stairZ);
+      rail.rotation.x = 0.72;
+      interiorGroup.add(rail);
+
+      // 2nd Floor Cutaway Group (elevated at y = 2.86m, toggled cleanly in WorldEngine!)
+      secondFloorGroup = new THREE.Group();
+      secondFloorGroup.position.y = 2.86;
+      const f2Slab = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.16, 0.12, innerD - 0.16), floorMat);
+      f2Slab.position.y = 0.22;
+      f2Slab.receiveShadow = true;
+      secondFloorGroup.add(f2Slab);
+
+      const f2Back = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.12, 2.35, 0.16), wallMat);
+      f2Back.position.set(0, 1.4, -(innerD / 2 - 0.14));
+      const f2Left = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.35, innerD - 0.12), wallMat);
+      f2Left.position.set(-(innerW / 2 - 0.14), 1.4, 0);
+      const f2FrontLow = new THREE.Mesh(new THREE.BoxGeometry(innerW - 0.12, 0.42, 0.14), wallMat);
+      f2FrontLow.position.set(0, 0.44, innerD / 2 - 0.14);
+      const f2RightLow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, innerD - 0.12), wallMat);
+      f2RightLow.position.set(innerW / 2 - 0.14, 0.44, 0);
+      secondFloorGroup.add(addShadow(f2Back), addShadow(f2Left), f2FrontLow, f2RightLow);
+
+      // Stairwell wooden safety balustrade on 2nd floor
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 2.8), tex.mats.woodWarm);
+      guard.position.set(stairX - 0.62, 0.68, stairZ);
+      secondFloorGroup.add(guard);
+
+      for (const item of building.furniture) {
+        if ((item.floor ?? 0) !== 1) continue;
+        secondFloorGroup.add(buildFurnitureMesh(item, building.id, tex, animatedParts, lampLights));
+      }
+      for (const archEl of building.archElements ?? []) {
+        if ((archEl.floor ?? 0) !== 1) continue;
+        secondFloorGroup.add(buildArchElementMesh(archEl, building.id, tex, wallMat));
+      }
+      secondFloorGroup.visible = false;
+      root.add(secondFloorGroup);
     }
 
     // Warm interior ceiling bounce light (scaled for expanded rooms)
@@ -2098,6 +2215,269 @@ export function createBuildingMesh(
   }
 
   // =========================================================================
+  // METRO BILBAO — ICONIC NORMAN FOSTER GLASS CANOPY ("FOSTERITO")
+  // =========================================================================
+  else if (building.typeId === 'metro_station') {
+    const steelMat = tex.mats.whiteSteel;
+    const redMetroMat = new THREE.MeshStandardMaterial({
+      color: '#e11d48',
+      emissive: '#f43f5e',
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    const fosterGlass = new THREE.MeshPhysicalMaterial({
+      color: '#bae6fd',
+      roughness: 0.05,
+      metalness: 0.15,
+      transmission: 0.65,
+      transparent: true,
+      opacity: 0.72,
+      clearcoat: 1.0,
+      envMapIntensity: 1.6,
+    });
+
+    // Dark subterranean stairwell pit + descending granite steps
+    const pit = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.25, 4.6),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 }),
+    );
+    pit.position.set(0, 0.14, -0.2);
+    root.add(pit);
+    for (let s = 0; s < 6; s++) {
+      const st = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.45), tex.mats.concrete);
+      st.position.set(0, 0.28 - s * 0.04, 1.6 - s * 0.52);
+      root.add(st);
+    }
+
+    // Curved ribbed Fosterito glass tunnel shell (series of inclined parabolic glass-and-steel arches!)
+    const canopyGeo = new THREE.CylinderGeometry(2.05, 2.15, 4.8, 16, 1, true, 0, Math.PI);
+    canopyGeo.rotateZ(Math.PI / 2);
+    canopyGeo.rotateY(Math.PI / 2);
+    const canopy = new THREE.Mesh(canopyGeo, fosterGlass);
+    canopy.scale.set(1.0, 1.38, 1.0);
+    canopy.position.set(0, 0.22, -0.35);
+    addShadow(canopy);
+    root.add(canopy);
+
+    for (let rib = -2.2; rib <= 1.8; rib += 0.68) {
+      const archCurve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(-2.1, 0.24, rib),
+        new THREE.Vector3(0, 3.35 + (rib + 2.2) * 0.12, rib + 0.3),
+        new THREE.Vector3(2.1, 0.24, rib),
+      );
+      const ribMesh = new THREE.Mesh(new THREE.TubeGeometry(archCurve, 14, 0.085, 6, false), steelMat);
+      root.add(addShadow(ribMesh));
+    }
+
+    // Iconic red triple-ring Metro Bilbao totem beside the entrance!
+    const totemPole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 4.4, 12), IRON_MAT);
+    totemPole.position.set(2.65, 2.2, 2.45);
+    root.add(addShadow(totemPole));
+    [0.52, 0.36, 0.21].forEach((r, idx) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.055, 8, 22), redMetroMat);
+      ring.position.set(2.65 + (idx - 1) * 0.05, 4.55, 2.45);
+      root.add(ring);
+    });
+  }
+
+  // =========================================================================
+  // HOSPITAL BASURTO (MEDICAL PAVILION WITH VISIBLE RECEPTION & BEDS)
+  // =========================================================================
+  else if (building.typeId === 'hospital') {
+    alwaysShowInterior = true;
+    const groundH = 3.5;
+    const upperH = 5.4;
+    const totalH = groundH + upperH;
+
+    interiorGroup = new THREE.Group();
+    const hFloor = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.2, 0.08, bd - 0.2), tex.mats.floorMats.marmol);
+    hFloor.position.y = 0.24;
+    interiorGroup.add(hFloor);
+    // Reception desk + 3 medical beds visible inside
+    const reception = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.98, 0.78), WHITE_TRIM_MAT);
+    reception.position.set(0, 0.72, bd * 0.22);
+    interiorGroup.add(addShadow(reception));
+    const bedMat = new THREE.MeshStandardMaterial({ color: '#e0f2fe', roughness: 0.65 });
+    [-3.6, 0, 3.6].forEach((bx) => {
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 2.2), bedMat);
+      bed.position.set(bx, 0.52, -bd * 0.16);
+      interiorGroup!.add(addShadow(bed));
+    });
+    interiorLight = new THREE.PointLight('#e0f2fe', 3.4, 18, 1.4);
+    interiorLight.position.set(0, 3.0, 0);
+    interiorGroup.add(interiorLight);
+    root.add(interiorGroup);
+
+    exteriorShell = new THREE.Group();
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(bw, upperH, bd), tex.mats.limestone);
+    upper.position.y = 0.22 + groundH + upperH / 2;
+    addShadow(upper);
+    exteriorShell.add(upper);
+
+    addShopfront(exteriorShell, tex, {
+      width: bw,
+      depth: bd,
+      title: building.name,
+      subtitle: 'Urgencias 24h · Salud Baski',
+      awningHex: '#0284c7',
+      signHex: '#0f172a',
+    });
+    addFacadeWindows(exteriorShell, tex, {
+      width: bw,
+      depth: bd,
+      floors: 2,
+      startY: 0.22 + groundH,
+      floorHeight: 2.7,
+      colsFront: 4,
+      colsSide: 3,
+    });
+    const roofPad = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.3, 0.32, bd + 0.3), tex.mats.concrete);
+    roofPad.position.y = 0.22 + totalH + 0.16;
+    // Glowing red hospital cross on roof & facade
+    const crossMat = new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#ef4444',
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+    });
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.0, 0.22), crossMat);
+    crossV.position.set(0, 0.22 + totalH + 1.35, bd / 2 - 0.2);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.55, 0.22), crossMat);
+    crossH.position.set(0, 0.22 + totalH + 1.35, bd / 2 - 0.2);
+    exteriorShell.add(roofPad, crossV, crossH);
+    root.add(exteriorShell);
+  }
+
+  // =========================================================================
+  // PARQUE DE BOMBEROS DE BILBAO (FIRE STATION WITH ARCHED GARAGE BAYS & BELL TOWER)
+  // =========================================================================
+  else if (building.typeId === 'fire_station') {
+    alwaysShowInterior = true;
+    const groundH = 3.6;
+    const upperH = 3.1;
+    const totalH = groundH + upperH;
+
+    interiorGroup = new THREE.Group();
+    const fFloor = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.2, 0.08, bd - 0.2), tex.mats.concrete);
+    fFloor.position.y = 0.24;
+    interiorGroup.add(fFloor);
+    // Red fire gear lockers & brass pole inside bay
+    const firePole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 3.4, 10),
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.88, roughness: 0.2 }),
+    );
+    firePole.position.set(bw * 0.28, 1.9, -bd * 0.15);
+    interiorGroup.add(firePole);
+    interiorLight = new THREE.PointLight('#fed7aa', 3.0, 15, 1.4);
+    interiorLight.position.set(0, 3.0, 0);
+    interiorGroup.add(interiorLight);
+    root.add(interiorGroup);
+
+    exteriorShell = new THREE.Group();
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(bw, upperH, bd), tex.mats.brick);
+    upper.position.y = 0.22 + groundH + upperH / 2;
+    addShadow(upper);
+    exteriorShell.add(upper);
+
+    // Twin iconic crimson fire-truck bay doors on facade
+    const doorMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.42, metalness: 0.22 });
+    [-bw * 0.23, bw * 0.23].forEach((dx) => {
+      const bay = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.85, 0.16), doorMat);
+      bay.position.set(dx, 1.65, bd / 2 + 0.05);
+      exteriorShell!.add(addShadow(bay));
+    });
+    const signTex = createShopSignTexture(building.name, '#991b1b', 'Emergencias · Camión 3D');
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(bw - 0.8, 0.88, 0.18),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.35 }),
+    );
+    signBoard.position.set(0, 3.65, bd / 2 + 0.14);
+    exteriorShell.add(signBoard);
+
+    addFacadeWindows(exteriorShell, tex, {
+      width: bw,
+      depth: bd,
+      floors: 1,
+      startY: 0.22 + groundH,
+      floorHeight: upperH,
+      colsFront: 3,
+      colsSide: 2,
+    });
+    addPitchedRoof(exteriorShell, tex.mats.roofTerracotta, bw, bd, 0.22 + totalH, 1.85);
+    // Tall hose-drying & siren tower
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(2.1, 4.4, 2.1), tex.mats.brick);
+    tower.position.set(-bw * 0.32, 0.22 + totalH + 2.1, -bd * 0.24);
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 10, 10),
+      new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 1.8 }),
+    );
+    beacon.position.set(-bw * 0.32, 0.22 + totalH + 4.5, -bd * 0.24);
+    animatedParts.push({ obj: beacon, kind: 'beacon', phase: 0.5 });
+    exteriorShell.add(addShadow(tower), beacon);
+    root.add(exteriorShell);
+  }
+
+  // =========================================================================
+  // COMISARÍA MUNICIPAL (POLICE HQ WITH BLUE BEACON & PATROL DISPATCH)
+  // =========================================================================
+  else if (building.typeId === 'police_station') {
+    alwaysShowInterior = true;
+    const groundH = 3.5;
+    const upperH = 3.4;
+    const totalH = groundH + upperH;
+
+    interiorGroup = new THREE.Group();
+    const pFloor = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.2, 0.08, bd - 0.2), tex.mats.floorMats.microcemento);
+    pFloor.position.y = 0.24;
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.96, 0.8), tex.mats.woodWarm);
+    desk.position.set(0, 0.72, -0.4);
+    interiorGroup.add(pFloor, addShadow(desk));
+    interiorLight = new THREE.PointLight('#bae6fd', 3.0, 15, 1.4);
+    interiorLight.position.set(0, 3.0, 0);
+    interiorGroup.add(interiorLight);
+    root.add(interiorGroup);
+
+    exteriorShell = new THREE.Group();
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(bw, upperH, bd), tex.mats.limestone);
+    upper.position.y = 0.22 + groundH + upperH / 2;
+    addShadow(upper);
+    const navyBand = new THREE.Mesh(
+      new THREE.BoxGeometry(bw + 0.16, 0.48, bd + 0.16),
+      new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.38 }),
+    );
+    navyBand.position.y = 0.22 + groundH + upperH - 0.24;
+    exteriorShell.add(upper, navyBand);
+
+    addShopfront(exteriorShell, tex, {
+      width: bw,
+      depth: bd,
+      title: building.name,
+      subtitle: 'Seguridad · Patrulla 3D',
+      awningHex: '#1d4ed8',
+      signHex: '#1e3a8a',
+    });
+    addFacadeWindows(exteriorShell, tex, {
+      width: bw,
+      depth: bd,
+      floors: 1,
+      startY: 0.22 + groundH,
+      floorHeight: upperH,
+      colsFront: 3,
+      colsSide: 2,
+    });
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.24, 0.28, bd + 0.24), tex.mats.darkConcrete);
+    roof.position.y = 0.22 + totalH + 0.14;
+    const blueBeacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.32, 0.55, 12),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#2563eb', emissiveIntensity: 2.0 }),
+    );
+    blueBeacon.position.set(0, 0.22 + totalH + 0.56, bd / 2 - 0.5);
+    animatedParts.push({ obj: blueBeacon, kind: 'beacon', phase: 2.1 });
+    exteriorShell.add(roof, blueBeacon);
+    root.add(exteriorShell);
+  }
+
+  // =========================================================================
   // EXPANDABLE AUTO-CONNECTING ROAD TILE (HORIZONTAL, VERTICAL, CORNERS & CROSSINGS)
   // =========================================================================
   else if (building.typeId === 'road_tile') {
@@ -2239,7 +2619,9 @@ export function createBuildingMesh(
     root,
     exteriorShell,
     interiorGroup,
+    secondFloorGroup,
     interiorLight,
+    lampLights,
     alwaysShowInterior,
     selectionOutline,
     animatedParts,

@@ -5,14 +5,19 @@ import {
   BuildingDefinition,
   BuildingTypeId,
   EconomicCycle,
+  FloorMaterialId,
   FurnitureCatalogItem,
   FurnitureItem,
   FurnitureType,
   GoodType,
   MunicipalPolicies,
+  PetSpecies,
+  SeasonType,
   SimSkills,
   SkillKey,
   TownEconomyState,
+  VehicleType,
+  WallPaintId,
 } from '../types/game';
 
 export const CELL_SIZE = 4; // 4 meters per grid tile
@@ -716,6 +721,71 @@ export const BUILDING_CATALOG: Record<BuildingTypeId, BuildingDefinition> = {
     hasInterior: true,
     visitorNeedBoost: { fun: 18, social: 30 },
   },
+  metro_station: {
+    typeId: 'metro_station',
+    name: 'Metro Bilbao · Fosterito',
+    shortDesc: 'Icónica boca de cristal de Foster: teletransporta instantáneamente a tus Baskis entre estaciones y cuadrículas.',
+    category: 'civic',
+    cost: 2400,
+    upkeepPerDay: 35,
+    widthCells: 2,
+    depthCells: 2,
+    residentCapacity: 0,
+    workerSlots: 1,
+    powerDelta: -8,
+    maxStock: 0,
+    accentColor: '#e11d48',
+    visitorNeedBoost: { comfort: 12 },
+  },
+  hospital: {
+    typeId: 'hospital',
+    name: 'Hospital Basurto',
+    shortDesc: 'Centro médico 3D: cura enfermedades y accidentes de Baskis y ofrece empleos sanitarios bien pagados.',
+    category: 'civic',
+    cost: 6200,
+    upkeepPerDay: 115,
+    widthCells: 4,
+    depthCells: 3,
+    residentCapacity: 0,
+    workerSlots: 4,
+    powerDelta: -22,
+    maxStock: 0,
+    accentColor: '#ef4444',
+    hasInterior: true,
+    visitorNeedBoost: { energy: 40, hygiene: 35, comfort: 45 },
+  },
+  fire_station: {
+    typeId: 'fire_station',
+    name: 'Parque de Bomberos',
+    shortDesc: 'Despacha automáticamente un camión 3D con sirenas y agua para sofocar incendios y salvar vidas.',
+    category: 'civic',
+    cost: 4200,
+    upkeepPerDay: 80,
+    widthCells: 3,
+    depthCells: 3,
+    residentCapacity: 0,
+    workerSlots: 3,
+    powerDelta: -12,
+    maxStock: 0,
+    accentColor: '#dc2626',
+    hasInterior: true,
+  },
+  police_station: {
+    typeId: 'police_station',
+    name: 'Comisaría Municipal',
+    shortDesc: 'Patrulla 3D por las avenidas: dispara la seguridad ciudadana, la felicidad y las ventas comerciales.',
+    category: 'civic',
+    cost: 3800,
+    upkeepPerDay: 72,
+    widthCells: 3,
+    depthCells: 3,
+    residentCapacity: 0,
+    workerSlots: 3,
+    powerDelta: -12,
+    maxStock: 0,
+    accentColor: '#2563eb',
+    hasInterior: true,
+  },
   road_tile: {
     typeId: 'road_tile',
     name: 'Tramo de Calzada',
@@ -982,6 +1052,36 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     footprintD: 0.82,
     trainsSkill: 'mechanics',
   },
+  floor_lamp: {
+    type: 'floor_lamp',
+    name: 'Lámpara de Pie Cálida',
+    actionLabel: 'Leer bajo la luz',
+    category: 'lujo',
+    description: 'Se enciende automáticamente al anochecer proyectando luz cálida real sobre los muebles cercanos.',
+    cost: 115,
+    comfortBonus: 8,
+    needRestored: 'comfort',
+    restoreRate: 20,
+    activity: 'relaxing',
+    color: '#fbbf24',
+    footprintW: 0.56,
+    footprintD: 0.56,
+  },
+  ceiling_lamp: {
+    type: 'ceiling_lamp',
+    name: 'Lámpara de Techo Diseño',
+    actionLabel: 'Iluminar salón',
+    category: 'lujo',
+    description: 'Luminaria suspendida de latón y cristal opal con luz ambiental cálida real en toda la estancia.',
+    cost: 165,
+    comfortBonus: 11,
+    needRestored: 'comfort',
+    restoreRate: 22,
+    activity: 'relaxing',
+    color: '#f59e0b',
+    footprintW: 0.62,
+    footprintD: 0.62,
+  },
   plant: {
     type: 'plant',
     name: 'Ficus y Macetero Botánico',
@@ -999,6 +1099,171 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     trainsSkill: 'gardening',
   },
 };
+
+export const FLOOR_MATERIALS: Record<
+  FloorMaterialId,
+  { id: FloorMaterialId; name: string; cost: number; swatch: string; desc: string }
+> = {
+  parquet: {
+    id: 'parquet',
+    name: 'Parquet Roble',
+    cost: 0,
+    swatch: '#b88652',
+    desc: 'Tarima clásica de roble cálido satinado.',
+  },
+  hidraulica: {
+    id: 'hidraulica',
+    name: 'Baldosa Hidráulica',
+    cost: 140,
+    swatch: '#5b8ea8',
+    desc: 'Mosaico geométrico modernista del Ensanche bilbaíno.',
+  },
+  marmol: {
+    id: 'marmol',
+    name: 'Mármol Carrara',
+    cost: 260,
+    swatch: '#e8eaed',
+    desc: 'Mármol blanco veteado pulido con reflejo real.',
+  },
+  microcemento: {
+    id: 'microcemento',
+    name: 'Microcemento Loft',
+    cost: 160,
+    swatch: '#8f969e',
+    desc: 'Acabado arquitectónico minimalista continuo.',
+  },
+  terracota: {
+    id: 'terracota',
+    name: 'Barro Terracota',
+    cost: 120,
+    swatch: '#b86846',
+    desc: 'Baldosas artesanales rústicas de caserío vasco.',
+  },
+};
+
+export const FLOOR_MATERIAL_LIST = Object.values(FLOOR_MATERIALS);
+
+export const WALL_PAINTS: Record<
+  WallPaintId,
+  { id: WallPaintId; name: string; cost: number; swatch: string; desc: string }
+> = {
+  crema: { id: 'crema', name: 'Crema Bilbao', cost: 0, swatch: '#eee6d6', desc: 'Yeso cálido atemporal.' },
+  blanco: { id: 'blanco', name: 'Blanco Nube', cost: 60, swatch: '#f6f8fa', desc: 'Luminoso y moderno.' },
+  ladrillo: { id: 'ladrillo', name: 'Ladrillo Visto', cost: 160, swatch: '#a34f38', desc: 'Estilo loft industrial de La Ría.' },
+  azul_ria: { id: 'azul_ria', name: 'Azul Ría', cost: 90, swatch: '#3d6382', desc: 'Elegante azul petróleo cantábrico.' },
+  terracota: { id: 'terracota', name: 'Terracota Ocre', cost: 90, swatch: '#cc8460', desc: 'Tono mediterráneo acogedor.' },
+  verde_salvia: { id: 'verde_salvia', name: 'Verde Salvia', cost: 90, swatch: '#6d8b74', desc: 'Inspirado en los montes vascos.' },
+  grafito: { id: 'grafito', name: 'Grafito Nórdico', cost: 110, swatch: '#3c4654', desc: 'Sofisticado y contemporáneo.' },
+};
+
+export const WALL_PAINT_LIST = Object.values(WALL_PAINTS);
+
+export const VEHICLE_CATALOG: Record<
+  VehicleType,
+  { type: VehicleType; name: string; cost: number; speedMult: number; icon: string; desc: string }
+> = {
+  none: { type: 'none', name: 'A pie', cost: 0, speedMult: 1.0, icon: '🚶', desc: 'Paseo tranquilo por Bilbao.' },
+  bike: {
+    type: 'bike',
+    name: 'Bicicleta Urbana Bilbaobizi',
+    cost: 350,
+    speedMult: 1.68,
+    icon: '🚲',
+    desc: 'Desplazamientos ágiles y ecológicos (+68% velocidad exterior).',
+  },
+  scooter: {
+    type: 'scooter',
+    name: 'Moto Eléctrica Urbana',
+    cost: 1450,
+    speedMult: 2.35,
+    icon: '🛵',
+    desc: 'Cruza la ciudad y los puentes en segundos (+135% velocidad).',
+  },
+  ev_car: {
+    type: 'ev_car',
+    name: 'Coche Eléctrico Deportivo',
+    cost: 4800,
+    speedMult: 3.1,
+    icon: '🚗',
+    desc: 'Máximo confort y rapidez por todo Bilbao (+210% velocidad).',
+  },
+};
+
+export const VEHICLE_LIST = Object.values(VEHICLE_CATALOG).filter((v) => v.type !== 'none');
+
+export const PET_BREEDS: Record<PetSpecies, Array<{ label: string; color: string }>> = {
+  dog: [
+    { label: 'Pastor Vasco Dorado', color: '#c98e46' },
+    { label: 'Husky / Gris', color: '#7b8794' },
+    { label: 'Labrador Chocolate', color: '#5c3b28' },
+    { label: 'Beagle Blanco/Canela', color: '#d8c5a8' },
+  ],
+  cat: [
+    { label: 'Atigrado Naranja', color: '#d97736' },
+    { label: 'Siamés Crema', color: '#dfd2be' },
+    { label: 'Pantera Negro', color: '#272c35' },
+    { label: 'Azul Ruso Gris', color: '#6b7a8c' },
+  ],
+};
+
+export const PET_ADOPTION_COST = 240;
+
+export const SEASON_META: Record<
+  SeasonType,
+  { id: SeasonType; label: string; icon: string; color: string; desc: string }
+> = {
+  spring: { id: 'spring', label: 'Primavera', icon: '🌸', color: '#4ade80', desc: 'Jardines en flor y brisa templada.' },
+  summer: {
+    id: 'summer',
+    label: 'Verano',
+    icon: '☀️',
+    color: '#fbbf24',
+    desc: 'Días largos y Aste Nagusia con fuegos artificiales en La Ría.',
+  },
+  autumn: { id: 'autumn', label: 'Otoño', icon: '🍂', color: '#f97316', desc: 'Hojas doradas cayendo sobre el paseo.' },
+  winter: {
+    id: 'winter',
+    label: 'Invierno',
+    icon: '❄️',
+    color: '#38bdf8',
+    desc: 'Nieve suave y luces navideñas en Bilbao.',
+  },
+};
+
+export const DAYS_PER_SEASON = 5;
+
+export function getSeasonForDay(day: number, override?: SeasonType | null): SeasonType {
+  if (override) return override;
+  const order: SeasonType[] = ['spring', 'summer', 'autumn', 'winter'];
+  const idx = Math.floor(Math.max(0, day - 1) / DAYS_PER_SEASON) % 4;
+  return order[idx];
+}
+
+export function isAsteNagusiaActive(day: number, timeOfDay: number, override?: SeasonType | null): boolean {
+  const season = getSeasonForDay(day, override);
+  if (season !== 'summer') return false;
+  if (override === 'summer') return timeOfDay >= 20.5 || timeOfDay < 1.5;
+  const dayInSeason = ((Math.max(1, day) - 1) % DAYS_PER_SEASON) + 1;
+  return dayInSeason >= 2 && dayInSeason <= 4 && (timeOfDay >= 20.5 || timeOfDay < 1.5);
+}
+
+export function isChristmasActive(day: number, override?: SeasonType | null): boolean {
+  return getSeasonForDay(day, override) === 'winter';
+}
+
+export function getSecondFloorCost(b: { typeId: BuildingTypeId; expansionLevel?: number }): number {
+  const sz = getHouseInteriorSize(b);
+  return Math.round(1450 + sz.areaSqm * 5.5);
+}
+
+export function getBusinessPurchasePrice(
+  b: { typeId: BuildingTypeId; level?: number },
+  costOfLivingMult = 1.0,
+): number {
+  const def = BUILDING_CATALOG[b.typeId];
+  if (!def || (def.category !== 'shop' && def.category !== 'industry')) return 0;
+  return Math.round((def.cost * 1.45 + ((b.level ?? 1) - 1) * 900) * costOfLivingMult);
+}
 
 export const BUILDING_LIST = Object.values(BUILDING_CATALOG);
 export const FURNITURE_LIST = Object.values(FURNITURE_CATALOG);
@@ -1154,6 +1419,7 @@ export function canPlaceArchElementAt(
   localX: number,
   localZ: number,
   rotation = 0,
+  floor: 0 | 1 = 0,
 ): { ok: boolean; reason?: string } {
   const { innerW, innerD } = getHouseInteriorSize(b);
   const { halfW, halfD } = getArchHalfExtents(kind, rotation);
@@ -1168,6 +1434,7 @@ export function canPlaceArchElementAt(
   }
   const existing = b.archElements ?? [];
   for (const el of existing) {
+    if ((el.floor ?? 0) !== floor) continue;
     const dist = Math.hypot(el.localX - localX, el.localZ - localZ);
     const sameAxis = Math.abs(Math.sin(el.rotation - rotation)) < 0.2;
     if (dist < 0.35 && sameAxis) {
@@ -1244,6 +1511,7 @@ export function canPlaceFurnitureAt(
   localZ: number,
   rotation = 0,
   ignoreFurnitureId?: string,
+  floor: 0 | 1 = 0,
 ): { ok: boolean; reason?: string } {
   const { innerW, innerD } = getHouseInteriorSize(b);
   const { halfW, halfD } = getFurnitureHalfExtents(type, rotation);
@@ -1264,6 +1532,7 @@ export function canPlaceFurnitureAt(
 
   for (const existing of b.furniture) {
     if (ignoreFurnitureId && existing.id === ignoreFurnitureId) continue;
+    if ((existing.floor ?? 0) !== floor) continue;
     const other = getFurnitureHalfExtents(existing.type, existing.rotation);
     const overlapX = Math.abs(localX - existing.localX) < halfW + other.halfW + FURNITURE_CLEARANCE;
     const overlapZ = Math.abs(localZ - existing.localZ) < halfD + other.halfD + FURNITURE_CLEARANCE;
@@ -1283,6 +1552,7 @@ export function findFreeFurnitureSpot(
   b: FurnishedHouseLike,
   type: FurnitureType,
   preferredRotation = 0,
+  floor: 0 | 1 = 0,
 ): { localX: number; localZ: number; rotation: number } | null {
   const { innerW, innerD } = getHouseInteriorSize(b);
   const rotations = [preferredRotation, (preferredRotation + Math.PI / 2) % (Math.PI * 2)];
@@ -1301,7 +1571,7 @@ export function findFreeFurnitureSpot(
       for (let x = minX; x <= maxX + 0.001; x += step) {
         const cx = Math.min(maxX, x);
         const cz = Math.min(maxZ, z);
-        if (canPlaceFurnitureAt(b, type, cx, cz, rot).ok) {
+        if (canPlaceFurnitureAt(b, type, cx, cz, rot, undefined, floor).ok) {
           // Prefer perimeter / neatly organized positions over blocking center hallway
           const edgeDist = Math.min(
             Math.abs(cx - minX),

@@ -427,7 +427,14 @@ export function animateSimRig(
           : 1.0;
   const hScale = (sim.appearance.heightScale || 1) * stageHeightMult;
   const bScale = (sim.appearance.buildScale || 1) * (stage === 'child' ? 0.78 : stage === 'elder' && sim.age >= 75 ? 0.95 : 1.0);
-  const baseY = sim.mountY ?? (sim.currentBuildingId ? 0.24 : 0);
+  const floorOffset = sim.currentBuildingId && (sim.currentFloor ?? 0) === 1 ? 2.86 : 0;
+  const ridingVehicle =
+    sim.activity === 'walking' && !sim.currentBuildingId && sim.ownedVehicle && sim.ownedVehicle !== 'none'
+      ? sim.ownedVehicle
+      : null;
+  const baseY =
+    (sim.mountY ?? (sim.currentBuildingId ? 0.24 : ridingVehicle ? (ridingVehicle === 'ev_car' ? 0.34 : 0.42) : 0)) +
+    floorOffset;
   const mountedType = sim.mountedFurnitureType ?? null;
   rig.bodyPivot.scale.set(bScale, hScale, bScale);
   rig.bodyPivot.position.set(0, baseY, 0);
@@ -437,13 +444,32 @@ export function animateSimRig(
   rig.head.rotation.set(0, 0, 0);
 
   if (sim.activity === 'walking') {
-    const phase = elapsed * 8.5 + sim.x * 0.4;
-    const swing = Math.sin(phase) * 0.58;
-    rig.leftLeg.rotation.x = swing;
-    rig.rightLeg.rotation.x = -swing;
-    rig.leftArm.rotation.x = -swing * 0.72;
-    rig.rightArm.rotation.x = swing * 0.72;
-    rig.bodyPivot.position.y = baseY + Math.abs(Math.sin(phase)) * 0.05;
+    if (ridingVehicle) {
+      // Riding personal Bike / Electric Scooter / EV Car outdoors!
+      rig.bodyPivot.position.y = baseY;
+      rig.leftLeg.rotation.x = -0.85;
+      rig.rightLeg.rotation.x = ridingVehicle === 'bike' ? -0.45 + Math.sin(elapsed * 12) * 0.45 : -0.85;
+      rig.leftArm.rotation.x = -0.78;
+      rig.rightArm.rotation.x = -0.78;
+    } else {
+      const phase = elapsed * 8.5 + sim.x * 0.4;
+      const swing = Math.sin(phase) * 0.58;
+      rig.leftLeg.rotation.x = swing;
+      rig.rightLeg.rotation.x = -swing;
+      rig.leftArm.rotation.x = -swing * 0.72;
+      rig.rightArm.rotation.x = swing * 0.72;
+      rig.bodyPivot.position.y = baseY + Math.abs(Math.sin(phase)) * 0.05;
+    }
+  } else if (sim.activity === 'partying') {
+    // Festive party / birthday dance sway!
+    const beat = elapsed * 7.2 + sim.x;
+    rig.bodyPivot.position.y = baseY + Math.abs(Math.sin(beat)) * 0.09;
+    rig.bodyPivot.rotation.z = Math.sin(beat * 0.5) * 0.08;
+    rig.leftArm.rotation.x = -1.6 + Math.sin(beat) * 0.45;
+    rig.rightArm.rotation.x = -1.6 - Math.sin(beat) * 0.45;
+    rig.leftLeg.rotation.x = Math.sin(beat) * 0.22;
+    rig.rightLeg.rotation.x = -Math.sin(beat) * 0.22;
+    rig.head.rotation.y = Math.sin(beat * 0.5) * 0.28;
   } else if (sim.activity === 'exercising') {
     // Running smoothly ON TOP of the treadmill belt!
     const phase = elapsed * 13.0;

@@ -11,7 +11,7 @@ import {
   normalizeUnlockedSectors,
   parseSectorKey,
 } from '../data/catalog';
-import { GraphicsQuality, WeatherType } from '../types/game';
+import { GraphicsQuality, SeasonType, WeatherType } from '../types/game';
 import { TextureLibrary } from './textures';
 import { createDetailedTree } from './BuildingMeshFactory';
 
@@ -42,6 +42,8 @@ export interface EnvironmentRig {
     tex: TextureLibrary,
     camTarget?: THREE.Vector3,
     camDistance?: number,
+    season?: SeasonType,
+    asteNagusia?: boolean,
   ) => EnvironmentMoodMetrics;
   setQuality: (q: GraphicsQuality, renderer: THREE.WebGLRenderer) => void;
   dispose: () => void;
@@ -88,11 +90,128 @@ export function buildBilbaoEnvironment(
   const fog = new THREE.FogExp2('#b9d0e6', 0.0036);
   scene.fog = fog;
 
-  // PMREM for realistic specular IBL reflections on glass, cars, and metal
+  // PMREM for realistic specular HDRI IBL reflections on glass, cars, marble, water, and metal
   const pmremGen = new THREE.PMREMGenerator(renderer);
   pmremGen.compileEquirectangularShader();
   let envRT: THREE.WebGLRenderTarget | null = null;
   let lastEnvPhase = -1;
+
+  /** Builds a rich photographic equirectangular sky/horizon/cloud HDRI canvas for crisp reflections */
+  const buildPhotographicSkyHDRI = (regime: number, isRain: boolean): THREE.CanvasTexture => {
+    const W = 512;
+    const H = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d')!;
+
+    // Sky vertical gradient by lighting regime: 0 dawn, 1 day, 2 dusk, 3 night
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    if (isRain) {
+      grad.addColorStop(0.0, '#465768');
+      grad.addColorStop(0.45, '#7c8ea0');
+      grad.addColorStop(0.52, '#91a0ae');
+      grad.addColorStop(0.62, '#3a464f');
+      grad.addColorStop(1.0, '#1e2830');
+    } else if (regime === 0) {
+      // Crisp Bilbao dawn
+      grad.addColorStop(0.0, '#2a5a96');
+      grad.addColorStop(0.34, '#7aaad4');
+      grad.addColorStop(0.48, '#ffd4a3');
+      grad.addColorStop(0.52, '#f59e6c');
+      grad.addColorStop(0.62, '#3c4c44');
+      grad.addColorStop(1.0, '#1f2d27');
+    } else if (regime === 1) {
+      // Bright Atlantic midday sky
+      grad.addColorStop(0.0, '#1c63b8');
+      grad.addColorStop(0.28, '#4e9be0');
+      grad.addColorStop(0.47, '#bfe2fa');
+      grad.addColorStop(0.51, '#e8f4fc');
+      grad.addColorStop(0.62, '#456142');
+      grad.addColorStop(1.0, '#273a28');
+    } else if (regime === 2) {
+      // Golden-hour crimson/amber sunset
+      grad.addColorStop(0.0, '#1c2f59');
+      grad.addColorStop(0.3, '#6c5a8a');
+      grad.addColorStop(0.45, '#e87e58');
+      grad.addColorStop(0.51, '#ffbe6b');
+      grad.addColorStop(0.62, '#342c33');
+      grad.addColorStop(1.0, '#181822');
+    } else {
+      // Clear starry night + warm city skyline glow on horizon
+      grad.addColorStop(0.0, '#050b18');
+      grad.addColorStop(0.38, '#0f1f3d');
+      grad.addColorStop(0.49, '#2b3957');
+      grad.addColorStop(0.53, '#4f3b2a');
+      grad.addColorStop(0.64, '#111824');
+      grad.addColorStop(1.0, '#090d14');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Photographic sunlit cloud bands in upper sky dome
+    const cloudCount = isRain ? 28 : regime === 3 ? 8 : 22;
+    for (let i = 0; i < cloudCount; i++) {
+      const cx = ((i * 79 + 23) % W);
+      const cy = H * (0.14 + ((i * 37) % 28) / 100);
+      const rx = 28 + (i % 5) * 16;
+      const ry = 7 + (i % 4) * 4;
+      const cg = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
+      const cCol = isRain
+        ? 'rgba(180,192,204,0.34)'
+        : regime === 2
+          ? 'rgba(255,196,138,0.44)'
+          : regime === 3
+            ? 'rgba(42,60,92,0.22)'
+            : 'rgba(255,255,255,0.42)';
+      cg.addColorStop(0, cCol);
+      cg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = cg;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, ry / rx);
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Luminous sun/moon specular disk for crisp reflections on glass & cars
+    if (!isRain) {
+      const sunX = regime === 0 ? W * 0.25 : regime === 1 ? W * 0.42 : regime === 2 ? W * 0.74 : W * 0.65;
+      const sunY = regime === 1 ? H * 0.2 : regime === 3 ? H * 0.24 : H * 0.44;
+      const sunR = regime === 3 ? 26 : 58;
+      const sg = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, sunR);
+      if (regime === 3) {
+        sg.addColorStop(0, 'rgba(226,240,255,0.85)');
+        sg.addColorStop(0.35, 'rgba(147,197,253,0.28)');
+        sg.addColorStop(1, 'rgba(147,197,253,0)');
+      } else {
+        sg.addColorStop(0, 'rgba(255,255,245,1.0)');
+        sg.addColorStop(0.22, regime === 2 ? 'rgba(255,180,95,0.8)' : 'rgba(255,244,214,0.68)');
+        sg.addColorStop(1, 'rgba(255,220,160,0)');
+      }
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle city warm light dots along horizon at dusk/night for rich car/window reflections
+    if (regime >= 2) {
+      for (let i = 0; i < 42; i++) {
+        const lx = (i / 42) * W + (i % 3) * 4;
+        const ly = H * 0.515 + (i % 2) * 3;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(255,212,130,0.65)' : 'rgba(251,146,60,0.5)';
+        ctx.fillRect(lx, ly, 3, 2);
+      }
+    }
+
+    const hdriTex = new THREE.CanvasTexture(canvas);
+    hdriTex.mapping = THREE.EquirectangularReflectionMapping;
+    hdriTex.colorSpace = THREE.SRGBColorSpace;
+    return hdriTex;
+  };
 
   // =========================================================================
   // 2. TERRAIN & SCULPTED BASQUE VALLEY HILLS ("MONTES DE BILBAO")
@@ -547,17 +666,50 @@ export function buildBilbaoEnvironment(
   });
   group.add(streetFurnitureGroup);
 
-  // Distant hillside forest using InstancedMesh (220 lush trees at 1 draw call!)
+  // Distant hillside organic forest using GPU InstancedMesh (220 multi-lobe swaying trees in just 2 draw calls!)
   const forestCount = 220;
-  const coneGeo = new THREE.ConeGeometry(2.6, 8.2, 6);
-  const forestMat = new THREE.MeshStandardMaterial({ color: '#264f2d', roughness: 0.9 });
-  const forestInst = new THREE.InstancedMesh(coneGeo, forestMat, forestCount);
+  const lobesPerTree = 3;
+  const trunkGeo = new THREE.CylinderGeometry(0.26, 0.44, 3.2, 6);
+  const forestTrunkMat = new THREE.MeshStandardMaterial({ color: '#5c3f28', roughness: 0.92 });
+  const forestTrunkInst = new THREE.InstancedMesh(trunkGeo, forestTrunkMat, forestCount);
+
+  // Sculpted organic dodecahedron foliage crown (smooth shading, non-uniform scale per cluster)
+  const crownGeo = new THREE.DodecahedronGeometry(2.15, 1);
+  const forestCrownMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86, metalness: 0.0 });
+  const forestCrownInst = new THREE.InstancedMesh(crownGeo, forestCrownMat, forestCount * lobesPerTree);
+
   const dummy = new THREE.Object3D();
+  const instColor = new THREE.Color();
+  const treeBaseRecords: Array<{ x: number; y: number; z: number; sc: number; rotY: number; tone: number }> = [];
+
+  const applyForestSeasonColors = (season: SeasonType) => {
+    const palettes: Record<SeasonType, string[]> = {
+      spring: ['#2f7d3a', '#3d9444', '#4ca64e', '#286933', '#5cb558'],
+      summer: ['#225c2e', '#2d6e36', '#357a3c', '#1e4f28', '#3c8040'],
+      autumn: ['#b45309', '#c2410c', '#ca8a04', '#9a3412', '#657830'],
+      winter: ['#5a7a6d', '#739188', '#8aa6a2', '#b8ccd6', '#4c665c'],
+    };
+    const pal = palettes[season];
+    let idx = 0;
+    for (let i = 0; i < treeBaseRecords.length; i++) {
+      const rec = treeBaseRecords[i];
+      for (let l = 0; l < lobesPerTree; l++) {
+        instColor.set(pal[(rec.tone + l) % pal.length]);
+        forestCrownInst.setColorAt(idx++, instColor);
+      }
+    }
+    if (forestCrownInst.instanceColor) {
+      forestCrownInst.instanceColor.needsUpdate = true;
+    }
+  };
+
   const populateHillsideForest = (minX: number, maxX: number, minZ: number, maxZ: number) => {
     const padX = 10;
     const padZ = 10;
     const baseRad = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minZ), Math.abs(maxZ)) + 22;
+    treeBaseRecords.length = 0;
     let placed = 0;
+    let crownIdx = 0;
     for (let i = 0; i < 750 && placed < forestCount; i++) {
       const angle = (i * 2.39996) % (Math.PI * 2);
       const radius = baseRad + ((i * 37) % 115);
@@ -574,18 +726,42 @@ export function buildBilbaoEnvironment(
       const rise = Math.pow(Math.min(dist / 95, 1.45), 1.45) * 44;
       const fy = Math.max(0, rise + Math.abs(wave1) + wave2);
 
-      const sc = 0.75 + ((i * 19) % 10) * 0.09;
-      dummy.position.set(fx, fy + 3.2 * sc, fz);
+      const sc = 0.78 + ((i * 19) % 10) * 0.095;
+      const rotY = i * 1.1;
+      treeBaseRecords.push({ x: fx, y: fy, z: fz, sc, rotY, tone: i % 5 });
+
+      dummy.position.set(fx, fy + 1.4 * sc, fz);
       dummy.scale.set(sc, sc, sc);
-      dummy.rotation.y = i * 1.1;
+      dummy.rotation.set(0, rotY, 0);
       dummy.updateMatrix();
-      forestInst.setMatrixAt(placed++, dummy.matrix);
+      forestTrunkInst.setMatrixAt(placed, dummy.matrix);
+
+      // 3 organic clustered foliage puffs forming a natural deciduous crown
+      const offsets: Array<[number, number, number, number]> = [
+        [0, 3.8, 0, 1.08],
+        [0.95, 3.1, 0.55, 0.82],
+        [-0.85, 3.25, -0.55, 0.86],
+      ];
+      for (const [ox, oy, oz, rSc] of offsets) {
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+        dummy.position.set(fx + (ox * cosR - oz * sinR) * sc, fy + oy * sc, fz + (ox * sinR + oz * cosR) * sc);
+        dummy.scale.set(sc * rSc * 1.08, sc * rSc * 0.88, sc * rSc);
+        dummy.rotation.set(0.1 * (i % 3), rotY + rSc, 0);
+        dummy.updateMatrix();
+        forestCrownInst.setMatrixAt(crownIdx++, dummy.matrix);
+      }
+      placed++;
     }
-    forestInst.count = placed;
-    forestInst.instanceMatrix.needsUpdate = true;
+    forestTrunkInst.count = placed;
+    forestCrownInst.count = crownIdx;
+    forestTrunkInst.instanceMatrix.needsUpdate = true;
+    forestCrownInst.instanceMatrix.needsUpdate = true;
+    applyForestSeasonColors(lastAppliedSeason);
   };
+  let lastAppliedSeason: SeasonType = 'spring';
   populateHillsideForest(-54, 54, -50, 50);
-  group.add(forestInst);
+  group.add(forestTrunkInst, forestCrownInst);
 
   // =========================================================================
   // 6B. DYNAMIC EXPANDABLE MAP SECTORS (GROUND, QUAYS, BRIDGES & AVENUES)
@@ -962,6 +1138,126 @@ export function buildBilbaoEnvironment(
   let riverClock = 0;
 
   // =========================================================================
+  // 8C. SEASONS & BILBAO FESTIVALS: AUTUMN LEAVES, WINTER SNOW/CHRISTMAS LIGHTS & ASTE NAGUSIA 3D FIREWORKS!
+  // =========================================================================
+  // Falling winter snow particles
+  const snowCount = 720;
+  const snowPositions = new Float32Array(snowCount * 3);
+  for (let i = 0; i < snowCount; i++) {
+    snowPositions[i * 3] = (Math.random() - 0.5) * 125;
+    snowPositions[i * 3 + 1] = Math.random() * 40;
+    snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 115;
+  }
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+  const snowMat = new THREE.PointsMaterial({
+    color: '#f8fafc',
+    size: 0.42,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+  });
+  const snowPoints = new THREE.Points(snowGeo, snowMat);
+  snowPoints.visible = false;
+  group.add(snowPoints);
+
+  // Drifting golden autumn leaves
+  const leafCount = 340;
+  const leafPositions = new Float32Array(leafCount * 3);
+  for (let i = 0; i < leafCount; i++) {
+    leafPositions[i * 3] = (Math.random() - 0.5) * 110;
+    leafPositions[i * 3 + 1] = Math.random() * 22;
+    leafPositions[i * 3 + 2] = (Math.random() - 0.5) * 100;
+  }
+  const leafGeo = new THREE.BufferGeometry();
+  leafGeo.setAttribute('position', new THREE.BufferAttribute(leafPositions, 3));
+  const leafMat = new THREE.PointsMaterial({
+    color: '#ea7c23',
+    size: 0.36,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  });
+  const leafPoints = new THREE.Points(leafGeo, leafMat);
+  leafPoints.visible = false;
+  group.add(leafPoints);
+
+  // Festive Bilbao Christmas lights along La Ría promenades (active in Winter!)
+  const christmasGroup = new THREE.Group();
+  const xmasColors = ['#fbbf24', '#ef4444', '#38bdf8', '#34d399'];
+  const xmasMats = xmasColors.map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 2.2, roughness: 0.25 }),
+  );
+  const bulbGeo = new THREE.SphereGeometry(0.14, 6, 6);
+  for (let i = 0; i < 38; i++) {
+    const x = -46 + (i / 37) * 92;
+    const sag = Math.sin(((i % 6) / 5) * Math.PI) * 0.45;
+    const bN = new THREE.Mesh(bulbGeo, xmasMats[i % xmasMats.length]);
+    bN.position.set(x, 3.85 - sag, 1.3);
+    const bS = new THREE.Mesh(bulbGeo, xmasMats[(i + 2) % xmasMats.length]);
+    bS.position.set(x, 3.85 - sag, 14.7);
+    christmasGroup.add(bN, bS);
+  }
+  christmasGroup.visible = false;
+  group.add(christmasGroup);
+
+  // Aste Nagusia 3D Fireworks bursting above La Ría during Summer festival nights!
+  interface FireworkBurst {
+    points: THREE.Points;
+    velocities: Float32Array;
+    age: number;
+    maxAge: number;
+    originX: number;
+    originY: number;
+    originZ: number;
+  }
+  const fireworksGroup = new THREE.Group();
+  const fireworkLight = new THREE.PointLight('#fbbf24', 0, 95, 1.3);
+  fireworkLight.position.set(0, 26, 8);
+  fireworksGroup.add(fireworkLight);
+  group.add(fireworksGroup);
+  const activeFireworks: FireworkBurst[] = [];
+  let fireworkCooldown = 0;
+  const fwPalette = ['#f43f5e', '#fbbf24', '#38bdf8', '#a855f7', '#34d399', '#fb923c'];
+
+  const spawnFireworkBurst = () => {
+    const count = 72;
+    const pos = new Float32Array(count * 3);
+    const vel = new Float32Array(count * 3);
+    const ox = (Math.random() - 0.5) * 44;
+    const oy = 18 + Math.random() * 14;
+    const oz = 5 + Math.random() * 6;
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = ox;
+      pos[i * 3 + 1] = oy;
+      pos[i * 3 + 2] = oz;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const spd = 4.5 + Math.random() * 6.5;
+      vel[i * 3] = Math.sin(phi) * Math.cos(theta) * spd;
+      vel[i * 3 + 1] = Math.cos(phi) * spd + 1.5;
+      vel[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * spd;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const col = fwPalette[Math.floor(Math.random() * fwPalette.length)];
+    const mat = new THREE.PointsMaterial({
+      color: col,
+      size: 0.72,
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const pts = new THREE.Points(geo, mat);
+    fireworksGroup.add(pts);
+    fireworkLight.color.set(col);
+    fireworkLight.position.set(ox, oy, oz);
+    fireworkLight.intensity = 34;
+    activeFireworks.push({ points: pts, velocities: vel, age: 0, maxAge: 2.1, originX: ox, originY: oy, originZ: oz });
+  };
+
+  // =========================================================================
   // DYNAMIC UPDATE LOOP (DAY/NIGHT SKY, LIGHTING, WATER, RAIN)
   // =========================================================================
   const sunVec = new THREE.Vector3();
@@ -993,6 +1289,8 @@ export function buildBilbaoEnvironment(
     textures: TextureLibrary,
     camTarget?: THREE.Vector3,
     camDistance?: number,
+    season: SeasonType = 'spring',
+    asteNagusia = false,
   ): EnvironmentMoodMetrics => {
     // Solar arc: 6:00 sunrise (0 rad) -> 12:00 zenith (PI/2) -> 18:00 sunset (PI) -> midnight (-PI/2)
     const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
@@ -1063,7 +1361,7 @@ export function buildBilbaoEnvironment(
     if (isRain) fog.color.lerp(rainFog, dayFactor * 0.7);
     fog.density = isRain ? 0.0068 : weather === 'cloudy' ? 0.0046 : 0.0032;
 
-    // Refresh PMREM sky probe ONLY on major lighting regime changes (dawn/day/dusk/night) to eliminate GPU stutters!
+    // Refresh Photographic HDRI PMREM sky probe ONLY on major lighting regime changes (zero frame hitches!)
     const regime =
       timeOfDay >= 6 && timeOfDay < 8.5
         ? 0
@@ -1076,8 +1374,40 @@ export function buildBilbaoEnvironment(
     if (envPhase !== lastEnvPhase && (currentQuality !== 'low' || lastEnvPhase === -1)) {
       lastEnvPhase = envPhase;
       if (envRT) envRT.dispose();
-      envRT = pmremGen.fromScene(sky as unknown as THREE.Scene, 0.04);
+      const hdriTex = buildPhotographicSkyHDRI(regime, isRain);
+      envRT = pmremGen.fromEquirectangular(hdriTex);
+      hdriTex.dispose();
       sc.environment = envRT.texture;
+    }
+
+    // Apply seasonal foliage, hills & grass color palette smoothly
+    textures.setSeason(season);
+    if (season !== lastAppliedSeason) {
+      lastAppliedSeason = season;
+      applyForestSeasonColors(season);
+      if (season === 'spring') {
+        hillsMat.color.set('#e8ffe8');
+        bushMat.color.set('#2d7a42');
+      } else if (season === 'summer') {
+        hillsMat.color.set('#ffffff');
+        bushMat.color.set('#256838');
+      } else if (season === 'autumn') {
+        hillsMat.color.set('#d8b46a');
+        bushMat.color.set('#a85d28');
+      } else {
+        hillsMat.color.set('#d8e8f5');
+        bushMat.color.set('#5a7c7a');
+      }
+      // Tint promenade trees' foliage cleanly per season
+      const promTint =
+        season === 'autumn' ? '#d97724' : season === 'winter' ? '#88a8b2' : season === 'spring' ? '#3a8f48' : '#2d743a';
+      for (const ta of treeActors) {
+        ta.mesh.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && obj.geometry instanceof THREE.DodecahedronGeometry) {
+            (obj.material as THREE.MeshStandardMaterial).color.set(promTint);
+          }
+        });
+      }
     }
 
     // Update glowing windows & wet asphalt roughness
@@ -1188,6 +1518,83 @@ export function buildBilbaoEnvironment(
     for (const ta of treeActors) {
       ta.mesh.rotation.z = Math.sin(riverClock * swayFreq + ta.phase) * swayAmp;
       ta.mesh.rotation.x = Math.cos(riverClock * swayFreq * 0.8 + ta.phase) * swayAmp * 0.6;
+    }
+
+    // Seasonal Winter snowfall, Christmas string lights & Autumn falling leaves
+    const showSnow = season === 'winter';
+    snowPoints.visible = showSnow;
+    if (showSnow) {
+      const pos = snowGeo.attributes.position as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      for (let i = 0; i < snowCount; i++) {
+        let y = arr[i * 3 + 1] - dt * (isRain ? 5.2 : 2.6);
+        let x = arr[i * 3] + Math.sin(riverClock * 1.4 + i) * dt * 0.9;
+        if (y < 0.1) y = 36 + Math.random() * 6;
+        if (x > 64) x = -64;
+        if (x < -64) x = 64;
+        arr[i * 3] = x;
+        arr[i * 3 + 1] = y;
+      }
+      pos.needsUpdate = true;
+    }
+
+    christmasGroup.visible = season === 'winter' && nightFactor > 0.18;
+    if (christmasGroup.visible) {
+      xmasMats.forEach((m, idx) => {
+        m.emissiveIntensity = 1.6 + Math.sin(riverClock * 3.8 + idx * 1.5) * 0.9;
+      });
+    }
+
+    const showLeaves = season === 'autumn';
+    leafPoints.visible = showLeaves;
+    if (showLeaves) {
+      const pos = leafGeo.attributes.position as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      for (let i = 0; i < leafCount; i++) {
+        let y = arr[i * 3 + 1] - dt * 1.8;
+        let x = arr[i * 3] + Math.cos(riverClock * 1.7 + i * 0.7) * dt * 1.3;
+        if (y < 0.1) y = 18 + Math.random() * 6;
+        if (x > 58) x = -58;
+        if (x < -58) x = 58;
+        arr[i * 3] = x;
+        arr[i * 3 + 1] = y;
+      }
+      pos.needsUpdate = true;
+    }
+
+    // Summer Aste Nagusia 3D fireworks over La Ría!
+    if (asteNagusia) {
+      fireworkCooldown -= dt;
+      if (fireworkCooldown <= 0 && activeFireworks.length < 4) {
+        spawnFireworkBurst();
+        fireworkCooldown = 0.85 + Math.random() * 0.9;
+      }
+    }
+    fireworkLight.intensity = Math.max(0, fireworkLight.intensity - dt * 24);
+    for (let i = activeFireworks.length - 1; i >= 0; i--) {
+      const fw = activeFireworks[i];
+      fw.age += dt;
+      if (fw.age >= fw.maxAge) {
+        fireworksGroup.remove(fw.points);
+        fw.points.geometry.dispose();
+        (fw.points.material as THREE.Material).dispose();
+        activeFireworks.splice(i, 1);
+        continue;
+      }
+      const pos = fw.points.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      const count = arr.length / 3;
+      const drag = Math.pow(0.45, dt);
+      for (let p = 0; p < count; p++) {
+        fw.velocities[p * 3] *= drag;
+        fw.velocities[p * 3 + 1] = fw.velocities[p * 3 + 1] * drag - 4.2 * dt;
+        fw.velocities[p * 3 + 2] *= drag;
+        arr[p * 3] += fw.velocities[p * 3] * dt;
+        arr[p * 3 + 1] += fw.velocities[p * 3 + 1] * dt;
+        arr[p * 3 + 2] += fw.velocities[p * 3 + 2] * dt;
+      }
+      pos.needsUpdate = true;
+      (fw.points.material as THREE.PointsMaterial).opacity = Math.max(0, 1 - fw.age / fw.maxAge);
     }
 
     return { dayFactor, nightFactor, duskFactor, rainFactor };

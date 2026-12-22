@@ -3,10 +3,15 @@ import {
   BaskiCustomProfile,
   BuildingTypeId,
   FloatingPopup,
+  FloorMaterialId,
   FurnitureType,
   GameStateData,
   MunicipalPolicies,
+  PetSpecies,
+  SeasonType,
   TownControlMode,
+  VehicleType,
+  WallPaintId,
   WeatherType,
 } from './game';
 
@@ -80,6 +85,7 @@ export type ClientAction =
       localX?: number;
       localZ?: number;
       rotation?: number;
+      floor?: 0 | 1;
       payerSimId?: string;
     }
   | {
@@ -89,6 +95,7 @@ export type ClientAction =
       localX: number;
       localZ: number;
       rotation: number;
+      floor?: 0 | 1;
     }
   | { type: 'removeFurniture'; buildingId: string; furnitureId: string; payerSimId?: string }
   | {
@@ -98,9 +105,33 @@ export type ClientAction =
       localX: number;
       localZ: number;
       rotation: number;
+      floor?: 0 | 1;
       payerSimId?: string;
     }
   | { type: 'removeArchElement'; buildingId: string; elementId: string; payerSimId?: string }
+  | {
+      type: 'customizeHouse';
+      buildingId: string;
+      floorMaterial?: FloorMaterialId;
+      wallPaint?: WallPaintId;
+      payerSimId?: string;
+    }
+  | { type: 'buildSecondFloor'; buildingId: string; payerSimId?: string }
+  | { type: 'adoptPet'; simId: string; species: PetSpecies; name: string; breedColor: string }
+  | { type: 'carePet'; simId: string; petId: string; care: 'feed' | 'walk' | 'play' }
+  | { type: 'buyVehicle'; simId: string; vehicle: VehicleType }
+  | { type: 'useMetro'; simId: string; targetStationId: string }
+  | {
+      type: 'hostParty';
+      buildingId: string;
+      hostSimId: string;
+      theme: 'cena' | 'cumpleanos' | 'fiesta';
+      guestSimIds: string[];
+    }
+  | { type: 'buyBusiness'; buildingId: string; simId?: string }
+  | { type: 'hireBusinessBaski'; buildingId: string; targetSimId: string; fire?: boolean }
+  | { type: 'visitHospital'; simId: string; hospitalBuildingId?: string }
+  | { type: 'setSeasonOverride'; season: SeasonType | null }
   | { type: 'spawnNewSim'; homeBuildingId: string; customBaski?: BaskiCustomProfile }
   | { type: 'createPlayerBaski'; baski: BaskiCustomProfile; homeBuildingId?: string }
   | { type: 'updateBaski'; simId: string; baski: BaskiCustomProfile }

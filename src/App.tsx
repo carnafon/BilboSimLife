@@ -21,6 +21,7 @@ import { MultiplayerChat } from './components/MultiplayerChat';
 import { AuthModal } from './components/AuthModal';
 import { BaskiCreatorModal } from './components/BaskiCreatorModal';
 import { SocialFamilyModal } from './components/SocialFamilyModal';
+import { LifestyleModal } from './components/LifestyleModal';
 import { TouchControls } from './components/TouchControls';
 import { useGameStore } from './store/useGameStore';
 
@@ -143,6 +144,7 @@ export function App() {
       <AuthModal />
       <BaskiCreatorModal />
       <SocialFamilyModal />
+      <LifestyleModal />
       <WelcomeOverlay />
     </main>
   );

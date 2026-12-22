@@ -28,6 +28,7 @@ import {
   FURNITURE_CATALOG,
   GOOD_META,
   createDefaultTownEconomy,
+  getBusinessPurchasePrice,
   getHouseDailyRent,
   getHouseInteriorSize,
   getHouseNextExpansion,
@@ -64,6 +65,10 @@ export const InspectorPanel: React.FC = () => {
   const commandSimAtBuilding = useGameStore((s) => s.commandSimAtBuilding);
   const assignSimHome = useGameStore((s) => s.assignSimHome);
   const assignSimJob = useGameStore((s) => s.assignSimJob);
+  const buyBusiness = useGameStore((s) => s.buyBusiness);
+  const hireBusinessBaski = useGameStore((s) => s.hireBusinessBaski);
+  const useMetro = useGameStore((s) => s.useMetro);
+  const visitHospital = useGameStore((s) => s.visitHospital);
 
   if (!selectedBuildingId || mode === 'interior') return null;
 
@@ -104,6 +109,11 @@ export const InspectorPanel: React.FC = () => {
     def.category === 'residential' ? getHouseDailyRent(building, economy.costOfLivingMult) : 0;
   const houseBuyPrice =
     def.category === 'residential' ? getHousePurchasePrice(building, economy.costOfLivingMult) : 0;
+  const businessBuyPrice =
+    def.category === 'shop' || def.category === 'industry'
+      ? getBusinessPurchasePrice(building, economy.costOfLivingMult)
+      : 0;
+  const isBusinessOwner = Boolean(activeSim && building.ownerSimId === activeSim.id);
   const isRentedMunicipal = def.category === 'residential' && !building.ownerSimId;
   const isTownMode = mode === 'town' || mode === 'build';
 
@@ -299,12 +309,30 @@ export const InspectorPanel: React.FC = () => {
               </>
             )}
 
-            {def.category === 'civic' && def.typeId !== 'school' && (
+            {def.category === 'civic' && def.typeId === 'metro_station' && (
+              <button
+                onClick={() => useMetro(activeSim.id, building.id)}
+                className="col-span-2 px-2 py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/45 text-[11px] font-bold text-rose-100 cursor-pointer"
+              >
+                🚇 Viajar en Metro Bilbao aquí (€2)
+              </button>
+            )}
+
+            {def.category === 'civic' && def.typeId === 'hospital' && (
+              <button
+                onClick={() => visitHospital(activeSim.id, building.id)}
+                className="col-span-2 px-2 py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/45 text-[11px] font-bold text-rose-100 cursor-pointer"
+              >
+                🏥 Curar / Chequeo Médico (€45)
+              </button>
+            )}
+
+            {def.category === 'civic' && def.typeId !== 'school' && def.typeId !== 'metro_station' && def.typeId !== 'hospital' && (
               <button
                 onClick={() => commandSimAtBuilding(activeSim.id, building.id, 'socialize')}
                 className="col-span-2 px-2 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 text-[11px] font-semibold text-emerald-200 cursor-pointer"
               >
-                Pasear y Socializar en la Plaza
+                Visitar {building.name}
               </button>
             )}
           </div>
@@ -416,6 +444,63 @@ export const InspectorPanel: React.FC = () => {
               )
             )}
           </div>
+        </div>
+      )}
+
+      {/* PLAYER BUSINESS OWNERSHIP & HIRING (SHOPS & FACTORIES) */}
+      {(def.category === 'shop' || def.category === 'industry') && (
+        <div className="bg-indigo-500/10 rounded-xl p-2.5 border border-indigo-400/35 flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-bold text-indigo-200 flex items-center gap-1">
+              <Briefcase className="w-3.5 h-3.5 text-amber-400" />
+              {building.ownerSimId ? `Negocio de ${building.ownerName}` : 'Propiedad Municipal'}
+            </span>
+            {isBusinessOwner && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                Tu empresa
+              </span>
+            )}
+          </div>
+          {!building.ownerSimId && activeSim && (
+            <button
+              type="button"
+              onClick={() => buyBusiness(building.id)}
+              disabled={activeSim.age < 18 || activeSim.wallet + (activeSim.bankSavings ?? 0) < businessBuyPrice}
+              className="w-full py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-slate-950 text-[11px] font-extrabold cursor-pointer transition"
+            >
+              💼 Comprar Negocio (€{businessBuyPrice.toLocaleString('es-ES')})
+            </button>
+          )}
+          {(isBusinessOwner || townControlMode === 'admin') && maxStaff > 0 && (
+            <div className="flex flex-col gap-1 pt-1 border-t border-indigo-400/20">
+              <div className="text-[10px] text-slate-300 font-semibold">
+                Contratar / Despedir Baskis ({workers.length}/{maxStaff} plazas):
+              </div>
+              <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                {sims
+                  .filter((s) => s.age >= 18)
+                  .slice(0, 8)
+                  .map((cand) => {
+                    const employedHere = cand.workBuildingId === building.id;
+                    return (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        disabled={!employedHere && workers.length >= maxStaff}
+                        onClick={() => hireBusinessBaski(building.id, cand.id, employedHere)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer disabled:opacity-40 ${
+                          employedHere
+                            ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 hover:bg-rose-500/25 hover:border-rose-400 hover:text-rose-200'
+                            : 'bg-slate-800 border-slate-700 text-slate-200 hover:border-sky-400'
+                        }`}
+                      >
+                        {employedHere ? `✓ ${cand.name.split(' ')[0]} (×)` : `+ ${cand.name.split(' ')[0]}`}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

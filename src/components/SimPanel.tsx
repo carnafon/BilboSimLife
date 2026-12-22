@@ -15,6 +15,7 @@ import {
   Home,
   Layers,
   MessageCircle,
+  PawPrint,
   ShoppingBag,
   Smile,
   Sofa,
@@ -93,6 +94,8 @@ export const SimPanel: React.FC = () => {
   const setShowSocialModal = useGameStore((s) => s.setShowSocialModal);
   const setShowSkillsModal = useGameStore((s) => s.setShowSkillsModal);
   const setShowAspirationsModal = useGameStore((s) => s.setShowAspirationsModal);
+  const setShowLifestyleModal = useGameStore((s) => s.setShowLifestyleModal);
+  const visitHospital = useGameStore((s) => s.visitHospital);
 
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [statTab, setStatTab] = useState<'needs' | 'skills'>('needs');
@@ -258,6 +261,14 @@ export const SimPanel: React.FC = () => {
               className="p-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 cursor-pointer"
             >
               <Award className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLifestyleModal(true)}
+              title="Mascotas, Vehículos, Metro Bilbao, Fiestas y Salud"
+              className="p-2 rounded-xl bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 cursor-pointer"
+            >
+              <PawPrint className="w-4 h-4" />
             </button>
             <button
               type="button"
@@ -474,6 +485,15 @@ export const SimPanel: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowLifestyleModal(true)}
+                  title="Mascotas 3D, Bicicleta/Moto/EV, Metro Bilbao, Fiestas en casa y Hospital"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/45 text-fuchsia-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap"
+                >
+                  <PawPrint className="w-3 h-3" />
+                  <span>Vida+</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowSocialModal(true)}
                   title="Amistades, amores, bodas, hijos y Memorial"
                   className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap"
@@ -521,6 +541,19 @@ export const SimPanel: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {activeSim.illness && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/50 text-rose-100 text-[11px] font-bold">
+                <span className="truncate">🤒 {activeSim.illness.name} — Drena energía hasta curarse</span>
+                <button
+                  type="button"
+                  onClick={() => visitHospital(activeSim.id)}
+                  className="px-2.5 py-0.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-extrabold cursor-pointer shrink-0"
+                >
+                  🏥 Hospital (€45)
+                </button>
+              </div>
+            )}
 
             {activeSim.vitalDanger && (
               <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-500/60 text-rose-200 text-[11px] font-bold animate-pulse">
