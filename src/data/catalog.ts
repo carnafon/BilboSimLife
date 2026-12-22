@@ -79,21 +79,60 @@ export const SKILL_META: Record<
   },
   charisma: {
     label: 'Carisma',
-    icon: '🎸',
+    icon: '💬',
     color: '#ec4899',
-    description: 'Acelera amistades y romances, y multiplica el precio de venta de tus cuadros.',
-    trainedBy: 'Guitarra, Caballete de Pintura, Socializar',
+    description: 'Acelera amistades, romances y mejora tu éxito social en todo el poblado.',
+    trainedBy: 'Socializar, Citas, Farmacia y Spa',
   },
   commerce: {
     label: 'Comercio',
     icon: '🛍️',
     color: '#a855f7',
     description: 'Mejora el salario en tiendas y genera propinas/ventas extra en el comercio local.',
-    trainedBy: 'Trabajar en Tiendas y Comprar',
+    trainedBy: 'Trabajar en Tiendas y Logística',
+  },
+  creativity: {
+    label: 'Creatividad',
+    icon: '🎨',
+    color: '#f43f5e',
+    description: 'Multiplica el precio de venta de tus cuadros (+18%/nv.) y sube tu sueldo en moda y cultura.',
+    trainedBy: 'Caballete de Pintura, Guitarra, Boutique y Librería',
+  },
+  music: {
+    label: 'Música',
+    icon: '🎸',
+    color: '#eab308',
+    description: 'Gana propinas por actuaciones al tocar la guitarra y aumenta tu diversión y atractivo.',
+    trainedBy: 'Guitarra Acústica, Cine y Salón Arcade',
+  },
+  gardening: {
+    label: 'Jardinería',
+    icon: '🌱',
+    color: '#22c55e',
+    description: 'Cosecha hierbas y productos frescos (+€), frena el hambre y sube el sueldo agro-ecológico.',
+    trainedBy: 'Plantas de Casa, Plazas, Molino, Bodega y Ecoparque',
+  },
+  technology: {
+    label: 'Tecnología',
+    icon: '💻',
+    color: '#06b6d4',
+    description: 'Gana ingresos freelance con proyectos de software y dispara salarios en fábricas y tiendas tech.',
+    trainedBy: 'Setup Gaming RGB, TV/Escritorio, Fábrica Tech',
   },
 };
 
-export const SKILL_KEYS: SkillKey[] = ['logic', 'fitness', 'mechanics', 'culinary', 'charisma', 'commerce'];
+export const SKILL_KEYS: SkillKey[] = [
+  'logic',
+  'fitness',
+  'mechanics',
+  'culinary',
+  'charisma',
+  'commerce',
+  'creativity',
+  'music',
+  'gardening',
+  'technology',
+];
 
 /** All newly created Baskis start strictly with every skill at level 0 */
 export function createZeroSkills(): SimSkills {
@@ -105,6 +144,10 @@ export function createZeroSkills(): SimSkills {
     charisma: 0,
     commerce: 0,
     engineering: 0,
+    creativity: 0,
+    music: 0,
+    gardening: 0,
+    technology: 0,
   };
 }
 
@@ -123,6 +166,14 @@ export function getSimSkillValue(skills: SimSkills | undefined, key: SkillKey): 
       return skills.charisma ?? 0;
     case 'commerce':
       return skills.commerce ?? 0;
+    case 'creativity':
+      return skills.creativity ?? 0;
+    case 'music':
+      return skills.music ?? 0;
+    case 'gardening':
+      return skills.gardening ?? 0;
+    case 'technology':
+      return skills.technology ?? 0;
   }
 }
 
@@ -835,9 +886,9 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
   gaming_pc: {
     type: 'gaming_pc',
     name: 'Setup Gaming RGB',
-    actionLabel: 'Jugar online',
+    actionLabel: 'Programar / Jugar (+€)',
     category: 'ocio',
-    description: 'PC gamer con doble monitor: sube Diversión y entrena Lógica al máximo.',
+    description: 'PC pro con doble monitor: sube Tecnología y Lógica, y gana € haciendo proyectos freelance.',
     cost: 620,
     comfortBonus: 15,
     needRestored: 'fun',
@@ -846,7 +897,7 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#a855f7',
     footprintW: 1.84,
     footprintD: 1.28,
-    trainsSkill: 'logic',
+    trainsSkill: 'technology',
   },
   bookshelf: {
     type: 'bookshelf',
@@ -869,7 +920,7 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     name: 'Caballete de Pintura',
     actionLabel: 'Pintar cuadro (+€)',
     category: 'ocio',
-    description: 'Pinta cuadros de La Ría: sube Diversión, Carisma y ganas euros vendiéndolos.',
+    description: 'Pinta cuadros de La Ría: entrena Creatividad, sube Diversión y gana € vendiendo arte.',
     cost: 290,
     comfortBonus: 10,
     needRestored: 'fun',
@@ -878,14 +929,14 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#f97316',
     footprintW: 1.0,
     footprintD: 0.86,
-    trainsSkill: 'charisma',
+    trainsSkill: 'creativity',
   },
   guitar: {
     type: 'guitar',
     name: 'Guitarra Acústica y Ampli',
-    actionLabel: 'Tocar música',
+    actionLabel: 'Tocar música (+€)',
     category: 'ocio',
-    description: 'Practica acordes para subir Carisma, Diversión y enamorar a otros Baskis.',
+    description: 'Entrena Música y Creatividad, dispara la Diversión y gana propinas en actuaciones.',
     cost: 310,
     comfortBonus: 10,
     needRestored: 'fun',
@@ -894,7 +945,7 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
     color: '#eab308',
     footprintW: 1.12,
     footprintD: 0.58,
-    trainsSkill: 'charisma',
+    trainsSkill: 'music',
   },
   treadmill: {
     type: 'treadmill',
@@ -930,18 +981,19 @@ export const FURNITURE_CATALOG: Record<FurnitureType, FurnitureCatalogItem> = {
   },
   plant: {
     type: 'plant',
-    name: 'Ficus Interior Decorativo',
-    actionLabel: 'Regar y admirar',
+    name: 'Ficus y Macetero Botánico',
+    actionLabel: 'Cuidar planta (+€)',
     category: 'descanso',
-    description: 'Aporta frescura natural y un extra de confort permanente.',
+    description: 'Entrena Jardinería, relaja a tu Baski y cosecha hierbas frescas (+€) con confort permanente.',
     cost: 95,
     comfortBonus: 6,
     needRestored: 'comfort',
-    restoreRate: 14,
-    activity: 'relaxing',
+    restoreRate: 18,
+    activity: 'gardening',
     color: '#22c55e',
     footprintW: 0.72,
     footprintD: 0.72,
+    trainsSkill: 'gardening',
   },
 };
 

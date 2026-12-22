@@ -29,6 +29,7 @@ import { useGameStore } from '../store/useGameStore';
 import { BUILDING_CATALOG, SKILL_KEYS, SKILL_META, getSimSkillValue } from '../data/catalog';
 import { countClaimableMilestones } from '../data/aspirations';
 import { BuildingVisionMode, DeathCause, LifeStage, SimNeeds } from '../types/game';
+import { HorizontalScroller } from './HorizontalScroller';
 
 const DEATH_CAUSE_PHRASE: Record<DeathCause, string> = {
   vejez: 'descansó en paz por vejez',
@@ -299,35 +300,42 @@ export const SimPanel: React.FC = () => {
           </button>
         </div>
 
-        {/* TIER 1: Your Controlled Baski Badge + Read-Only Neighbors Camera Peek + Building Vision */}
-        <div className="flex items-center justify-between gap-2.5 pb-2 border-b border-slate-700/60 min-w-0">
-          <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-            {/* Your Personal Baski (Locked Control) */}
-            <button
-              type="button"
-              onClick={() => selectSim(activeSim.id, true)}
-              title={`Tu Baski: ${activeSim.name} (${activeSim.age}a) — Clic para centrar cámara`}
-              className="flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/65 shadow-md shadow-emerald-500/10 cursor-pointer shrink-0"
+        {/* TIER 1: Your Controlled Baski Badge + Scrollable Neighbors Camera Peek + Building Vision */}
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-700/60 min-w-0">
+          {/* Your Personal Baski (Locked Control) */}
+          <button
+            type="button"
+            onClick={() => selectSim(activeSim.id, true)}
+            title={`Tu Baski: ${activeSim.name} (${activeSim.age}a) — Clic para centrar cámara`}
+            className="flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/65 shadow-md shadow-emerald-500/10 cursor-pointer shrink-0"
+          >
+            <div
+              className="w-6 h-6 rounded-full flex items-center justify-center font-display font-bold text-[10px] text-white shadow-inner border border-white/30 shrink-0"
+              style={{ background: activeSim.appearance.shirtColor }}
             >
-              <div
-                className="w-6 h-6 rounded-full flex items-center justify-center font-display font-bold text-[10px] text-white shadow-inner border border-white/30 shrink-0"
-                style={{ background: activeSim.appearance.shirtColor }}
-              >
-                {activeSim.name
-                  .split(' ')
-                  .map((n) => n[0])
-                  .join('')
-                  .slice(0, 2)}
-              </div>
-              <span className="text-[11px] font-extrabold text-emerald-200 whitespace-nowrap">
-                Tu Baski: {activeSim.name.split(' ')[0]}
-              </span>
-              <span className={`w-2 h-2 rounded-full shrink-0 ${activeMoodDot}`} />
-            </button>
+              {activeSim.name
+                .split(' ')
+                .map((n) => n[0])
+                .join('')
+                .slice(0, 2)}
+            </div>
+            <span className="text-[11px] font-extrabold text-emerald-200 whitespace-nowrap">
+              Tu Baski: {activeSim.name.split(' ')[0]}
+            </span>
+            <span className={`w-2 h-2 rounded-full shrink-0 ${activeMoodDot}`} />
+          </button>
 
-            <span className="h-5 w-px bg-slate-700/70 shrink-0" />
+          <span className="h-5 w-px bg-slate-700/70 shrink-0" />
 
-            {/* Neighbors (Read-only autonomous residents — clicking only views them in 3D, NEVER switches control) */}
+          {/* Neighbors (Scrollable on PC with arrows + wheel + thin scrollbar) */}
+          <HorizontalScroller
+            className="flex-1 min-w-0"
+            compact
+            scrollStep={240}
+            depsKey={neighbors.length}
+            contentClassName="flex items-center gap-1.5 py-0.5"
+            ariaLabel="Lista de vecinos"
+          >
             <span className="text-[10px] font-semibold text-slate-400 flex items-center gap-1 shrink-0">
               <Users className="w-3 h-3 text-slate-400" />
               Vecinos ({neighbors.length}):
@@ -356,7 +364,7 @@ export const SimPanel: React.FC = () => {
                 <span className="text-[9px] text-slate-500 font-mono">{sim.age}a</span>
               </button>
             ))}
-          </div>
+          </HorizontalScroller>
 
           {/* Building Vision Cutaway Selector */}
           <div className="flex items-center gap-1 bg-slate-900/85 p-0.5 rounded-xl border border-slate-700/60 shrink-0">
@@ -458,7 +466,7 @@ export const SimPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowSkillsModal(true)}
-                  title="Ver detalles y bonificaciones de tus 6 habilidades"
+                  title="Ver detalles y bonificaciones de tus 10 habilidades"
                   className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 text-[10px] font-bold transition cursor-pointer whitespace-nowrap"
                 >
                   <Award className="w-3 h-3" />
@@ -559,7 +567,7 @@ export const SimPanel: React.FC = () => {
                 })}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1">
                 {SKILL_KEYS.map((key) => {
                   const meta = SKILL_META[key];
                   const val = getSimSkillValue(activeSim.skills, key);

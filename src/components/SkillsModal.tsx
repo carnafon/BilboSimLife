@@ -7,17 +7,25 @@ import { SkillKey } from '../types/game';
 function getSkillBonusSummary(key: SkillKey, level: number): string {
   switch (key) {
     case 'logic':
-      return `+${Math.round(level * 3.5)}% velocidad aprendizaje y bonus tech`;
+      return `+${Math.round(level * 3.5)}% velocidad aprendizaje y bonus docencia`;
     case 'fitness':
       return `-${Math.min(35, Math.round(level * 3.5))}% pérdida diaria de energía`;
     case 'mechanics':
-      return `+${Math.round(level * 6.5)}% salario industrial · Inventos €${42 + Math.round(level * 9)}`;
+      return `+${Math.round(level * 7)}% salario industrial · Inventos €${42 + Math.round(level * 9)}`;
     case 'culinary':
       return `+${Math.round(level * 6)}% saciedad en comidas caseras`;
     case 'charisma':
-      return `Cuadros €${45 + Math.round(level * 10)} · Mejor trato social`;
+      return `+${Math.round(level * 12)}% avance en amistades y romances`;
     case 'commerce':
-      return `+${Math.round(level * 6.5)}% salario en comercios locales`;
+      return `+${Math.round(level * 7)}% salario en comercios y logística`;
+    case 'creativity':
+      return `Cuadros €${50 + Math.round(level * 14)} · +${Math.round(level * 7)}% salario creativo`;
+    case 'music':
+      return `Propinas tocando €${32 + Math.round(level * 11)} · +Diversión y ocio`;
+    case 'gardening':
+      return `Cosecha casera €${26 + Math.round(level * 8)} · -${Math.min(25, Math.round(level * 2.5))}% hambre`;
+    case 'technology':
+      return `Proyectos freelance €${44 + Math.round(level * 12)} · +${Math.round(level * 7)}% salario tech`;
   }
 }
 
@@ -50,7 +58,7 @@ export const SkillsModal: React.FC = () => {
               <span className="truncate">Habilidades de {activeSim.name}</span>
             </h2>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-              Nivel total: <b className="text-sky-300">{totalLevels}/60</b> · Usa objetos de tu casa o trabaja para subir niveles y ganar más euros.
+              Nivel total: <b className="text-sky-300">{totalLevels}/{SKILL_KEYS.length * 10}</b> · Entrena tus 10 habilidades usando objetos en casa o trabajando para ascender y ganar más euros.
             </p>
           </div>
           <button

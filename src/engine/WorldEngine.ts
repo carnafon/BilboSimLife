@@ -13,6 +13,7 @@ import {
   getHouseInteriorSize,
   getRotatedFootprint,
   getUnlockedWorldBounds,
+  isBuiltInRoadCell,
   normalizeUnlockedSectors,
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
@@ -381,8 +382,16 @@ export class WorldEngine {
     }
     this.buildingHandles.clear();
 
+    const placedRoadSet = new Set(
+      state.buildings.filter((b) => b.typeId === 'road_tile').map((b) => `${b.gx},${b.gz}`),
+    );
+    const roadCtx = {
+      hasRoadAt: (gx: number, gz: number) =>
+        placedRoadSet.has(`${gx},${gz}`) || isBuiltInRoadCell(gx, gz, state.unlockedSectors),
+    };
+
     for (const b of state.buildings) {
-      const handle = createBuildingMesh(b, this.textures);
+      const handle = createBuildingMesh(b, this.textures, roadCtx);
       this.buildingsGroup.add(handle.root);
       this.buildingHandles.set(b.id, handle);
     }

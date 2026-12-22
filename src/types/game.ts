@@ -30,6 +30,7 @@ export type SimActivity =
   | 'reading'
   | 'coffee'
   | 'tinkering'
+  | 'gardening'
   | 'at_school'
   | 'waiting_bus'
   | 'riding_bus';
@@ -93,7 +94,17 @@ export interface BaskiCustomProfile {
   appearance: SimAppearance;
 }
 
-export type SkillKey = 'logic' | 'fitness' | 'mechanics' | 'culinary' | 'charisma' | 'commerce';
+export type SkillKey =
+  | 'logic'
+  | 'fitness'
+  | 'mechanics'
+  | 'culinary'
+  | 'charisma'
+  | 'commerce'
+  | 'creativity'
+  | 'music'
+  | 'gardening'
+  | 'technology';
 
 export interface SimSkills {
   culinary: number;     // 0..10 (Cocina)
@@ -103,6 +114,10 @@ export interface SimSkills {
   logic?: number;       // 0..10 (Lógica)
   fitness?: number;     // 0..10 (Físico)
   mechanics?: number;   // 0..10 (Mecánica)
+  creativity?: number;  // 0..10 (Creatividad)
+  music?: number;       // 0..10 (Música)
+  gardening?: number;   // 0..10 (Jardinería)
+  technology?: number;  // 0..10 (Tecnología)
 }
 
 export interface Sim {

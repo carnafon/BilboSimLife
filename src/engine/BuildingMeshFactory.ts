@@ -697,8 +697,16 @@ export function createDetailedTree(scale = 1, seed = 1): THREE.Group {
   return g;
 }
 
+export interface RoadNeighborContext {
+  hasRoadAt: (gx: number, gz: number) => boolean;
+}
+
 /** Main entry point: creates the full 3D visual assembly for any Building in the catalog */
-export function createBuildingMesh(building: Building, tex: TextureLibrary): BuildingMeshHandle {
+export function createBuildingMesh(
+  building: Building,
+  tex: TextureLibrary,
+  roadCtx?: RoadNeighborContext,
+): BuildingMeshHandle {
   const def = BUILDING_CATALOG[building.typeId];
   const worldW = def.widthCells * CELL_SIZE;
   const worldD = def.depthCells * CELL_SIZE;
@@ -706,7 +714,8 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
 
   const root = new THREE.Group();
   root.position.set(center.x, 0, center.z);
-  root.rotation.y = (building.rotation * Math.PI) / 2;
+  // Keep road_tile world-aligned so auto-tiling matches cardinal N/S/E/W neighbors cleanly!
+  root.rotation.y = building.typeId === 'road_tile' ? 0 : (building.rotation * Math.PI) / 2;
 
   const animatedParts: BuildingMeshHandle['animatedParts'] = [];
 
@@ -1981,18 +1990,116 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   }
 
   // =========================================================================
-  // EXPANDABLE ROAD TILE
+  // EXPANDABLE AUTO-CONNECTING ROAD TILE (HORIZONTAL, VERTICAL, CORNERS & CROSSINGS)
   // =========================================================================
   else if (building.typeId === 'road_tile') {
     const road = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, 0.08, CELL_SIZE), tex.mats.asphalt);
     road.position.y = 0.04;
     road.receiveShadow = true;
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.09, 1.8),
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.7 }),
-    );
-    stripe.position.y = 0.045;
-    root.add(road, stripe);
+    root.add(road);
+
+    const dashMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.72 });
+    const curbMat = tex.mats.concrete;
+    const hasN = Boolean(roadCtx?.hasRoadAt(building.gx, building.gz - 1));
+    const hasS = Boolean(roadCtx?.hasRoadAt(building.gx, building.gz + 1));
+    const hasE = Boolean(roadCtx?.hasRoadAt(building.gx + 1, building.gz));
+    const hasW = Boolean(roadCtx?.hasRoadAt(building.gx - 1, building.gz));
+    const hasH = hasE || hasW;
+    const hasV = hasN || hasS;
+    const half = CELL_SIZE / 2;
+
+    if (hasH && hasV) {
+      // Corner, T-junction, or 4-way crossroads: crisp crosswalk markings on connected branches
+      const addZebraZ = (zPos: number) => {
+        for (let s = -1.1; s <= 1.1; s += 0.55) {
+          const zStrip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.62), dashMat);
+          zStrip.position.set(s, 0.046, zPos);
+          root.add(zStrip);
+        }
+      };
+      const addZebraX = (xPos: number) => {
+        for (let s = -1.1; s <= 1.1; s += 0.55) {
+          const zStrip = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.09, 0.28), dashMat);
+          zStrip.position.set(xPos, 0.046, s);
+          root.add(zStrip);
+        }
+      };
+      const connCount = Number(hasN) + Number(hasS) + Number(hasE) + Number(hasW);
+      // Avoid noisy repeated crosswalks when road tiles sit side-by-side in a double-wide paved strip
+      const hasDiag =
+        Boolean(roadCtx?.hasRoadAt(building.gx + 1, building.gz + 1)) ||
+        Boolean(roadCtx?.hasRoadAt(building.gx - 1, building.gz + 1)) ||
+        Boolean(roadCtx?.hasRoadAt(building.gx + 1, building.gz - 1)) ||
+        Boolean(roadCtx?.hasRoadAt(building.gx - 1, building.gz - 1));
+      if (connCount >= 3 && !hasDiag) {
+        // True single-lane T-junction or 4-way crossroads: single crisp crosswalk on one branch
+        if (hasS) addZebraZ(1.45);
+        else if (hasN) addZebraZ(-1.45);
+      } else if (connCount === 2) {
+        // Clean 90-degree curved corner center markings
+        if (hasN) {
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 1.05), dashMat);
+          seg.position.set(0, 0.046, -0.52);
+          root.add(seg);
+        }
+        if (hasS) {
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 1.05), dashMat);
+          seg.position.set(0, 0.046, 0.52);
+          root.add(seg);
+        }
+        if (hasE) {
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.09, 0.14), dashMat);
+          seg.position.set(0.52, 0.046, 0);
+          root.add(seg);
+        }
+        if (hasW) {
+          const seg = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.09, 0.14), dashMat);
+          seg.position.set(-0.52, 0.046, 0);
+          root.add(seg);
+        }
+      }
+      // Stone curbs along outer edges that do NOT connect to a road
+      if (!hasN) {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, 0.11, 0.18), curbMat);
+        c.position.set(0, 0.055, -half + 0.09);
+        root.add(c);
+      }
+      if (!hasS) {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, 0.11, 0.18), curbMat);
+        c.position.set(0, 0.055, half - 0.09);
+        root.add(c);
+      }
+      if (!hasW) {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, CELL_SIZE), curbMat);
+        c.position.set(-half + 0.09, 0.055, 0);
+        root.add(c);
+      }
+      if (!hasE) {
+        const c = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, CELL_SIZE), curbMat);
+        c.position.set(half - 0.09, 0.055, 0);
+        root.add(c);
+      }
+    } else {
+      // Straight road: horizontal if East/West neighbors exist (or isolated tile rotated 90°/270°), otherwise vertical!
+      const isHorizontal = hasH ? true : hasV ? false : building.rotation % 2 === 1;
+      if (isHorizontal) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.09, 0.14), dashMat);
+        dash.position.y = 0.046;
+        const curbN = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, 0.11, 0.18), curbMat);
+        curbN.position.set(0, 0.055, -half + 0.09);
+        const curbS = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, 0.11, 0.18), curbMat);
+        curbS.position.set(0, 0.055, half - 0.09);
+        root.add(dash, curbN, curbS);
+      } else {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 1.75), dashMat);
+        dash.position.y = 0.046;
+        const curbW = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, CELL_SIZE), curbMat);
+        curbW.position.set(-half + 0.09, 0.055, 0);
+        const curbE = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, CELL_SIZE), curbMat);
+        curbE.position.set(half - 0.09, 0.055, 0);
+        root.add(dash, curbW, curbE);
+      }
+    }
   }
 
   // Tag child meshes so raycaster identifies buildings AND preserves furniture tags!

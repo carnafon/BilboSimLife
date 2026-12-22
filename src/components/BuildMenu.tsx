@@ -40,6 +40,7 @@ import {
 } from '../data/catalog';
 import { useGameStore } from '../store/useGameStore';
 import { BuildingCategory, FurnitureCategory } from '../types/game';
+import { HorizontalScroller } from './HorizontalScroller';
 
 const TABS: Array<{ id: BuildingCategory; label: string; shortLabel: string; icon: React.ReactNode }> = [
   { id: 'residential', label: 'Viviendas', shortLabel: 'Casas', icon: <Home className="w-3.5 h-3.5" /> },
@@ -447,7 +448,12 @@ export const BuildMenu: React.FC = () => {
                 </span>
               </div>
 
-              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+              <HorizontalScroller
+                depsKey={`${furnTab}_${visibleFurniture.length}`}
+                scrollStep={320}
+                contentClassName="flex gap-2 pb-1.5"
+                ariaLabel="Catálogo de muebles"
+              >
                 {visibleFurniture.map((item) => {
                   const active = furnitureToolType === item.type;
                   const canAfford = householdBudget >= item.cost;
@@ -507,62 +513,70 @@ export const BuildMenu: React.FC = () => {
                     </div>
                   );
                 })}
-              </div>
+              </HorizontalScroller>
 
               {b.furniture.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-800">
-                  <span className="text-[10px] uppercase tracking-wider text-slate-400 shrink-0 mr-1">
-                    Usar ({b.furniture.length}):
-                  </span>
-                  {b.furniture.map((f) => {
-                    const cat = FURNITURE_CATALOG[f.type];
-                    const isMovingThis = movingFurnitureId === f.id;
-                    return (
-                      <span
-                        key={f.id}
-                        className={`inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded-lg border text-[11px] shrink-0 transition ${
-                          isMovingThis
-                            ? 'bg-sky-500/25 border-sky-400 text-sky-100'
-                            : 'bg-slate-800/90 border-slate-700/60 text-slate-200'
-                        }`}
-                      >
-                        {activeSim && (
-                          <button
-                            onClick={() => useFurniture(activeSim.id, b.id, f.id)}
-                            title={`${activeSim.name.split(' ')[0]}: ${cat.actionLabel}`}
-                            className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-semibold cursor-pointer"
-                          >
-                            <Play className="w-2.5 h-2.5 fill-current" />
-                            {cat.actionLabel.split(' ')[0]}
-                          </button>
-                        )}
-                        <span className="text-slate-400">· {cat.name.split(' ')[0]}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isMovingThis) cancelMovingFurniture();
-                            else {
-                              startMovingFurniture(b.id, f.id);
-                              if (window.innerWidth < 640) setDrawerCollapsed(true);
-                            }
-                          }}
-                          title={`Mover o girar ${cat.name} (gratis)`}
-                          className={`cursor-pointer ml-0.5 transition ${
-                            isMovingThis ? 'text-sky-300' : 'text-slate-400 hover:text-sky-300'
+                <div className="pt-1 border-t border-slate-800">
+                  <HorizontalScroller
+                    depsKey={b.furniture.length}
+                    compact
+                    scrollStep={240}
+                    contentClassName="flex items-center gap-1.5 pb-1"
+                    ariaLabel="Muebles en casa"
+                  >
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 shrink-0 mr-1">
+                      Usar ({b.furniture.length}):
+                    </span>
+                    {b.furniture.map((f) => {
+                      const cat = FURNITURE_CATALOG[f.type];
+                      const isMovingThis = movingFurnitureId === f.id;
+                      return (
+                        <span
+                          key={f.id}
+                          className={`inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded-lg border text-[11px] shrink-0 transition ${
+                            isMovingThis
+                              ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                              : 'bg-slate-800/90 border-slate-700/60 text-slate-200'
                           }`}
                         >
-                          <Move className="w-3 h-3" />
-                        </button>
-                        <button
-                          onClick={() => removeFurniture(b.id, f.id)}
-                          title="Vender objeto (50% reembolso)"
-                          className="text-slate-500 hover:text-rose-400 cursor-pointer ml-0.5"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </span>
-                    );
-                  })}
+                          {activeSim && (
+                            <button
+                              onClick={() => useFurniture(activeSim.id, b.id, f.id)}
+                              title={`${activeSim.name.split(' ')[0]}: ${cat.actionLabel}`}
+                              className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-semibold cursor-pointer"
+                            >
+                              <Play className="w-2.5 h-2.5 fill-current" />
+                              {cat.actionLabel.split(' ')[0]}
+                            </button>
+                          )}
+                          <span className="text-slate-400">· {cat.name.split(' ')[0]}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isMovingThis) cancelMovingFurniture();
+                              else {
+                                startMovingFurniture(b.id, f.id);
+                                if (window.innerWidth < 640) setDrawerCollapsed(true);
+                              }
+                            }}
+                            title={`Mover o girar ${cat.name} (gratis)`}
+                            className={`cursor-pointer ml-0.5 transition ${
+                              isMovingThis ? 'text-sky-300' : 'text-slate-400 hover:text-sky-300'
+                            }`}
+                          >
+                            <Move className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={() => removeFurniture(b.id, f.id)}
+                            title="Vender objeto (50% reembolso)"
+                            className="text-slate-500 hover:text-rose-400 cursor-pointer ml-0.5"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </HorizontalScroller>
                 </div>
               )}
             </div>
@@ -698,7 +712,12 @@ export const BuildMenu: React.FC = () => {
               Toca el mapa para previsualizar la parcela verde y pulsa <b>Construir</b> (o toca de nuevo).
             </div>
 
-            <div className="flex gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            <HorizontalScroller
+              depsKey={`${tab}_${filtered.length}`}
+              scrollStep={340}
+              contentClassName="flex gap-2 sm:gap-2.5 pb-1.5"
+              ariaLabel="Catálogo de construcción"
+            >
               {filtered.map((def) => {
                 const active = buildToolType === def.typeId;
                 const affordable = treasury >= def.cost;
@@ -768,7 +787,7 @@ export const BuildMenu: React.FC = () => {
                   </button>
                 );
               })}
-            </div>
+            </HorizontalScroller>
           </div>
         )}
       </div>

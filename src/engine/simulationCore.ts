@@ -1012,6 +1012,10 @@ export class AuthoritativeWorldSim {
         logic: sk.logic ?? 0,
         fitness: sk.fitness ?? 0,
         mechanics: mech,
+        creativity: sk.creativity ?? 0,
+        music: sk.music ?? 0,
+        gardening: sk.gardening ?? 0,
+        technology: sk.technology ?? 0,
       };
       sim.lifeStage = getLifeStage(sim.age);
       sim.maxLifespan = sim.maxLifespan ?? rollNaturalLifespan(sim.age);
@@ -3484,8 +3488,10 @@ export class AuthoritativeWorldSim {
       const comfortDecay = sim.currentBuildingId ? 0.75 : 1.0;
       const fitnessVal = getSimSkillValue(sim.skills, 'fitness');
       const energyDrainMult = 1 - Math.min(0.35, fitnessVal * 0.035);
+      const gardenVal = getSimSkillValue(sim.skills, 'gardening');
+      const hungerDrainMult = 1 - Math.min(0.25, gardenVal * 0.025);
       const inSchoolCare = sim.activity === 'at_school' || sim.activity === 'riding_bus';
-      sim.needs.hunger = clamp(sim.needs.hunger - (inSchoolCare ? 1.8 : 4.0) * gameHours, 0, 100);
+      sim.needs.hunger = clamp(sim.needs.hunger - (inSchoolCare ? 1.8 : 4.0) * hungerDrainMult * gameHours, 0, 100);
       sim.needs.energy = clamp(
         sim.needs.energy - (sim.activity === 'working' ? 5.2 : inSchoolCare ? 1.8 : 3.1) * energyDrainMult * gameHours,
         0,
@@ -3815,16 +3821,24 @@ export class AuthoritativeWorldSim {
         } else if (sim.activity === 'gaming') {
           sim.needs.fun = clamp(sim.needs.fun + 44 * furnBonus * gameHours, 0, 100);
           sim.needs.comfort = clamp(sim.needs.comfort + 15 * gameHours, 0, 100);
-          this.trainSkill(sim, 'logic', 0.36 * gameHours, popups);
-          sim.thought = '¡Menuda partida en el PC Gaming (+Lógica)!';
+          this.trainSkill(sim, 'technology', 0.44 * gameHours, popups);
+          this.trainSkill(sim, 'logic', 0.22 * gameHours, popups);
+          sim.thought = '¡Programando y jugando en el Setup RGB (+Tecnología)!';
         } else if (sim.activity === 'painting') {
-          sim.needs.fun = clamp(sim.needs.fun + 30 * furnBonus * gameHours, 0, 100);
-          this.trainSkill(sim, 'charisma', 0.34 * gameHours, popups);
-          sim.thought = 'Pintando un lienzo de La Ría...';
+          sim.needs.fun = clamp(sim.needs.fun + 32 * furnBonus * gameHours, 0, 100);
+          this.trainSkill(sim, 'creativity', 0.52 * gameHours, popups);
+          this.trainSkill(sim, 'charisma', 0.12 * gameHours, popups);
+          sim.thought = 'Pintando un lienzo inspirado en La Ría (+Creatividad)...';
         } else if (sim.activity === 'playing_music') {
-          sim.needs.fun = clamp(sim.needs.fun + 34 * furnBonus * gameHours, 0, 100);
-          this.trainSkill(sim, 'charisma', 0.42 * gameHours, popups);
-          sim.thought = '¡Tocando unos acordes con la guitarra (+Carisma)!';
+          sim.needs.fun = clamp(sim.needs.fun + 36 * furnBonus * gameHours, 0, 100);
+          this.trainSkill(sim, 'music', 0.52 * gameHours, popups);
+          this.trainSkill(sim, 'creativity', 0.18 * gameHours, popups);
+          sim.thought = '¡Componiendo acordes con la guitarra (+Música)!';
+        } else if (sim.activity === 'gardening') {
+          sim.needs.comfort = clamp(sim.needs.comfort + 28 * furnBonus * gameHours, 0, 100);
+          sim.needs.fun = clamp(sim.needs.fun + 20 * furnBonus * gameHours, 0, 100);
+          this.trainSkill(sim, 'gardening', 0.5 * gameHours, popups);
+          sim.thought = 'Cuidando plantas y brotes frescos (+Jardinería)...';
         } else if (sim.activity === 'exercising') {
           sim.needs.fun = clamp(sim.needs.fun + 30 * gameHours, 0, 100);
           sim.needs.comfort = clamp(sim.needs.comfort + 14 * gameHours, 0, 100);
@@ -3856,7 +3870,8 @@ export class AuthoritativeWorldSim {
           // Mandatory school classes (09:00–16:00): kids learn skills, socialize & eat school lunch!
           const eduBoost = eco.policies.educationGrant ? 1.45 : 1.0;
           this.trainSkill(sim, 'logic', 0.24 * eduBoost * gameHours, popups);
-          this.trainSkill(sim, 'charisma', 0.14 * eduBoost * gameHours, popups);
+          this.trainSkill(sim, 'creativity', 0.12 * eduBoost * gameHours, popups);
+          this.trainSkill(sim, 'charisma', 0.12 * eduBoost * gameHours, popups);
           this.trainSkill(sim, 'fitness', 0.08 * gameHours, popups);
           sim.needs.social = clamp(sim.needs.social + 14 * gameHours, 0, 100);
           sim.needs.fun = clamp(sim.needs.fun + 9 * gameHours, 0, 100);
@@ -3890,9 +3905,9 @@ export class AuthoritativeWorldSim {
         }
 
         if (sim.activityTimer <= 0) {
-          // Selling a finished painting or handcrafted mechanical gadget earns personal euros!
+          // Selling finished paintings, music gigs, garden harvests, freelance code & mechanical gadgets earns personal euros!
           if (sim.activity === 'painting') {
-            const artPrice = 45 + Math.round(getSimSkillValue(sim.skills, 'charisma') * 10);
+            const artPrice = 50 + Math.round(getSimSkillValue(sim.skills, 'creativity') * 14);
             sim.wallet += artPrice;
             popups.push({
               id: uid('pop'),
@@ -3900,7 +3915,43 @@ export class AuthoritativeWorldSim {
               y: 2.8,
               z: sim.z,
               text: `🎨 Cuadro +€${artPrice}`,
-              color: '#fbbf24',
+              color: '#f43f5e',
+              createdAt: Date.now(),
+            });
+          } else if (sim.activity === 'playing_music') {
+            const gigPay = 32 + Math.round(getSimSkillValue(sim.skills, 'music') * 11);
+            sim.wallet += gigPay;
+            popups.push({
+              id: uid('pop'),
+              x: sim.x,
+              y: 2.8,
+              z: sim.z,
+              text: `🎸 Actuación +€${gigPay}`,
+              color: '#eab308',
+              createdAt: Date.now(),
+            });
+          } else if (sim.activity === 'gardening') {
+            const harvestPay = 26 + Math.round(getSimSkillValue(sim.skills, 'gardening') * 8);
+            sim.wallet += harvestPay;
+            popups.push({
+              id: uid('pop'),
+              x: sim.x,
+              y: 2.8,
+              z: sim.z,
+              text: `🌱 Cosecha +€${harvestPay}`,
+              color: '#22c55e',
+              createdAt: Date.now(),
+            });
+          } else if (sim.activity === 'gaming') {
+            const techPay = 44 + Math.round(getSimSkillValue(sim.skills, 'technology') * 12);
+            sim.wallet += techPay;
+            popups.push({
+              id: uid('pop'),
+              x: sim.x,
+              y: 2.8,
+              z: sim.z,
+              text: `💻 Freelance +€${techPay}`,
+              color: '#06b6d4',
               createdAt: Date.now(),
             });
           } else if (sim.activity === 'tinkering') {

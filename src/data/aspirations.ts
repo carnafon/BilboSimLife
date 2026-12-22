@@ -13,24 +13,28 @@ export function getJobSkillForBuilding(typeId: BuildingTypeId): SkillKey {
   switch (typeId) {
     case 'bakery_cafe':
     case 'pintxos_bar':
-    case 'txakoli_winery':
-    case 'agro_mill':
       return 'culinary';
+    case 'agro_mill':
+    case 'txakoli_winery':
+    case 'recycling_ecopark':
+      return 'gardening';
     case 'supermarket':
-    case 'tech_home_shop':
     case 'logistics_hub':
       return 'commerce';
     case 'fashion_boutique':
     case 'bookstore_cafe':
+      return 'creativity';
     case 'cinema_arcade':
+      return 'music';
     case 'pharmacy_wellness':
       return 'charisma';
-    case 'school':
+    case 'tech_home_shop':
     case 'tech_factory':
+      return 'technology';
+    case 'school':
       return 'logic';
     case 'craft_workshop':
     case 'shipyard_metal':
-    case 'recycling_ecopark':
     case 'solar_plant':
     case 'wind_turbine_park':
       return 'mechanics';
@@ -91,7 +95,7 @@ export const LIFE_MILESTONES: LifeMilestoneDef[] = [
   {
     id: 'skill_master',
     title: 'Talento de La Ría',
-    description: 'Entrena cualquiera de tus 6 habilidades hasta el Nivel 4 o superior.',
+    description: 'Entrena cualquiera de tus 10 habilidades hasta el Nivel 4 o superior.',
     icon: '🎓',
     reward: 420,
     category: 'vida',
