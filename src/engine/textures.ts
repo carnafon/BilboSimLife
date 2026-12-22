@@ -111,6 +111,45 @@ function finalizeColorTex(canvas: HTMLCanvasElement, anisotropy: number, repeatX
   return tex;
 }
 
+function makeRoughnessTexture(
+  values: Float32Array,
+  size: number,
+  anisotropy: number,
+  repeatX = 1,
+  repeatY = 1,
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(size);
+  const img = ctx.createImageData(size, size);
+  for (let i = 0; i < size * size; i++) {
+    const v = Math.max(0, Math.min(255, Math.round(values[i] * 255)));
+    const idx = i * 4;
+    img.data[idx] = v;
+    img.data[idx + 1] = v;
+    img.data[idx + 2] = v;
+    img.data[idx + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = anisotropy;
+  return tex;
+}
+
+export function createSoftShadowTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128);
+  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(8, 12, 20, 0.56)');
+  grad.addColorStop(0.55, 'rgba(8, 12, 20, 0.28)');
+  grad.addColorStop(1, 'rgba(8, 12, 20, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export interface PBRMaterialSet {
   limestone: THREE.MeshStandardMaterial;
   brick: THREE.MeshStandardMaterial;
@@ -142,50 +181,51 @@ export class TextureLibrary {
   constructor(maxAnisotropy = 8) {
     const aniso = Math.min(8, Math.max(1, maxAnisotropy));
 
-    const limestone = this.buildMasonry(256, aniso, {
+    const limestone = this.buildMasonry(512, aniso, {
       rows: 8,
       cols: 4,
       baseRGB: [222, 211, 192],
       varRGB: [18, 16, 14],
       mortarRGB: [158, 150, 138],
-      roughness: 0.84,
-      normalStrength: 1.8,
+      roughness: 0.86,
+      normalStrength: 2.1,
       seed: 11,
     });
 
-    const brick = this.buildMasonry(256, aniso, {
+    const brick = this.buildMasonry(512, aniso, {
       rows: 16,
       cols: 6,
       baseRGB: [158, 78, 56],
       varRGB: [28, 18, 14],
       mortarRGB: [198, 189, 174],
-      roughness: 0.86,
-      normalStrength: 2.3,
+      roughness: 0.88,
+      normalStrength: 2.5,
       seed: 29,
     });
 
-    const plasterCream = this.buildPlaster(256, aniso, [236, 228, 212], 0.82, 41);
-    const plasterTerracotta = this.buildPlaster(256, aniso, [209, 139, 104], 0.84, 53);
-    const concrete = this.buildPlaster(256, aniso, [164, 168, 172], 0.88, 67);
-    const darkConcrete = this.buildPlaster(256, aniso, [104, 108, 114], 0.9, 73);
+    const plasterCream = this.buildPlaster(384, aniso, [238, 230, 214], 0.82, 41);
+    const plasterTerracotta = this.buildPlaster(384, aniso, [209, 139, 104], 0.84, 53);
+    const concrete = this.buildPlaster(384, aniso, [164, 168, 172], 0.88, 67);
+    const darkConcrete = this.buildPlaster(384, aniso, [104, 108, 114], 0.9, 73);
 
-    const corrugatedSteel = this.buildCorrugatedMetal(256, aniso, [118, 130, 142], 0.44, 0.72);
-    const darkSteel = this.buildCorrugatedMetal(256, aniso, [48, 56, 66], 0.42, 0.78);
+    const corrugatedSteel = this.buildCorrugatedMetal(384, aniso, [118, 130, 142], 0.42, 0.74);
+    const darkSteel = this.buildCorrugatedMetal(384, aniso, [48, 56, 66], 0.4, 0.8);
     const whiteSteel = new THREE.MeshStandardMaterial({
       color: '#edf2f7',
-      roughness: 0.34,
-      metalness: 0.55,
+      roughness: 0.28,
+      metalness: 0.62,
+      envMapIntensity: 1.25,
     });
 
-    const roofTerracotta = this.buildRoofTiles(256, aniso, [168, 72, 48], 2.5, 91);
-    const roofSlate = this.buildRoofTiles(256, aniso, [66, 75, 88], 1.8, 103);
-    const asphalt = this.buildAsphalt(256, aniso);
-    const cobble = this.buildCobble(256, aniso);
-    const grass = this.buildGrass(256, aniso);
-    const woodFloor = this.buildWoodPlanks(256, aniso, [176, 132, 88], 0.58);
-    const woodWarm = this.buildWoodPlanks(256, aniso, [122, 82, 50], 0.68);
-    const solarPanel = this.buildSolarPanel(256, aniso);
-    const windowGlass = this.buildArchitecturalWindow(256, aniso);
+    const roofTerracotta = this.buildRoofTiles(512, aniso, [172, 74, 48], 2.8, 91);
+    const roofSlate = this.buildRoofTiles(512, aniso, [64, 74, 88], 2.1, 103);
+    const asphalt = this.buildAsphalt(512, aniso);
+    const cobble = this.buildCobble(512, aniso);
+    const grass = this.buildGrass(512, aniso);
+    const woodFloor = this.buildWoodPlanks(512, aniso, [178, 134, 88], 0.54);
+    const woodWarm = this.buildWoodPlanks(384, aniso, [122, 82, 50], 0.64);
+    const solarPanel = this.buildSolarPanel(384, aniso);
+    const windowGlass = this.buildArchitecturalWindow(512, aniso);
 
     const shopGlass = new THREE.MeshPhysicalMaterial({
       color: '#a8d0e6',
@@ -228,15 +268,18 @@ export class TextureLibrary {
     });
   }
 
-  /** Adjusts glowing windows and asphalt wetness smoothly with time of day and weather */
+  /** Adjusts glowing windows and asphalt/puddle wetness smoothly with time of day and weather */
   public updateEnvironmentMood(nightFactor: number, rainFactor: number) {
-    // Warm apartment lights turn on smoothly at dusk & night
-    this.mats.windowGlass.emissiveIntensity = 0.08 + nightFactor * 1.45;
-    // Wet roads and cobblestones become realistically glossy during Bilbao rain!
-    this.mats.asphalt.roughness = 0.88 - rainFactor * 0.52;
-    this.mats.asphalt.metalness = 0.04 + rainFactor * 0.18;
-    this.mats.cobble.roughness = 0.84 - rainFactor * 0.46;
-    this.mats.roofSlate.roughness = 0.72 - rainFactor * 0.35;
+    // Warm apartment lights glow vividly at dusk & night (drives selective Bloom cleanly!)
+    this.mats.windowGlass.emissiveIntensity = 0.08 + nightFactor * 1.72;
+    // Wet roads, puddles, cobblestones and slate roofs turn glossy during Bilbao rain!
+    this.mats.asphalt.roughness = 0.94 - rainFactor * 0.66;
+    this.mats.asphalt.metalness = 0.05 + rainFactor * 0.28;
+    this.mats.asphalt.envMapIntensity = 0.9 + rainFactor * 1.1;
+    this.mats.cobble.roughness = 0.9 - rainFactor * 0.56;
+    this.mats.cobble.envMapIntensity = 0.85 + rainFactor * 0.85;
+    this.mats.roofSlate.roughness = 0.76 - rainFactor * 0.42;
+    this.mats.roofTerracotta.roughness = 0.78 - rainFactor * 0.32;
   }
 
   private track<T extends THREE.Texture>(tex: T): T {
@@ -261,6 +304,7 @@ export class TextureLibrary {
     const [canvas, ctx] = makeCanvas(size);
     const img = ctx.createImageData(size, size);
     const heights = new Float32Array(size * size);
+    const roughs = new Float32Array(size * size);
     const rowH = size / cfg.rows;
     const colW = size / cfg.cols;
 
@@ -273,16 +317,17 @@ export class TextureLibrary {
         const col = Math.floor(sx / colW);
         const localX = (sx % colW) / colW;
 
-        const isMortar = localY < 0.09 || localX < 0.045;
+        const isMortar = localY < 0.085 || localX < 0.042;
         const blockHash = hash2(col, row, cfg.seed);
-        const grain = fbmTileable(x / size, y / size, 12, 3, cfg.seed + 5);
+        const grain = fbmTileable(x / size, y / size, 14, 3, cfg.seed + 5);
 
-        let r: number, g: number, b: number, h: number;
+        let r: number, g: number, b: number, h: number, rg: number;
         if (isMortar) {
           r = cfg.mortarRGB[0] * (0.9 + grain * 0.2);
           g = cfg.mortarRGB[1] * (0.9 + grain * 0.2);
           b = cfg.mortarRGB[2] * (0.9 + grain * 0.2);
-          h = 0.18 + grain * 0.1;
+          h = 0.16 + grain * 0.1;
+          rg = 0.98;
         } else {
           const shift = (blockHash - 0.5) * 2;
           const micro = (grain - 0.5) * 24;
@@ -290,6 +335,7 @@ export class TextureLibrary {
           g = cfg.baseRGB[1] + shift * cfg.varRGB[1] + micro;
           b = cfg.baseRGB[2] + shift * cfg.varRGB[2] + micro;
           h = 0.72 + blockHash * 0.14 + grain * 0.14;
+          rg = 0.74 + (1 - blockHash) * 0.16 + grain * 0.08;
         }
 
         const idx = (y * size + x) * 4;
@@ -298,6 +344,7 @@ export class TextureLibrary {
         img.data[idx + 2] = Math.max(0, Math.min(255, b));
         img.data[idx + 3] = 255;
         heights[y * size + x] = h;
+        roughs[y * size + x] = rg;
       }
     }
     ctx.putImageData(img, 0, 0);
@@ -305,11 +352,13 @@ export class TextureLibrary {
     const map = this.track(finalizeColorTex(canvas, aniso, 2, 2));
     const normalMap = this.track(heightToNormalTexture(heights, size, cfg.normalStrength, aniso));
     normalMap.repeat.set(2, 2);
+    const roughnessMap = this.track(makeRoughnessTexture(roughs, size, aniso, 2, 2));
 
     return new THREE.MeshStandardMaterial({
       map,
       normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap,
+      normalScale: new THREE.Vector2(0.92, 0.92),
       roughness: cfg.roughness,
       metalness: 0.03,
     });
@@ -447,31 +496,42 @@ export class TextureLibrary {
     const [canvas, ctx] = makeCanvas(size);
     const img = ctx.createImageData(size, size);
     const heights = new Float32Array(size * size);
+    const roughs = new Float32Array(size * size);
 
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const coarse = fbmTileable(x / size, y / size, 10, 3, 307);
+        const u = x / size;
+        const v = y / size;
+        const coarse = fbmTileable(u, v, 8, 4, 307);
+        const puddleNoise = fbmTileable(u, v, 4, 3, 353);
         const pebble = hash2(x, y, 311);
-        const v = 54 + coarse * 18 + (pebble - 0.5) * 20;
+        // Subtle puddle depression spots that turn mirror-glossy during rain
+        const isPuddle = puddleNoise > 0.62;
+        const puddleTint = isPuddle ? -8 : 0;
+        const val = 50 + coarse * 18 + (pebble - 0.5) * 18 + puddleTint;
         const idx = (y * size + x) * 4;
-        img.data[idx] = v;
-        img.data[idx + 1] = v + 1;
-        img.data[idx + 2] = v + 4;
+        img.data[idx] = Math.max(24, Math.min(255, val));
+        img.data[idx + 1] = Math.max(25, Math.min(255, val + 2));
+        img.data[idx + 2] = Math.max(28, Math.min(255, val + 6));
         img.data[idx + 3] = 255;
-        heights[y * size + x] = coarse * 0.4 + pebble * 0.6;
+        heights[y * size + x] = isPuddle ? 0.22 : coarse * 0.4 + pebble * 0.6;
+        // Roughness map: puddles much smoother than coarse dry aggregate
+        roughs[y * size + x] = isPuddle ? 0.28 : 0.78 + pebble * 0.2;
       }
     }
     ctx.putImageData(img, 0, 0);
 
     const map = this.track(finalizeColorTex(canvas, aniso, 2, 2));
-    const normalMap = this.track(heightToNormalTexture(heights, size, 1.1, aniso));
+    const normalMap = this.track(heightToNormalTexture(heights, size, 1.35, aniso));
     normalMap.repeat.set(2, 2);
+    const roughnessMap = this.track(makeRoughnessTexture(roughs, size, aniso, 2, 2));
 
     return new THREE.MeshStandardMaterial({
       map,
       normalMap,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.88,
+      roughnessMap,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughness: 0.94,
       metalness: 0.05,
     });
   }
@@ -480,6 +540,7 @@ export class TextureLibrary {
     const [canvas, ctx] = makeCanvas(size);
     const img = ctx.createImageData(size, size);
     const heights = new Float32Array(size * size);
+    const roughs = new Float32Array(size * size);
     const rows = 12;
     const cols = 8;
 
@@ -497,27 +558,30 @@ export class TextureLibrary {
         const stoneH = hash2(col, row, 409);
         const grain = fbmTileable(x / size, y / size, 14, 3, 419);
 
-        const base = isGap ? 92 : 146 + (stoneH - 0.5) * 34 + (grain - 0.5) * 18;
-        const warm = stoneH > 0.6 ? 8 : 0;
+        const base = isGap ? 84 : 146 + (stoneH - 0.5) * 36 + (grain - 0.5) * 18;
+        const warm = stoneH > 0.6 ? 9 : 0;
         const idx = (y * size + x) * 4;
         img.data[idx] = Math.max(0, Math.min(255, base + warm));
         img.data[idx + 1] = Math.max(0, Math.min(255, base + warm * 0.4));
         img.data[idx + 2] = Math.max(0, Math.min(255, base - 4));
         img.data[idx + 3] = 255;
-        heights[y * size + x] = isGap ? 0.15 : 0.72 + Math.min(0.2, edge) + grain * 0.08;
+        heights[y * size + x] = isGap ? 0.12 : 0.72 + Math.min(0.22, edge) + grain * 0.08;
+        roughs[y * size + x] = isGap ? 0.98 : 0.58 + stoneH * 0.26;
       }
     }
     ctx.putImageData(img, 0, 0);
 
     const map = this.track(finalizeColorTex(canvas, aniso, 2, 2));
-    const normalMap = this.track(heightToNormalTexture(heights, size, 2.0, aniso));
+    const normalMap = this.track(heightToNormalTexture(heights, size, 2.3, aniso));
     normalMap.repeat.set(2, 2);
+    const roughnessMap = this.track(makeRoughnessTexture(roughs, size, aniso, 2, 2));
 
     return new THREE.MeshStandardMaterial({
       map,
       normalMap,
-      roughness: 0.84,
-      metalness: 0.04,
+      roughnessMap,
+      roughness: 0.9,
+      metalness: 0.05,
     });
   }
 
@@ -528,27 +592,31 @@ export class TextureLibrary {
 
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const patch = fbmTileable(x / size, y / size, 6, 4, 503);
+        const u = x / size;
+        const v = y / size;
+        const macro = fbmTileable(u, v, 4, 4, 503);
+        const micro = fbmTileable(u, v, 18, 3, 521);
         const blade = hash2(x, y, 509);
         const idx = (y * size + x) * 4;
-        // Rich Atlantic Basque meadow green
-        img.data[idx] = Math.round(62 + patch * 34 + (blade - 0.5) * 14);
-        img.data[idx + 1] = Math.round(108 + patch * 38 + (blade - 0.5) * 18);
-        img.data[idx + 2] = Math.round(52 + patch * 20 + (blade - 0.5) * 10);
+        // Rich organic Atlantic Basque meadow with clover & warm sunlit grass variations
+        const warmSun = Math.max(0, macro - 0.55) * 32;
+        img.data[idx] = Math.round(56 + macro * 30 + warmSun + (micro - 0.5) * 14 + (blade - 0.5) * 12);
+        img.data[idx + 1] = Math.round(102 + macro * 38 + warmSun * 0.5 + (micro - 0.5) * 16 + (blade - 0.5) * 16);
+        img.data[idx + 2] = Math.round(46 + macro * 18 + (micro - 0.5) * 10 + (blade - 0.5) * 9);
         img.data[idx + 3] = 255;
-        heights[y * size + x] = patch * 0.5 + blade * 0.5;
+        heights[y * size + x] = macro * 0.35 + micro * 0.35 + blade * 0.3;
       }
     }
     ctx.putImageData(img, 0, 0);
 
-    const map = this.track(finalizeColorTex(canvas, aniso, 16, 16));
-    const normalMap = this.track(heightToNormalTexture(heights, size, 0.9, aniso));
-    normalMap.repeat.set(16, 16);
+    const map = this.track(finalizeColorTex(canvas, aniso, 14, 14));
+    const normalMap = this.track(heightToNormalTexture(heights, size, 1.15, aniso));
+    normalMap.repeat.set(14, 14);
 
     return new THREE.MeshStandardMaterial({
       map,
       normalMap,
-      normalScale: new THREE.Vector2(0.4, 0.4),
+      normalScale: new THREE.Vector2(0.55, 0.55),
       roughness: 0.94,
       metalness: 0.0,
     });
@@ -563,36 +631,41 @@ export class TextureLibrary {
     const [canvas, ctx] = makeCanvas(size);
     const img = ctx.createImageData(size, size);
     const heights = new Float32Array(size * size);
+    const roughs = new Float32Array(size * size);
     const planks = 8;
 
     for (let y = 0; y < size; y++) {
       const py = (y / size) * planks;
       const pIdx = Math.floor(py);
       const fy = py - pIdx;
-      const plankShift = (hash2(pIdx, 7, 601) - 0.5) * 26;
+      const plankShift = (hash2(pIdx, 7, 601) - 0.5) * 28;
+      const plankSheen = 0.62 + hash2(pIdx, 19, 607) * 0.24;
       for (let x = 0; x < size; x++) {
-        const grain = fbmTileable((x / size) * 0.5, (y / size) * 4, 8, 3, 613);
-        const isSeam = fy < 0.045;
-        const shade = isSeam ? 0.55 : 0.88 + grain * 0.24;
+        const grain = fbmTileable((x / size) * 0.5, (y / size) * 4, 10, 3, 613);
+        const isSeam = fy < 0.04;
+        const shade = isSeam ? 0.5 : 0.86 + grain * 0.26;
         const idx = (y * size + x) * 4;
         img.data[idx] = Math.max(0, Math.min(255, (baseRGB[0] + plankShift) * shade));
         img.data[idx + 1] = Math.max(0, Math.min(255, (baseRGB[1] + plankShift * 0.8) * shade));
         img.data[idx + 2] = Math.max(0, Math.min(255, (baseRGB[2] + plankShift * 0.6) * shade));
         img.data[idx + 3] = 255;
-        heights[y * size + x] = isSeam ? 0.2 : 0.75 + grain * 0.2;
+        heights[y * size + x] = isSeam ? 0.16 : 0.74 + grain * 0.22;
+        roughs[y * size + x] = isSeam ? 0.98 : plankSheen + (1 - grain) * 0.12;
       }
     }
     ctx.putImageData(img, 0, 0);
 
     const map = this.track(finalizeColorTex(canvas, aniso, 2, 2));
-    const normalMap = this.track(heightToNormalTexture(heights, size, 1.3, aniso));
+    const normalMap = this.track(heightToNormalTexture(heights, size, 1.5, aniso));
     normalMap.repeat.set(2, 2);
+    const roughnessMap = this.track(makeRoughnessTexture(roughs, size, aniso, 2, 2));
 
     return new THREE.MeshStandardMaterial({
       map,
       normalMap,
+      roughnessMap,
       roughness,
-      metalness: 0.04,
+      metalness: 0.05,
     });
   }
 

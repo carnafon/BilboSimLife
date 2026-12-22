@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSoftShadowTexture } from './textures';
 
 export interface VehicleVisual {
   group: THREE.Group;
@@ -12,15 +13,35 @@ export interface SchoolBusVisual extends VehicleVisual {
   passengerHeads: THREE.Object3D[];
 }
 
-const WHEEL_GEO = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 12);
+const WHEEL_GEO = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14);
 WHEEL_GEO.rotateZ(Math.PI / 2);
-const WHEEL_MAT = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.85 });
-const RIM_MAT = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.3, metalness: 0.8 });
-const GLASS_MAT = new THREE.MeshStandardMaterial({
-  color: '#1e293b',
-  roughness: 0.12,
-  metalness: 0.65,
+const WHEEL_MAT = new THREE.MeshStandardMaterial({ color: '#141519', roughness: 0.86 });
+const RIM_MAT = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.22, metalness: 0.88 });
+const CHROME_MAT = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.16, metalness: 0.92 });
+const GLASS_MAT = new THREE.MeshPhysicalMaterial({
+  color: '#172536',
+  roughness: 0.06,
+  metalness: 0.25,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.05,
+  envMapIntensity: 1.45,
 });
+
+let sharedVehShadowMat: THREE.MeshBasicMaterial | null = null;
+function addGroundContactShadow(group: THREE.Group, w: number, l: number) {
+  if (!sharedVehShadowMat) {
+    sharedVehShadowMat = new THREE.MeshBasicMaterial({
+      map: createSoftShadowTexture(),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+  }
+  const pad = new THREE.Mesh(new THREE.PlaneGeometry(w, l), sharedVehShadowMat);
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.set(0, 0.02, 0);
+  group.add(pad);
+}
 
 function addWheels(group: THREE.Group, positions: Array<[number, number, number]>) {
   for (const [x, y, z] of positions) {
@@ -38,16 +59,22 @@ function addWheels(group: THREE.Group, positions: Array<[number, number, number]
 
 export function createDeliveryTruckMesh(cargoColor: string): VehicleVisual {
   const group = new THREE.Group();
+  addGroundContactShadow(group, 2.55, 5.25);
 
-  const cabMat = new THREE.MeshStandardMaterial({
+  const cabMat = new THREE.MeshPhysicalMaterial({
     color: '#f8fafc',
-    roughness: 0.3,
-    metalness: 0.35,
+    roughness: 0.22,
+    metalness: 0.25,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 1.3,
   });
-  const cargoMat = new THREE.MeshStandardMaterial({
+  const cargoMat = new THREE.MeshPhysicalMaterial({
     color: cargoColor,
-    roughness: 0.45,
-    metalness: 0.2,
+    roughness: 0.36,
+    metalness: 0.16,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.2,
   });
   const chassisMat = new THREE.MeshStandardMaterial({
     color: '#334155',
@@ -55,17 +82,29 @@ export function createDeliveryTruckMesh(cargoColor: string): VehicleVisual {
     metalness: 0.4,
   });
 
-  // Chassis
+  // Chassis + chrome front bumper
   const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.28, 4.4), chassisMat);
   chassis.position.set(0, 0.48, 0);
   chassis.castShadow = true;
-  group.add(chassis);
+  const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.22, 0.16), CHROME_MAT);
+  bumper.position.set(0, 0.56, 2.2);
+  group.add(chassis, bumper);
 
-  // Cab (front is +Z)
+  // Cab (front is +Z) + aerodynamic roof fairing + grille + side mirrors
   const cab = new THREE.Mesh(new THREE.BoxGeometry(1.72, 1.38, 1.35), cabMat);
   cab.position.set(0, 1.28, 1.48);
   cab.castShadow = true;
-  group.add(cab);
+  const fairing = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.34, 0.85), cabMat);
+  fairing.position.set(0, 2.12, 1.18);
+  fairing.rotation.x = 0.22;
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.36, 0.08), CHROME_MAT);
+  grille.position.set(0, 0.94, 2.16);
+  [-0.94, 0.94].forEach((mx) => {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.28, 0.14), chassisMat);
+    mirror.position.set(mx, 1.45, 1.9);
+    group.add(mirror);
+  });
+  group.add(cab, fairing, grille);
 
   const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.62, 0.1), GLASS_MAT);
   windshield.position.set(0, 1.5, 2.13);
@@ -119,26 +158,50 @@ export function createDeliveryTruckMesh(cargoColor: string): VehicleVisual {
 
 export function createTownCarMesh(paintHex: string): VehicleVisual {
   const group = new THREE.Group();
+  addGroundContactShadow(group, 2.25, 4.15);
 
-  const bodyMat = new THREE.MeshStandardMaterial({
+  const bodyMat = new THREE.MeshPhysicalMaterial({
     color: paintHex,
-    roughness: 0.24,
-    metalness: 0.58,
+    roughness: 0.18,
+    metalness: 0.48,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 1.4,
   });
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.65, metalness: 0.3 });
 
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.56, 3.45), bodyMat);
+  // Sculpted lower body + sleek front hood slope + bumpers
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.54, 3.45), bodyMat);
   lower.position.set(0, 0.56, 0);
   lower.castShadow = true;
-  group.add(lower);
+  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.18, 0.14), trimMat);
+  frontBumper.position.set(0, 0.38, 1.72);
+  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.18, 0.14), trimMat);
+  rearBumper.position.set(0, 0.38, -1.72);
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 0.06), CHROME_MAT);
+  grille.position.set(0, 0.58, 1.74);
+  group.add(lower, frontBumper, rearBumper, grille);
 
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.52, 1.72), bodyMat);
-  cabin.position.set(0, 1.05, -0.12);
+  // Tapered greenhouse cabin + angled front/rear windshields + side mirrors
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.5, 1.66), bodyMat);
+  cabin.position.set(0, 1.04, -0.14);
   cabin.castShadow = true;
   group.add(cabin);
 
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.42, 1.56), GLASS_MAT);
-  glass.position.set(0, 1.05, -0.1);
-  group.add(glass);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.38, 1.48), GLASS_MAT);
+  glass.position.set(0, 1.03, -0.14);
+  const frontWindshield = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.46, 0.08), GLASS_MAT);
+  frontWindshield.position.set(0, 1.01, 0.72);
+  frontWindshield.rotation.x = -0.45;
+  const rearWindshield = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.44, 0.08), GLASS_MAT);
+  rearWindshield.position.set(0, 1.01, -0.98);
+  rearWindshield.rotation.x = 0.42;
+  [-0.84, 0.84].forEach((mx) => {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.1), bodyMat);
+    mirror.position.set(mx, 0.86, 0.46);
+    group.add(mirror);
+  });
+  group.add(glass, frontWindshield, rearWindshield);
 
   const headlights = new THREE.MeshStandardMaterial({
     color: '#fefce8',
@@ -174,11 +237,15 @@ export function createTownCarMesh(paintHex: string): VehicleVisual {
 /** Iconic yellow 3D School Bus with flashing roof beacons, swing-out red STOP sign & visible child passengers! */
 export function createSchoolBusMesh(): SchoolBusVisual {
   const group = new THREE.Group();
+  addGroundContactShadow(group, 2.75, 6.3);
 
-  const yellowMat = new THREE.MeshStandardMaterial({
+  const yellowMat = new THREE.MeshPhysicalMaterial({
     color: '#facc15',
-    roughness: 0.28,
-    metalness: 0.22,
+    roughness: 0.22,
+    metalness: 0.16,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 1.25,
   });
   const roofMat = new THREE.MeshStandardMaterial({
     color: '#fef08a',

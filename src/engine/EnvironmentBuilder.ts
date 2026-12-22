@@ -15,6 +15,13 @@ import { GraphicsQuality, WeatherType } from '../types/game';
 import { TextureLibrary } from './textures';
 import { createDetailedTree } from './BuildingMeshFactory';
 
+export interface EnvironmentMoodMetrics {
+  dayFactor: number;
+  nightFactor: number;
+  duskFactor: number;
+  rainFactor: number;
+}
+
 export interface EnvironmentRig {
   group: THREE.Group;
   sky: Sky;
@@ -33,7 +40,9 @@ export interface EnvironmentRig {
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     tex: TextureLibrary,
-  ) => void;
+    camTarget?: THREE.Vector3,
+    camDistance?: number,
+  ) => EnvironmentMoodMetrics;
   setQuality: (q: GraphicsQuality, renderer: THREE.WebGLRenderer) => void;
   dispose: () => void;
 }
@@ -449,11 +458,94 @@ export function buildBilbaoEnvironment(
     [14, 48, 1.3],
     [46, 38, 1.45],
   ];
+  const treeActors: Array<{ mesh: THREE.Group; phase: number }> = [];
   treeSpots.forEach(([tx, tz, sc], idx) => {
     const t = createDetailedTree(sc, idx);
     t.position.set(tx, 0, tz);
     group.add(t);
+    treeActors.push({ mesh: t, phase: idx * 0.9 });
   });
+
+  // =========================================================================
+  // 6A. BILBAO PROMENADE STREET FURNITURE (BENCHES, FLOWER PLANTERS & CURBS)
+  // =========================================================================
+  const streetFurnitureGroup = new THREE.Group();
+  const benchWoodMat = new THREE.MeshStandardMaterial({ color: '#8b5a2b', roughness: 0.72 });
+  const benchIronMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.42, metalness: 0.72 });
+  const potMat = new THREE.MeshStandardMaterial({ color: '#b4532a', roughness: 0.82 });
+  const bushMat = new THREE.MeshStandardMaterial({ color: '#2d6a3e', roughness: 0.88 });
+  const flowerColors = ['#e11d48', '#f59e0b', '#ec4899', '#f43f5e'];
+
+  // Raised carved granite curb strips flanking the main riverfront promenade
+  const curbN = new THREE.Mesh(new THREE.BoxGeometry(118, 0.14, 0.24), tex.mats.concrete);
+  curbN.position.set(0, 0.09, -1.96);
+  curbN.receiveShadow = true;
+  const curbS = new THREE.Mesh(new THREE.BoxGeometry(118, 0.14, 0.24), tex.mats.concrete);
+  curbS.position.set(0, 0.09, 17.96);
+  curbS.receiveShadow = true;
+  streetFurnitureGroup.add(curbN, curbS);
+
+  const addBench = (bx: number, bz: number, rotY: number) => {
+    const bg = new THREE.Group();
+    bg.position.set(bx, 0.16, bz);
+    bg.rotation.y = rotY;
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.08, 0.48), benchWoodMat);
+    seat.position.set(0, 0.44, 0);
+    seat.castShadow = true;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.4, 0.07), benchWoodMat);
+    back.position.set(0, 0.72, -0.2);
+    back.rotation.x = -0.15;
+    back.castShadow = true;
+    [-0.68, 0.68].forEach((lx) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.46, 0.46), benchIronMat);
+      leg.position.set(lx, 0.23, 0);
+      bg.add(leg);
+    });
+    bg.add(seat, back);
+    streetFurnitureGroup.add(bg);
+  };
+
+  // North promenade benches facing La Ría (skip bridges x=0 and x=28)
+  [-38, -28, -14, 8, 18, 38].forEach((bx) => addBench(bx, 1.25, 0));
+  // South industrial embankment benches
+  [-30, -10, 14].forEach((bx) => addBench(bx, 14.75, Math.PI));
+
+  // Decorative terracotta flower planters with colorful Basque blooms
+  const planterCoords: Array<[number, number]> = [
+    [-4.3, 1.35],
+    [4.3, 1.35],
+    [23.7, 1.35],
+    [32.3, 1.35],
+    [-20, 1.35],
+    [13, 1.35],
+    [-4.3, 14.65],
+    [4.3, 14.65],
+    [23.7, 14.65],
+    [32.3, 14.65],
+  ];
+  planterCoords.forEach(([px, pz], idx) => {
+    const pg = new THREE.Group();
+    pg.position.set(px, 0.16, pz);
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.3, 0.48, 8), potMat);
+    pot.position.y = 0.24;
+    pot.castShadow = true;
+    const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 1), bushMat);
+    shrub.position.y = 0.62;
+    shrub.scale.set(1.05, 0.78, 1.05);
+    const bloomMat = new THREE.MeshStandardMaterial({
+      color: flowerColors[idx % flowerColors.length],
+      roughness: 0.7,
+    });
+    for (let f = 0; f < 4; f++) {
+      const ang = (f / 4) * Math.PI * 2 + idx;
+      const fl = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), bloomMat);
+      fl.position.set(Math.cos(ang) * 0.24, 0.72 + (f % 2) * 0.08, Math.sin(ang) * 0.24);
+      pg.add(fl);
+    }
+    pg.add(pot, shrub);
+    streetFurnitureGroup.add(pg);
+  });
+  group.add(streetFurnitureGroup);
 
   // Distant hillside forest using InstancedMesh (220 lush trees at 1 draw call!)
   const forestCount = 220;
@@ -835,6 +927,38 @@ export function buildBilbaoEnvironment(
   });
   const starField = new THREE.Points(starGeo, starMat);
   group.add(starField);
+
+  // =========================================================================
+  // 8B. LAYERED 3D VOLUMETRIC-STYLE DRIFTING CLOUDS OVER BILBAO SKY
+  // =========================================================================
+  const cloudGroup = new THREE.Group();
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    roughness: 0.96,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.84,
+    fog: true,
+  });
+  const clouds: Array<{ mesh: THREE.Group; speed: number; baseY: number }> = [];
+  for (let i = 0; i < 14; i++) {
+    const cg = new THREE.Group();
+    const lobes = 4 + (i % 3);
+    for (let l = 0; l < lobes; l++) {
+      const r = 4.2 + ((i * 7 + l * 13) % 5) * 1.1;
+      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), cloudMat);
+      puff.position.set((l - (lobes - 1) / 2) * 4.4, (l % 2) * 1.15, Math.sin(l * 2.1 + i) * 2.3);
+      puff.scale.set(1.35, 0.56, 1.05);
+      cg.add(puff);
+    }
+    const cx = -155 + (i / 14) * 310;
+    const cz = -120 + ((i * 53) % 240);
+    const cy = 56 + (i % 4) * 5.5;
+    cg.position.set(cx, cy, cz);
+    cloudGroup.add(cg);
+    clouds.push({ mesh: cg, speed: 0.85 + (i % 4) * 0.28, baseY: cy });
+  }
+  group.add(cloudGroup);
   let riverClock = 0;
 
   // =========================================================================
@@ -850,10 +974,12 @@ export function buildBilbaoEnvironment(
     timeOfDay: number,
     weather: WeatherType,
     dt: number,
-    ren: THREE.WebGLRenderer,
+    _ren: THREE.WebGLRenderer,
     sc: THREE.Scene,
     textures: TextureLibrary,
-  ) => {
+    camTarget?: THREE.Vector3,
+    camDistance?: number,
+  ): EnvironmentMoodMetrics => {
     // Solar arc: 6:00 sunrise (0 rad) -> 12:00 zenith (PI/2) -> 18:00 sunset (PI) -> midnight (-PI/2)
     const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
     const elevation = Math.sin(sunAngle); // -1..+1
@@ -878,18 +1004,37 @@ export function buildBilbaoEnvironment(
     const duskFactor = Math.max(0, 1 - Math.abs(elevation - 0.08) * 5.2) * (isRain ? 0.3 : 1);
     const rainFactor = isRain ? 1 : weather === 'cloudy' ? 0.35 : 0;
 
-    // Position DirectionalLight (Sun by day, soft cool Moon by night)
+    // Position DirectionalLight (Sun by day, soft cool Moon by night) + camera-centered razor-sharp shadows!
+    const focusX = camTarget ? camTarget.x : 0;
+    const focusZ = camTarget ? camTarget.z : 0;
+    const dynamicSpan = camDistance
+      ? Math.max(30, Math.min(125, camDistance * 0.92))
+      : 78;
+    if (Math.abs(sunLight.shadow.camera.right - dynamicSpan) > 2.5) {
+      sunLight.shadow.camera.left = -dynamicSpan;
+      sunLight.shadow.camera.right = dynamicSpan;
+      sunLight.shadow.camera.top = dynamicSpan;
+      sunLight.shadow.camera.bottom = -dynamicSpan;
+      sunLight.shadow.camera.updateProjectionMatrix();
+    }
+    // Snap shadow target to texel grid to completely eliminate shadow edge swimming while panning
+    const texelStep = (dynamicSpan * 2) / Math.max(512, sunLight.shadow.mapSize.x);
+    const snapX = Math.round(focusX / texelStep) * texelStep;
+    const snapZ = Math.round(focusZ / texelStep) * texelStep;
+    sunLight.target.position.set(snapX, 0, snapZ);
+    sunLight.target.updateMatrixWorld();
+
     if (elevation > -0.05) {
-      sunLight.position.copy(sunDir).multiplyScalar(110);
-      const sunCol = new THREE.Color('#fff7e8').lerp(new THREE.Color('#ff8e53'), duskFactor * 0.78);
+      sunLight.position.set(snapX + sunDir.x * 110, Math.max(18, sunDir.y * 110), snapZ + sunDir.z * 110);
+      const sunCol = new THREE.Color('#fff7e8').lerp(new THREE.Color('#ff8e53'), duskFactor * 0.82);
       if (isCloudy) sunCol.lerp(new THREE.Color('#cbd5e1'), 0.45);
       sunLight.color.copy(sunCol);
-      sunLight.intensity = (isRain ? 0.85 : isCloudy ? 1.55 : 2.75) * Math.max(0.15, dayFactor);
+      sunLight.intensity = (isRain ? 0.85 : isCloudy ? 1.55 : 2.8) * Math.max(0.15, dayFactor);
     } else {
       // Soft silver moonlight from opposite arc
-      sunLight.position.set(-sunDir.x * 95, 70, 35);
+      sunLight.position.set(snapX - sunDir.x * 95, 70, snapZ + 35);
       sunLight.color.set('#7aa2d8');
-      sunLight.intensity = 0.48;
+      sunLight.intensity = 0.5;
     }
 
     // Hemisphere & Ambient fill
@@ -1001,6 +1146,29 @@ export function buildBilbaoEnvironment(
     starMat.opacity = starAlpha;
     starField.visible = starAlpha > 0.02;
     starField.rotation.y = riverClock * 0.004;
+
+    // Drifting 3D clouds tinted warmly at golden hour & moodily in rain/night
+    cloudMat.color
+      .set('#ffffff')
+      .lerp(new THREE.Color('#ffbd8a'), duskFactor * 0.72)
+      .lerp(new THREE.Color('#64748b'), rainFactor * 0.75)
+      .lerp(new THREE.Color('#1e293b'), nightFactor * 0.85);
+    cloudMat.opacity = weather === 'sunny' ? 0.62 : isRain ? 0.92 : 0.82;
+    const windSpeedMult = isRain ? 2.1 : weather === 'cloudy' ? 1.35 : 0.85;
+    for (const c of clouds) {
+      c.mesh.position.x += c.speed * windSpeedMult * dt;
+      if (c.mesh.position.x > 165) c.mesh.position.x = -165;
+    }
+
+    // Subtle Cantabrian breeze swaying promenade trees
+    const swayAmp = isRain ? 0.036 : 0.014;
+    const swayFreq = isRain ? 2.4 : 1.15;
+    for (const ta of treeActors) {
+      ta.mesh.rotation.z = Math.sin(riverClock * swayFreq + ta.phase) * swayAmp;
+      ta.mesh.rotation.x = Math.cos(riverClock * swayFreq * 0.8 + ta.phase) * swayAmp * 0.6;
+    }
+
+    return { dayFactor, nightFactor, duskFactor, rainFactor };
   };
 
   const setQuality = (q: GraphicsQuality, ren: THREE.WebGLRenderer) => {

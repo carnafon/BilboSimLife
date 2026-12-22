@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   BUILDING_CATALOG,
   CELL_SIZE,
@@ -54,6 +59,45 @@ export interface ScreenPopupItem {
 
 const TILT_PRESETS = [0.86, 0.46, 1.18] as const;
 
+const CINEMATIC_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uWarmth: { value: 0.0 },
+    uVignette: { value: 0.16 },
+    uSaturation: { value: 1.07 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uWarmth;
+    uniform float uVignette;
+    uniform float uSaturation;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+      // Subtle saturation & crisp cinematic contrast
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      // Warm golden-hour tint during sunrise/sunset
+      col.r *= 1.0 + uWarmth * 0.08;
+      col.g *= 1.0 + uWarmth * 0.025;
+      col.b *= 1.0 - uWarmth * 0.055;
+      // Gentle atmospheric corner vignette
+      vec2 centered = vUv - 0.5;
+      float vig = 1.0 - dot(centered, centered) * uVignette * 2.2;
+      col *= clamp(vig, 0.72, 1.0);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+    }
+  `,
+};
+
 export class WorldEngine {
   private container: HTMLElement;
   private onPopupsUpdate?: (items: ScreenPopupItem[]) => void;
@@ -63,6 +107,11 @@ export class WorldEngine {
   private camera: THREE.PerspectiveCamera;
   private textures: TextureLibrary;
   private env: EnvironmentRig;
+  private composer: EffectComposer | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private gradePass: ShaderPass | null = null;
+  private interiorWarmLight: THREE.PointLight;
   private resizeObserver: ResizeObserver | null = null;
 
   private buildingHandles = new Map<string, BuildingMeshHandle>();
@@ -178,6 +227,14 @@ export class WorldEngine {
 
     this.scene.add(this.buildingsGroup, this.simsGroup, this.vehiclesGroup, this.hazardsGroup);
 
+    // Movable cozy indoor light for open house interiors
+    this.interiorWarmLight = new THREE.PointLight('#ffd699', 0, 22, 1.4);
+    this.interiorWarmLight.position.set(0, 4.2, 0);
+    this.scene.add(this.interiorWarmLight);
+
+    // Build EffectComposer postprocessing pipeline (Bloom + Output + Cinematic Grade)
+    this.setupPostProcessing(initW, initH, quality);
+
     // Subtle build-mode grid overlay
     this.buildGridHelper = new THREE.GridHelper(112, 28, '#38bdf8', '#475569');
     this.buildGridHelper.position.y = 0.14;
@@ -219,6 +276,52 @@ export class WorldEngine {
     this.attachEvents();
     this.updateCameraTransform(1);
     this.animate();
+  }
+
+  private setupPostProcessing(w: number, h: number, quality: GraphicsQuality) {
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
+    if (this.composerTarget) {
+      this.composerTarget.dispose();
+      this.composerTarget = null;
+    }
+    this.bloomPass = null;
+    this.gradePass = null;
+
+    if (quality === 'low') return;
+
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+    const rt = new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
+      type: THREE.HalfFloatType,
+      samples: isWebGL2 && quality === 'high' ? 4 : 0,
+    });
+    this.composerTarget = rt;
+
+    const composer = new EffectComposer(this.renderer, rt);
+    composer.setPixelRatio(this.renderer.getPixelRatio());
+    composer.setSize(w, h);
+
+    const renderPass = new RenderPass(this.scene, this.camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, w), Math.max(1, h)),
+      quality === 'high' ? 0.28 : 0.2,
+      0.52,
+      0.95,
+    );
+    const outputPass = new OutputPass();
+    const gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
+    gradePass.enabled = quality === 'high';
+
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    composer.addPass(gradePass);
+
+    this.composer = composer;
+    this.bloomPass = bloomPass;
+    this.gradePass = gradePass;
   }
 
   private spawnAmbientTraffic() {
@@ -587,6 +690,13 @@ export class WorldEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.resolution.set(w, h);
+    }
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -1377,6 +1487,9 @@ export class WorldEngine {
     if (freshState.graphicsQuality !== this.lastQuality) {
       this.lastQuality = freshState.graphicsQuality;
       this.env.setQuality(this.lastQuality, this.renderer);
+      const cw = this.container.clientWidth || window.innerWidth;
+      const ch = this.container.clientHeight || window.innerHeight;
+      this.setupPostProcessing(cw, ch, this.lastQuality);
     }
 
     // Sync added/upgraded/furnished buildings & Sims
@@ -1406,10 +1519,46 @@ export class WorldEngine {
     this.handleTouchBridge(dt);
     this.updateCameraTransform(Math.min(1, dt * 8.5));
 
-    // Update sky, shadows, reflective river, streetlamps, rain
-    this.env.update(freshState.timeOfDay, freshState.weather, dt, this.renderer, this.scene, this.textures);
-    const sunAngle = ((freshState.timeOfDay - 6) / 24) * Math.PI * 2;
-    const nightFactor = 1 - Math.max(0, Math.min(1, (Math.sin(sunAngle) + 0.08) / 0.38));
+    // Update sky, camera-centered sharp shadows, reflective river, clouds, streetlamps, rain
+    const mood = this.env.update(
+      freshState.timeOfDay,
+      freshState.weather,
+      dt,
+      this.renderer,
+      this.scene,
+      this.textures,
+      this.camTarget,
+      this.camDistance,
+    );
+    const nightFactor = mood.nightFactor;
+
+    // Dynamically tune selective Bloom & golden-hour color grade
+    if (this.bloomPass) {
+      const high = this.lastQuality === 'high';
+      const baseStrength = high ? 0.16 : 0.12;
+      const nightBoost = high ? 0.3 : 0.18;
+      this.bloomPass.strength = baseStrength + nightFactor * nightBoost + mood.duskFactor * 0.1;
+    }
+    if (this.gradePass) {
+      this.gradePass.uniforms['uWarmth'].value = mood.duskFactor * 0.9;
+      this.gradePass.uniforms['uVignette'].value = 0.14 + nightFactor * 0.08;
+      this.gradePass.uniforms['uSaturation'].value = mood.rainFactor > 0.5 ? 1.02 : 1.07 + mood.duskFactor * 0.05;
+    }
+
+    // Position cozy warm interior light inside the actively viewed home interior
+    if (freshState.mode === 'interior' && freshState.interiorBuildingId) {
+      const openB = freshState.buildings.find((x) => x.id === freshState.interiorBuildingId);
+      if (openB) {
+        const def = BUILDING_CATALOG[openB.typeId];
+        const c = getBuildingWorldCenter(openB.gx, openB.gz, def.widthCells, def.depthCells, openB.rotation);
+        this.interiorWarmLight.position.set(c.x, 4.4, c.z);
+        this.interiorWarmLight.intensity = 5.5 + nightFactor * 5.0;
+      } else {
+        this.interiorWarmLight.intensity = 0;
+      }
+    } else {
+      this.interiorWarmLight.intensity = 0;
+    }
 
     // Toggle build grid & sync touch pending build/furniture ghosts
     this.buildGridHelper.visible = freshState.mode === 'build';
@@ -1522,9 +1671,14 @@ export class WorldEngine {
       for (const part of handle.animatedParts) {
         if (part.kind === 'smoke') {
           const cycle = (this.elapsed * 0.55 + part.phase) % 3;
-          part.obj.position.y = 10.2 + cycle * 1.45;
-          const sc = 0.6 + cycle * 0.52;
+          const baseY = part.baseY ?? 10.2;
+          part.obj.position.y = baseY + cycle * 1.25;
+          const sc = 0.55 + cycle * 0.48;
           part.obj.scale.setScalar(sc);
+          const smMat = (part.obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+          if (smMat && smMat.transparent) {
+            smMat.opacity = Math.max(0.04, (1 - cycle / 3) * 0.42);
+          }
         } else if (part.kind === 'fountain') {
           part.obj.scale.y = 0.85 + Math.sin(this.elapsed * 7) * 0.2;
           part.obj.rotation.y = this.elapsed * 2.5;
@@ -1590,7 +1744,11 @@ export class WorldEngine {
       (this.clickRipple.material as THREE.MeshBasicMaterial).opacity = 0;
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.projectPopups();
   };
 
@@ -1612,6 +1770,14 @@ export class WorldEngine {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
 
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+    }
+    if (this.composerTarget) {
+      this.composerTarget.dispose();
+      this.composerTarget = null;
+    }
     this.env.dispose();
     this.textures.dispose();
     this.renderer.dispose();

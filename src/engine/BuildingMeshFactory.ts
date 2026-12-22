@@ -6,7 +6,7 @@ import {
   getBuildingWorldCenter,
   getHouseInteriorSize,
 } from '../data/catalog';
-import { TextureLibrary, createShopSignTexture } from './textures';
+import { TextureLibrary, createShopSignTexture, createSoftShadowTexture } from './textures';
 
 export interface BuildingMeshHandle {
   buildingId: string;
@@ -16,7 +16,12 @@ export interface BuildingMeshHandle {
   interiorLight: THREE.PointLight | null;
   alwaysShowInterior: boolean;
   selectionOutline: THREE.Mesh;
-  animatedParts: Array<{ obj: THREE.Object3D; kind: 'smoke' | 'fountain' | 'beacon' | 'flame' | 'rotor'; phase: number }>;
+  animatedParts: Array<{
+    obj: THREE.Object3D;
+    kind: 'smoke' | 'fountain' | 'beacon' | 'flame' | 'rotor';
+    phase: number;
+    baseY?: number;
+  }>;
 }
 
 const IRON_MAT = new THREE.MeshStandardMaterial({
@@ -597,32 +602,95 @@ function addShopfront(
   group.add(sign);
 }
 
-/** Builds a detailed deciduous tree with organic branching canopy */
+let sharedTreeAoMat: THREE.MeshBasicMaterial | null = null;
+function getTreeAoMat(): THREE.MeshBasicMaterial {
+  if (!sharedTreeAoMat) {
+    sharedTreeAoMat = new THREE.MeshBasicMaterial({
+      map: createSoftShadowTexture(),
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+  }
+  return sharedTreeAoMat;
+}
+
+/** Builds a detailed multi-tone organic Basque tree (broadleaf oak or slender cypress) with ground contact AO */
 export function createDetailedTree(scale = 1, seed = 1): THREE.Group {
   const g = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.92 });
-  const leafPalette = ['#2d6a3e', '#3a7d44', '#265c36', '#468c4c'];
-  const leafMat = new THREE.MeshStandardMaterial({
-    color: leafPalette[seed % leafPalette.length],
-    roughness: 0.84,
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#5a3d2e', roughness: 0.94 });
+
+  // Soft contact AO disc grounding the tree naturally onto grass/cobble
+  const aoDisc = new THREE.Mesh(new THREE.PlaneGeometry(3.2 * scale, 3.2 * scale), getTreeAoMat());
+  aoDisc.rotation.x = -Math.PI / 2;
+  aoDisc.position.y = 0.03;
+  g.add(aoDisc);
+
+  const isCypress = seed % 5 === 4;
+  if (isCypress) {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1 * scale, 0.2 * scale, 1.4 * scale, 8), trunkMat);
+    trunk.position.y = 0.7 * scale;
+    addShadow(trunk);
+    g.add(trunk);
+
+    const deepMat = new THREE.MeshStandardMaterial({ color: '#1f4d2e', roughness: 0.88 });
+    const tipMat = new THREE.MeshStandardMaterial({ color: '#2d6a3e', roughness: 0.84 });
+    const tiers: Array<[number, number, number]> = [
+      [1.8, 0.72, 1.7],
+      [2.85, 0.58, 1.65],
+      [3.85, 0.42, 1.5],
+      [4.65, 0.25, 1.15],
+    ];
+    tiers.forEach(([py, rad, h], i) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(rad * scale, h * scale, 9), i >= 2 ? tipMat : deepMat);
+      cone.position.y = py * scale;
+      addShadow(cone);
+      g.add(cone);
+    });
+    return g;
+  }
+
+  const deepPalette = ['#235431', '#2c6338', '#1e4a2b', '#326d3c'];
+  const sunPalette = ['#3f8648', '#4d9650', '#387a42', '#5aa054'];
+  const lowerMat = new THREE.MeshStandardMaterial({
+    color: deepPalette[seed % deepPalette.length],
+    roughness: 0.88,
+  });
+  const upperMat = new THREE.MeshStandardMaterial({
+    color: sunPalette[seed % sunPalette.length],
+    roughness: 0.82,
   });
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * scale, 0.22 * scale, 1.8 * scale, 8), trunkMat);
-  trunk.position.y = 0.9 * scale;
+  // Slightly flared organic trunk + subtle Y-fork branches
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * scale, 0.25 * scale, 1.9 * scale, 9), trunkMat);
+  trunk.position.y = 0.95 * scale;
   addShadow(trunk);
   g.add(trunk);
 
-  const puffs: Array<[number, number, number, number]> = [
-    [0, 2.35, 0, 1.05],
-    [0.65, 2.05, 0.35, 0.78],
-    [-0.6, 2.1, -0.3, 0.82],
-    [0.25, 2.75, -0.35, 0.74],
-    [-0.3, 2.65, 0.45, 0.7],
+  const branchL = new THREE.Mesh(new THREE.CylinderGeometry(0.05 * scale, 0.09 * scale, 0.9 * scale, 6), trunkMat);
+  branchL.position.set(-0.28 * scale, 1.85 * scale, 0.1 * scale);
+  branchL.rotation.z = 0.55;
+  const branchR = new THREE.Mesh(new THREE.CylinderGeometry(0.05 * scale, 0.09 * scale, 0.85 * scale, 6), trunkMat);
+  branchR.position.set(0.28 * scale, 1.8 * scale, -0.1 * scale);
+  branchR.rotation.z = -0.52;
+  g.add(branchL, branchR);
+
+  const puffs: Array<[number, number, number, number, boolean]> = [
+    [0, 2.35, 0, 1.05, false],
+    [0.68, 2.08, 0.36, 0.78, false],
+    [-0.64, 2.12, -0.32, 0.82, false],
+    [-0.36, 2.15, 0.52, 0.72, false],
+    [0.32, 2.86, -0.3, 0.78, true],
+    [-0.28, 2.82, 0.38, 0.74, true],
+    [0.04, 3.12, 0.04, 0.66, true],
   ];
-  for (const [px, py, pz, r] of puffs) {
-    const foliage = new THREE.Mesh(new THREE.DodecahedronGeometry(r * scale, 1), leafMat);
+  for (const [px, py, pz, r, isUpper] of puffs) {
+    const foliage = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(r * scale, 1),
+      isUpper ? upperMat : lowerMat,
+    );
     foliage.position.set(px * scale, py * scale, pz * scale);
-    foliage.scale.set(1.05, 0.88, 1.05);
+    foliage.scale.set(1.08, 0.84, 1.08);
     addShadow(foliage);
     g.add(foliage);
   }
@@ -641,6 +709,34 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   root.rotation.y = (building.rotation * Math.PI) / 2;
 
   const animatedParts: BuildingMeshHandle['animatedParts'] = [];
+
+  // Subtle ambient-occlusion contact shadow skirt grounding every building naturally onto the terrain
+  if (building.typeId !== 'road_tile' && building.typeId !== 'plaza_park') {
+    const aoSkirt = new THREE.Mesh(
+      new THREE.PlaneGeometry(worldW + 1.4, worldD + 1.4),
+      getTreeAoMat(),
+    );
+    aoSkirt.rotation.x = -Math.PI / 2;
+    aoSkirt.position.y = 0.025;
+    root.add(aoSkirt);
+  }
+
+  // Helper to attach cozy animated rising smoke puffs to any house chimney or industrial stack
+  const addChimneySmoke = (parent: THREE.Object3D, x: number, baseY: number, z: number, dark = false) => {
+    for (let i = 0; i < 3; i++) {
+      const puffMat = new THREE.MeshStandardMaterial({
+        color: dark ? '#94a3b8' : '#e2e8f0',
+        roughness: 0.95,
+        transparent: true,
+        opacity: dark ? 0.42 : 0.34,
+        depthWrite: false,
+      });
+      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(dark ? 0.34 : 0.24, 0), puffMat);
+      puff.position.set(x, baseY + i * 0.65, z);
+      parent.add(puff);
+      animatedParts.push({ obj: puff, kind: 'smoke', phase: i * 1.0, baseY });
+    }
+  };
   let exteriorShell: THREE.Group | null = null;
   let interiorGroup: THREE.Group | null = null;
   let interiorLight: THREE.PointLight | null = null;
@@ -1900,6 +1996,22 @@ export function createBuildingMesh(building: Building, tex: TextureLibrary): Bui
   }
 
   // Tag child meshes so raycaster identifies buildings AND preserves furniture tags!
+  // Tag child meshes so raycaster identifies buildings AND preserves furniture tags!
+  // Also attach cozy animated smoke to key chimneys & factories when open
+  if (building.isOpen) {
+    if (building.typeId === 'basque_townhouse') {
+      addChimneySmoke(exteriorShell ?? root, bw * 0.26, 6.2 + (building.level - 1) * 1.4, -bd * 0.22, false);
+    } else if (building.typeId === 'basque_caserio') {
+      addChimneySmoke(exteriorShell ?? root, bw * 0.22, 7.6 + (building.level - 1) * 1.3, -bd * 0.18, false);
+    } else if (building.typeId === 'bakery_cafe') {
+      addChimneySmoke(exteriorShell ?? root, -bw * 0.28, 6.4 + (building.level - 1) * 1.2, -bd * 0.26, false);
+    } else if (building.typeId === 'agro_mill' || building.typeId === 'txakoli_winery') {
+      addChimneySmoke(exteriorShell ?? root, bw * 0.3, 6.6 + (building.level - 1) * 1.2, -bd * 0.24, true);
+    } else if (building.typeId === 'shipyard_metal') {
+      addChimneySmoke(exteriorShell ?? root, -bw * 0.32, 8.2 + (building.level - 1) * 1.2, -bd * 0.28, true);
+    }
+  }
+
   root.traverse((obj: THREE.Object3D) => {
     if (obj.userData.entityType !== 'furniture') {
       obj.userData.entityType = 'building';
