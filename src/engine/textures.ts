@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { FloorMaterialId, SeasonType, WallPaintId } from '../types/game';
+import {
+  ProceduralNoiseUniforms,
+  createProceduralNoiseUniforms,
+  patchArchitectureShader,
+  patchGrassShader,
+} from './proceduralNoiseShaders';
 
 function hash2(x: number, y: number, seed = 1337): number {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
@@ -208,12 +214,14 @@ export interface PBRMaterialSet {
 
 export class TextureLibrary {
   public mats: PBRMaterialSet;
+  public noiseUniforms: ProceduralNoiseUniforms;
   private texturesToDispose: THREE.Texture[] = [];
   private materialsToDispose: THREE.Material[] = [];
   private lastSeason: SeasonType | null = null;
 
   constructor(maxAnisotropy = 8) {
     const aniso = Math.min(8, Math.max(1, maxAnisotropy));
+    this.noiseUniforms = createProceduralNoiseUniforms();
 
     // Hero architectural PBR textures generated at 1024×1024 with real Normal + Roughness maps
     const limestone = this.buildMasonry(1024, aniso, {
@@ -310,6 +318,81 @@ export class TextureLibrary {
 
     const waterNormals = this.buildWaterNormals(256, aniso);
 
+    // GPU Procedural Noise Shaders (Simplex + Voronoi anti-tiling, weathering, snowdrifts & wet puddles — 0 extra VRAM)
+    patchGrassShader(grass, this.noiseUniforms);
+    patchArchitectureShader(limestone, this.noiseUniforms, {
+      key: 'limestone',
+      weatherStrength: 0.16,
+      groundDamp: 0.24,
+      puddleStrength: 0.0,
+      scale: 0.22,
+    });
+    patchArchitectureShader(brick, this.noiseUniforms, {
+      key: 'brick',
+      weatherStrength: 0.13,
+      groundDamp: 0.2,
+      puddleStrength: 0.0,
+      scale: 0.26,
+    });
+    patchArchitectureShader(plasterCream, this.noiseUniforms, {
+      key: 'plaster_cream',
+      weatherStrength: 0.09,
+      groundDamp: 0.16,
+      puddleStrength: 0.0,
+      scale: 0.2,
+    });
+    patchArchitectureShader(plasterTerracotta, this.noiseUniforms, {
+      key: 'plaster_terra',
+      weatherStrength: 0.11,
+      groundDamp: 0.18,
+      puddleStrength: 0.0,
+      scale: 0.21,
+    });
+    patchArchitectureShader(concrete, this.noiseUniforms, {
+      key: 'concrete',
+      weatherStrength: 0.18,
+      groundDamp: 0.28,
+      puddleStrength: 0.45,
+      scale: 0.2,
+    });
+    patchArchitectureShader(darkConcrete, this.noiseUniforms, {
+      key: 'dark_concrete',
+      weatherStrength: 0.18,
+      groundDamp: 0.26,
+      puddleStrength: 0.55,
+      scale: 0.22,
+    });
+    patchArchitectureShader(roofTerracotta, this.noiseUniforms, {
+      key: 'roof_terra',
+      weatherStrength: 0.16,
+      groundDamp: 0.0,
+      puddleStrength: 0.0,
+      roofFrost: 0.68,
+      scale: 0.28,
+    });
+    patchArchitectureShader(roofSlate, this.noiseUniforms, {
+      key: 'roof_slate',
+      weatherStrength: 0.14,
+      groundDamp: 0.0,
+      puddleStrength: 0.0,
+      roofFrost: 0.72,
+      scale: 0.28,
+    });
+    patchArchitectureShader(asphalt, this.noiseUniforms, {
+      key: 'asphalt',
+      weatherStrength: 0.14,
+      groundDamp: 0.0,
+      puddleStrength: 0.95,
+      scale: 0.18,
+    });
+    patchArchitectureShader(cobble, this.noiseUniforms, {
+      key: 'cobble',
+      weatherStrength: 0.15,
+      groundDamp: 0.0,
+      puddleStrength: 0.85,
+      scale: 0.26,
+    });
+
     this.mats = {
       limestone,
       brick,
@@ -355,12 +438,13 @@ export class TextureLibrary {
       this.mats.grass.color.set('#fffdf2');
       this.mats.grass.roughness = 0.94;
     } else if (season === 'autumn') {
-      this.mats.grass.color.set('#dfca88');
+      // Slightly warmer base so GPU Simplex/Voronoi fallen-leaf drifts stand out organically
+      this.mats.grass.color.set('#ece2b6');
       this.mats.grass.roughness = 0.95;
     } else {
-      // Winter snow-frosted grass
-      this.mats.grass.color.set('#dbe9f6');
-      this.mats.grass.roughness = 0.82;
+      // Cool evergreen base contrasted by GPU procedural Simplex/Voronoi snowdrifts
+      this.mats.grass.color.set('#c4d6d6');
+      this.mats.grass.roughness = 0.84;
     }
   }
 
@@ -599,27 +683,22 @@ export class TextureLibrary {
     const heights = new Float32Array(size * size);
     const roughs = new Float32Array(size * size);
     const coarseGrid = buildNoiseGrid256(8, 4, 307);
-    const puddleGrid = buildNoiseGrid256(4, 3, 353);
 
     for (let y = 0; y < size; y++) {
       const v = y / size;
       for (let x = 0; x < size; x++) {
         const u = x / size;
         const coarse = sampleGrid256(coarseGrid, u, v);
-        const puddleNoise = sampleGrid256(puddleGrid, u, v);
         const pebble = hash2(x, y, 311);
-        // Subtle puddle depression spots that turn mirror-glossy during rain
-        const isPuddle = puddleNoise > 0.62;
-        const puddleTint = isPuddle ? -8 : 0;
-        const val = 50 + coarse * 18 + (pebble - 0.5) * 18 + puddleTint;
+        // Clean uniform dry tarmac aggregate; world-space Voronoi rain puddles are driven dynamically in GPU!
+        const val = 50 + coarse * 16 + (pebble - 0.5) * 16;
         const idx = (y * size + x) * 4;
         img.data[idx] = Math.max(24, Math.min(255, val));
         img.data[idx + 1] = Math.max(25, Math.min(255, val + 2));
-        img.data[idx + 2] = Math.max(28, Math.min(255, val + 6));
+        img.data[idx + 2] = Math.max(28, Math.min(255, val + 5));
         img.data[idx + 3] = 255;
-        heights[y * size + x] = isPuddle ? 0.22 : coarse * 0.4 + pebble * 0.6;
-        // Roughness map: puddles much smoother than coarse dry aggregate
-        roughs[y * size + x] = isPuddle ? 0.28 : 0.78 + pebble * 0.2;
+        heights[y * size + x] = coarse * 0.42 + pebble * 0.58;
+        roughs[y * size + x] = 0.82 + pebble * 0.16;
       }
     }
     ctx.putImageData(img, 0, 0);

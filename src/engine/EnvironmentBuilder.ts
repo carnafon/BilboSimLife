@@ -14,6 +14,12 @@ import {
 import { GraphicsQuality, SeasonType, WeatherType } from '../types/game';
 import { TextureLibrary } from './textures';
 import { createDetailedTree } from './BuildingMeshFactory';
+import {
+  patchArchitectureShader,
+  patchCloudShader,
+  patchHillsShader,
+  patchWaterShader,
+} from './proceduralNoiseShaders';
 
 export interface EnvironmentMoodMetrics {
   dayFactor: number;
@@ -295,6 +301,7 @@ export function buildBilbaoEnvironment(
     roughness: 0.94,
     metalness: 0.0,
   });
+  patchHillsShader(hillsMat, tex.noiseUniforms);
   const hillsMesh = new THREE.Mesh(hillsGeo, hillsMat);
   hillsMesh.receiveShadow = true;
   group.add(hillsMesh);
@@ -331,13 +338,17 @@ export function buildBilbaoEnvironment(
     // Throttle planar mirror re-rendering of the full city (cuts GPU render passes by ~67–100%!)
     const origBeforeRender = reflectiveWater.onBeforeRender;
     reflectiveWater.onBeforeRender = function (ren, sc, cam, geo, mat, grp) {
-      if (waterReflectPaused) return;
+      // Never capture planar mirror during GTAOPass normal/depth passes (prevents purple normal-map bleed!)
+      if (waterReflectPaused || sc.overrideMaterial) return;
       waterReflectFrame++;
       const stride = currentQuality === 'high' ? 3 : 5;
       if (waterReflectFrame === 1 || waterReflectFrame % stride === 0) {
         origBeforeRender.call(this, ren, sc, cam, geo, mat, grp);
       }
     };
+    if (reflectiveWater.material instanceof THREE.ShaderMaterial) {
+      patchWaterShader(reflectiveWater.material, tex.noiseUniforms);
+    }
     water = reflectiveWater;
   }
   water.rotation.x = -Math.PI / 2;
@@ -346,6 +357,13 @@ export function buildBilbaoEnvironment(
 
   // Carved stone river embankments ("Muelles") + North Promenade + South Pier
   const quayCobbleMat = tex.mats.cobble.clone();
+  patchArchitectureShader(quayCobbleMat, tex.noiseUniforms, {
+    key: 'quay_cobble',
+    weatherStrength: 0.16,
+    groundDamp: 0.0,
+    puddleStrength: 0.88,
+    scale: 0.26,
+  });
   if (quayCobbleMat.map) {
     quayCobbleMat.map = quayCobbleMat.map.clone();
     quayCobbleMat.map.repeat.set(34, 1);
@@ -1130,6 +1148,7 @@ export function buildBilbaoEnvironment(
     opacity: 0.84,
     fog: true,
   });
+  patchCloudShader(cloudMat, tex.noiseUniforms);
   const clouds: Array<{ mesh: THREE.Group; speed: number; baseY: number }> = [];
   for (let i = 0; i < 14; i++) {
     const cg = new THREE.Group();
@@ -1428,6 +1447,16 @@ export function buildBilbaoEnvironment(
 
     // Update glowing windows & wet asphalt roughness
     textures.updateEnvironmentMood(nightFactor, isRain ? 1 : 0);
+
+    // Sync shared GPU procedural noise uniforms once per frame (0 GC allocations!)
+    const nu = textures.noiseUniforms;
+    nu.uBilboTime.value = riverClock + dt;
+    nu.uBilboRain.value = isRain ? 1.0 : rainFactor;
+    nu.uBilboNight.value = nightFactor;
+    nu.uBilboDusk.value = duskFactor;
+    nu.uBilboAutumn.value = season === 'autumn' ? 1.0 : 0.0;
+    nu.uBilboWinter.value = season === 'winter' ? 1.0 : 0.0;
+    nu.uBilboSunDir.value.copy(sunDir);
 
     // Streetlamps fade on smoothly at dusk & night
     const lampStrength = Math.max(0, (nightFactor - 0.2) * 1.25);
